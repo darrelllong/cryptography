@@ -630,7 +630,7 @@ impl Clone for MlDsaPrivateKey {
         Self {
             params: self.params,
             bytes: self.bytes.clone(),
-            seed: self.seed.as_deref().map(boxed_seed),
+            seed: self.seed.as_deref().map(crate::ct::boxed_secret),
             expanded: OnceLock::new(),
         }
     }
@@ -1147,7 +1147,7 @@ impl MlDsa {
             MlDsaPrivateKey {
                 params,
                 bytes: sk,
-                seed: Some(boxed_seed(seed)),
+                seed: Some(crate::ct::boxed_secret(seed)),
                 expanded: OnceLock::new(),
             },
         )
@@ -1321,14 +1321,6 @@ impl fmt::Debug for MlDsaPrivateKey {
 // ===========================================================================
 // Internal key generation, signing and verification (FIPS 204 §6)
 // ===========================================================================
-
-/// A heap copy of `seed`, allocated zeroed and filled in place, so that no
-/// by-value copy of the secret is made on the way.
-fn boxed_seed(seed: &[u8; SEED_BYTES]) -> Box<[u8; SEED_BYTES]> {
-    let mut boxed = Box::new([0u8; SEED_BYTES]);
-    boxed.copy_from_slice(seed);
-    boxed
-}
 
 /// ML-DSA.KeyGen_internal (Algorithm 6): (pk, sk) from the seed ξ.
 fn keygen_internal(p: Profile, xi: &[u8; SEED_BYTES]) -> (Vec<u8>, Vec<u8>) {

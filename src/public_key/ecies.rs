@@ -151,6 +151,7 @@ use core::fmt;
 
 use crate::ciphers::aes::{Aes128, Aes192, Aes256};
 use crate::ciphers::des::TripleDes;
+use crate::ct::SecretVec;
 use crate::hash::hmac::Hmac;
 use crate::hash::sha1::Sha1;
 use crate::hash::sha2::{Sha224, Sha256, Sha384, Sha512};
@@ -578,23 +579,22 @@ impl EciesPublicKey {
         let key_data_len = enc_key_len
             .checked_add(setup.mac.key_len())
             .ok_or(EciesError::KeyDataTooLong)?;
-        let keying_data = setup.kdf.derive(z.as_slice(), shared_info1, key_data_len)?;
+        let keying_data = setup.kdf.derive(&z, shared_info1, key_data_len)?;
         drop(z);
         // Step 6: EK and MK.
-        let (ek, mk) = setup.encryption.split_keying_data(
-            keying_data.as_slice(),
-            enc_key_len,
-            setup.mac.key_len(),
-        );
+        let (ek, mk) =
+            setup
+                .encryption
+                .split_keying_data(&keying_data, enc_key_len, setup.mac.key_len());
         // Step 7: EM = ENC_EK(M).
         let em = setup.encryption.encrypt(ek, message)?;
         // Step 8: D = MAC_MK(EM ‖ SharedInfo₂).
         let d = setup.mac.tag(mk, &em, shared_info2);
         // Step 9: C = R ‖ EM ‖ D.
-        let mut c = Vec::with_capacity(r_octets.len() + em.len() + d.as_slice().len());
+        let mut c = Vec::with_capacity(r_octets.len() + em.len() + d.len());
         c.extend_from_slice(&r_octets);
         c.extend_from_slice(&em);
-        c.extend_from_slice(d.as_slice());
+        c.extend_from_slice(&d);
         Ok(c)
     }
 }
@@ -668,17 +668,13 @@ impl EciesPrivateKey {
         // Step 6: K from Z and SharedInfo₁.
         let enc_key_len = setup.encryption.key_len(em.len());
         let key_data_len = enc_key_len.checked_add(setup.mac.key_len())?;
-        let keying_data = setup
-            .kdf
-            .derive(z.as_slice(), shared_info1, key_data_len)
-            .ok()?;
+        let keying_data = setup.kdf.derive(&z, shared_info1, key_data_len).ok()?;
         drop(z);
         // Step 7: EK and MK.
-        let (ek, mk) = setup.encryption.split_keying_data(
-            keying_data.as_slice(),
-            enc_key_len,
-            setup.mac.key_len(),
-        );
+        let (ek, mk) =
+            setup
+                .encryption
+                .split_keying_data(&keying_data, enc_key_len, setup.mac.key_len());
         // Step 8: the tag, before any decryption.
         if !setup.mac.tag_matches(mk, em, shared_info2, d) {
             return None;
@@ -734,37 +730,6 @@ impl Ecies {
 
 // ─── Components (SEC 1 §2.3, §3.3, §3.6, §3.7, §3.8) ─────────────────────────
 
-/// Secret octets wiped on drop: `Z`, the keying data `K`, and tags.
-struct SecretOctets(Vec<u8>);
-
-impl SecretOctets {
-    fn zeroed(len: usize) -> Self {
-        Self(vec![0; len])
-    }
-
-    fn as_slice(&self) -> &[u8] {
-        &self.0
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [u8] {
-        &mut self.0
-    }
-
-    /// Keep the leftmost `len` octets, wiping the rest before letting go.
-    fn truncate(&mut self, len: usize) {
-        if let Some(tail) = self.0.get_mut(len..) {
-            crate::zeroize_slice(tail);
-        }
-        self.0.truncate(len);
-    }
-}
-
-impl Drop for SecretOctets {
-    fn drop(&mut self) {
-        crate::zeroize_slice(self.0.as_mut_slice());
-    }
-}
-
 impl EciesPointFormat {
     /// SEC 1 §2.3.3, with or without point compression.
     fn encode(self, curve: &CurveParams, point: &AffinePoint) -> Vec<u8> {
@@ -801,7 +766,7 @@ impl EciesDhPrimitive {
         curve: &CurveParams,
         private_scalar: &BigUint,
         public_point: &AffinePoint,
-    ) -> Result<SecretOctets, EciesError> {
+    ) -> Result<SecretVec<u8>, EciesError> {
         let point = match self {
             Self::Cofactor if curve.h != 1 => {
                 // h·d as an integer. Reducing it modulo n would keep the
@@ -815,7 +780,9 @@ impl EciesDhPrimitive {
         if point.is_infinity() {
             return Err(EciesError::InvalidSharedSecret);
         }
-        Ok(SecretOctets(point.x.to_be_bytes_padded(curve.coord_len)))
+        Ok(SecretVec::from_vec(
+            point.x.to_be_bytes_padded(curve.coord_len),
+        ))
     }
 }
 
@@ -837,7 +804,7 @@ impl EciesKdf {
         z: &[u8],
         shared_info1: &[u8],
         key_data_len: usize,
-    ) -> Result<SecretOctets, EciesError> {
+    ) -> Result<SecretVec<u8>, EciesError> {
         match self {
             Self::AnsiX963(hash) => {
                 let max = hash.max_input_len();
@@ -868,7 +835,7 @@ fn ansi_x963_kdf<H: Digest>(
     shared_info: &[u8],
     key_data_len: usize,
     hash_max_len: u128,
-) -> Result<SecretOctets, EciesError> {
+) -> Result<SecretVec<u8>, EciesError> {
     let hash_len = H::OUTPUT_LEN;
     // Step 1: |Z| + |SharedInfo| + 4 < hashmaxlen.
     if z.len() as u128 + shared_info.len() as u128 + 4 >= hash_max_len {
@@ -884,9 +851,9 @@ fn ansi_x963_kdf<H: Digest>(
     let total = blocks
         .checked_mul(hash_len)
         .ok_or(EciesError::KeyDataTooLong)?;
-    let mut keying_data = SecretOctets::zeroed(total);
+    let mut keying_data = SecretVec::zeroed(total);
     let mut counter: u32 = 1;
-    for block in keying_data.as_mut_slice().chunks_exact_mut(hash_len) {
+    for block in keying_data.chunks_exact_mut(hash_len) {
         let mut hasher = H::new();
         hasher.update(z);
         hasher.update(&counter.to_be_bytes());
@@ -1077,7 +1044,7 @@ impl EciesMac {
     }
 
     /// The tagging operation of §3.7.3 on `EM ‖ SharedInfo₂`.
-    fn tag(self, mk: &[u8], em: &[u8], shared_info2: &[u8]) -> SecretOctets {
+    fn tag(self, mk: &[u8], em: &[u8], shared_info2: &[u8]) -> SecretVec<u8> {
         let mut tag = match self {
             Self::HmacSha1_160 | Self::HmacSha1_80 => hmac_tag::<Sha1>(mk, em, shared_info2),
             Self::HmacSha224_112 | Self::HmacSha224_224 => hmac_tag::<Sha224>(mk, em, shared_info2),
@@ -1096,24 +1063,24 @@ impl EciesMac {
     /// The tag checking operation of §3.7.4, comparing in constant time.
     fn tag_matches(self, mk: &[u8], em: &[u8], shared_info2: &[u8], d: &[u8]) -> bool {
         let expected = self.tag(mk, em, shared_info2);
-        crate::ct::constant_time_eq_mask(expected.as_slice(), d) == u8::MAX
+        crate::ct::constant_time_eq_mask(&expected, d) == u8::MAX
     }
 }
 
-fn hmac_tag<H: Digest>(key: &[u8], em: &[u8], shared_info2: &[u8]) -> SecretOctets {
+fn hmac_tag<H: Digest>(key: &[u8], em: &[u8], shared_info2: &[u8]) -> SecretVec<u8> {
     let mut mac = Hmac::<H>::new(key);
     mac.update(em);
     mac.update(shared_info2);
-    let mut tag = SecretOctets::zeroed(H::OUTPUT_LEN);
-    mac.finalize_into(tag.as_mut_slice());
+    let mut tag = SecretVec::<u8>::zeroed(H::OUTPUT_LEN);
+    mac.finalize_into(&mut tag);
     tag
 }
 
-fn cmac_tag<C: BlockCipher>(cipher: C, em: &[u8], shared_info2: &[u8]) -> SecretOctets {
+fn cmac_tag<C: BlockCipher>(cipher: C, em: &[u8], shared_info2: &[u8]) -> SecretVec<u8> {
     // CMAC here takes one slice, so EM ‖ SharedInfo₂ is assembled first; both
     // halves are public.
     let input = [em, shared_info2].concat();
-    SecretOctets(Cmac::new(cipher).compute(&input))
+    SecretVec::from_vec(Cmac::new(cipher).compute(&input))
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
@@ -1387,24 +1354,19 @@ mod tests {
             .dh_primitive()
             .shared_secret(&curve, &k, recipient.public_point())
             .expect("z");
-        assert_eq!(z.as_slice(), decode_hex(case.get("Z")), "{section} Z");
+        assert_eq!(&z[..], decode_hex(case.get("Z")), "{section} Z");
         // Step 5.
         let enc_key_len = setup.encryption().key_len(message.len());
         let keying_data = setup
             .kdf()
-            .derive(z.as_slice(), &[], enc_key_len + setup.mac().key_len())
+            .derive(&z, &[], enc_key_len + setup.mac().key_len())
             .expect("K");
-        assert_eq!(
-            keying_data.as_slice(),
-            decode_hex(case.get("K")),
-            "{section} K"
-        );
+        assert_eq!(&keying_data[..], decode_hex(case.get("K")), "{section} K");
         // Step 6.
-        let (ek, mk) = setup.encryption().split_keying_data(
-            keying_data.as_slice(),
-            enc_key_len,
-            setup.mac().key_len(),
-        );
+        let (ek, mk) =
+            setup
+                .encryption()
+                .split_keying_data(&keying_data, enc_key_len, setup.mac().key_len());
         assert_eq!(ek, decode_hex(case.get("EK")), "{section} EK");
         assert_eq!(mk, decode_hex(case.get("MK")), "{section} MK");
         // Step 7.
@@ -1412,7 +1374,7 @@ mod tests {
         assert_eq!(em, decode_hex(case.get("EM")), "{section} EM");
         // Step 8.
         let d = setup.mac().tag(mk, &em, &[]);
-        assert_eq!(d.as_slice(), decode_hex(case.get("D")), "{section} D");
+        assert_eq!(&d[..], decode_hex(case.get("D")), "{section} D");
         // Step 9, and the whole operation through the key.
         let c = decode_hex(case.get("C"));
         assert_eq!(
@@ -1521,7 +1483,7 @@ mod tests {
                     let derived = EciesKdf::AnsiX963(hash)
                         .derive(&z, &shared_info, expected.len())
                         .expect("key data");
-                    assert_eq!(derived.as_slice(), expected, "{hash:?}, key_data {value}");
+                    assert_eq!(&derived[..], expected, "{hash:?}, key_data {value}");
                     let index = HASHES.iter().position(|&h| h == hash).expect("listed");
                     checked[index] += 1;
                 }
@@ -1599,7 +1561,7 @@ mod tests {
                         let z = EciesDhPrimitive::Cofactor
                             .shared_secret(curve, &d, &peer)
                             .expect("z");
-                        assert_eq!(z.as_slice(), decode_hex(value), "ZIUT {value}");
+                        assert_eq!(&z[..], decode_hex(value), "ZIUT {value}");
                         checked += 1;
                     }
                     taken += 1;
@@ -2263,11 +2225,11 @@ mod tests {
         let z = EciesDhPrimitive::Cofactor
             .shared_secret(&curve, &k, public.public_point())
             .expect("z");
-        let keying_data = setup.kdf().derive(z.as_slice(), &[], 16 + 32).expect("K");
-        let (_, mk) = keying_data.as_slice().split_at(16);
+        let keying_data = setup.kdf().derive(&z, &[], 16 + 32).expect("K");
+        let (_, mk) = keying_data.split_at(16);
         let em = [0x11u8; 17];
         let d = setup.mac().tag(mk, &em, &[]);
-        let c = [curve.encode_point(&r).as_slice(), &em, d.as_slice()].concat();
+        let c = [curve.encode_point(&r).as_slice(), &em, &d[..]].concat();
         assert!(private.decrypt(setup, &c, &[], &[]).is_none());
     }
 

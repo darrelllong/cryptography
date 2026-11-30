@@ -28,33 +28,27 @@ const STEPS_PER_GROUP: usize = 8;
 //
 // Reduction: x⁸ ≡ x⁷ + x⁶ + x + 1  ⟹  modulus byte 0xC3.
 
-#[inline]
-const fn gf_mul2(a: u8) -> u8 {
-    (a << 1) ^ (0xC3 & 0u8.wrapping_sub(a >> 7))
-}
+/// x^7 + x^6 + x + 1, the polynomial less its leading term.
+const GF_REDUCTION: u8 = 0xC3;
 
+/// The product for the tables built at compile time: it stops once `b` has
+/// no bits left, which keeps their construction within the const-evaluation
+/// budget. Products taken at run time use [`gf_mul`].
 const fn gf_mul_const(mut a: u8, mut b: u8) -> u8 {
     let mut r = 0u8;
     while b != 0 {
         if b & 1 != 0 {
             r ^= a;
         }
-        a = gf_mul2(a);
+        a = crate::ct::gf2_mul_x(a, u8::BITS, GF_REDUCTION);
         b >>= 1;
     }
     r
 }
 
 #[inline]
-fn gf_mul(mut a: u8, mut b: u8) -> u8 {
-    let mut r = 0u8;
-    for _ in 0..8 {
-        let mask = 0u8.wrapping_sub(b & 1);
-        r ^= a & mask;
-        a = gf_mul2(a);
-        b >>= 1;
-    }
-    r
+fn gf_mul(a: u8, b: u8) -> u8 {
+    crate::ct::gf2_mul(a, b, u8::BITS, GF_REDUCTION)
 }
 
 // ── S-box and inverse (RFC 7801 §4.1) ────────────────────────────────────────

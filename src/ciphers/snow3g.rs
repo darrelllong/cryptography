@@ -76,12 +76,12 @@ const DIV_ALPHA_FACTORS: [u8; 4] = alpha_factors([16, 39, 6, 64]);
 /// §3.1.1 `MULx(V, c)`: `V <<8 1`, XORed with `c` when the leftmost bit of `V`
 /// is 1.
 ///
-/// Branch-free: `v >> 7` is that leftmost bit and `0 - bit` is `0x00` or
-/// `0xFF`, which gates `c`. Annex 1 §1.1 reads this as multiplication by the
-/// root β of the polynomial whose low coefficients `c` spells.
+/// Annex 1 §1.1 reads this as multiplication by the root β of the
+/// polynomial whose low coefficients `c` spells, which is
+/// [`crate::ct::gf2_mul_x`] in GF(2^8).
 #[inline]
 const fn mul_x(v: u8, c: u8) -> u8 {
-    (v << 1) ^ (c & 0u8.wrapping_sub(v >> 7))
+    crate::ct::gf2_mul_x(v, u8::BITS, c)
 }
 
 /// §3.1.2 `MULxPOW(V, i, c)`: `V` when `i = 0`, otherwise
@@ -297,26 +297,12 @@ const fn alpha_factors(pows: [u8; 4]) -> [u8; 4] {
 }
 
 #[inline]
-fn gf_mul_const_ct(mut value: u8, mut factor: u8, poly: u8) -> u8 {
-    let mut out = 0u8;
-    let mut i = 0u8;
-    while i < 8 {
-        let bit_mask = 0u8.wrapping_sub(factor & 1);
-        out ^= value & bit_mask;
-        value = mul_x(value, poly);
-        factor >>= 1;
-        i = i.wrapping_add(1);
-    }
-    out
-}
-
-#[inline]
 fn alpha_word_ct(input: u8, factors: [u8; 4]) -> u32 {
     u32::from_be_bytes([
-        gf_mul_const_ct(input, factors[0], 0xA9),
-        gf_mul_const_ct(input, factors[1], 0xA9),
-        gf_mul_const_ct(input, factors[2], 0xA9),
-        gf_mul_const_ct(input, factors[3], 0xA9),
+        crate::ct::gf2_mul(input, factors[0], u8::BITS, 0xA9),
+        crate::ct::gf2_mul(input, factors[1], u8::BITS, 0xA9),
+        crate::ct::gf2_mul(input, factors[2], u8::BITS, 0xA9),
+        crate::ct::gf2_mul(input, factors[3], u8::BITS, 0xA9),
     ])
 }
 

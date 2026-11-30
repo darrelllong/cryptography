@@ -94,10 +94,13 @@ const RCON: [u32; 10] = [
 // the T-tables.  None of these appear in any hot path.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Multiply by x (the polynomial generator) — equivalent to a left shift
-/// followed by a conditional XOR to reduce modulo the irreducible polynomial.
+/// x^4 + x^3 + x + 1: the FIPS 197 §4.2 polynomial m(x) = x^8 + x^4 + x^3 +
+/// x + 1 less its leading term, which `xtime` folds back.
+const REDUCTION: u8 = 0x1b;
+
+/// Multiply by x (FIPS 197 §4.2.1 `xtime`) modulo m(x).
 const fn xtime(a: u8) -> u8 {
-    (a << 1) ^ (0x1b & 0u8.wrapping_sub(a >> 7))
+    crate::ct::gf2_mul_x(a, u8::BITS, REDUCTION)
 }
 
 const fn mul3(a: u8) -> u8 {

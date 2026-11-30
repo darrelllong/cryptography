@@ -320,7 +320,7 @@ impl Clone for MlKemPrivateKey {
         Self {
             params: self.params,
             bytes: self.bytes.clone(),
-            seed: self.seed.as_deref().map(boxed_seed),
+            seed: self.seed.as_deref().map(crate::ct::boxed_secret),
             a_hat: OnceLock::new(),
         }
     }
@@ -826,7 +826,7 @@ impl MlKem {
         let sk = MlKemPrivateKey {
             params,
             bytes: dk,
-            seed: Some(boxed_seed(seed)),
+            seed: Some(crate::ct::boxed_secret(seed)),
             a_hat: OnceLock::new(),
         };
         (pk, sk)
@@ -985,14 +985,6 @@ impl Drop for MlKemPrivateKey {
             crate::ct::zeroize_slice(seed.as_mut_slice());
         }
     }
-}
-
-/// A heap copy of `seed`, allocated zeroed and filled in place, so that no
-/// by-value copy of the secret is made on the way.
-fn boxed_seed(seed: &[u8; 2 * SYM_BYTES]) -> Box<[u8; 2 * SYM_BYTES]> {
-    let mut boxed = Box::new([0u8; 2 * SYM_BYTES]);
-    boxed.copy_from_slice(seed);
-    boxed
 }
 
 fn hash_h(data: &[u8]) -> [u8; SYM_BYTES] {

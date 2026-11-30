@@ -6,6 +6,9 @@
 //!
 //! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`) — branch-free equality
 //!   test that returns an all-ones word on match, all-zeros otherwise.
+//! - **Small binary fields** (`gf2_mul_x`, `gf2_mul`) — multiplication in
+//!   GF(2^k) for k ≤ 8 by shifts and masks, for every cipher and scheme whose
+//!   arithmetic lives in such a field.
 //! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`) — index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
@@ -18,7 +21,8 @@
 //!   all-zeros mask, with a barrier that keeps the optimizer from turning the
 //!   arithmetic back into a branch or a choice of address.
 //! - **Zeroization** (`zeroize_slice`) — volatile zero writes over primitive
-//!   integers, active in every build of this crate.
+//!   integers, active in every build of this crate, and the containers built
+//!   on it (`SecretVec`, `boxed_secret`).
 //! - **ANF S-box evaluation** — converts an S-box to Algebraic Normal Form at
 //!   compile time, then evaluates it via subset-sum inner products so that every
 //!   input produces exactly the same sequence of operations (no branches, no
@@ -208,6 +212,34 @@ fn eq_mask_u8(a: u8, b: u8) -> u8 {
 }
 
 // ---------------------------------------------------------------------------
+// Small binary fields
+// ---------------------------------------------------------------------------
+
+/// `a·x` in GF(2^bits) = GF(2)\[x\]/(x^bits + r(x)), for `bits` ≤ 8 and
+/// `reduction` the coefficients of r(x): a shift, with the bit shifted out
+/// folded back by mask rather than by branch.
+#[inline]
+pub(crate) const fn gf2_mul_x(a: u8, bits: u32, reduction: u8) -> u8 {
+    let carry = 0u8.wrapping_sub((a >> (bits - 1)) & 1);
+    ((a << 1) & (u8::MAX >> (u8::BITS - bits))) ^ (carry & reduction)
+}
+
+/// `a·b` in the field of [`gf2_mul_x`], by shift-and-add over the bits of
+/// `b`, each selecting a partial product by mask: the same operations
+/// whatever `a` and `b` are.
+#[inline]
+pub(crate) const fn gf2_mul(mut a: u8, b: u8, bits: u32, reduction: u8) -> u8 {
+    let mut product = 0;
+    let mut i = 0;
+    while i < bits {
+        product ^= a & 0u8.wrapping_sub((b >> i) & 1);
+        a = gf2_mul_x(a, bits, reduction);
+        i += 1;
+    }
+    product
+}
+
+// ---------------------------------------------------------------------------
 // Zeroization
 // ---------------------------------------------------------------------------
 
@@ -282,6 +314,57 @@ pub fn zeroize_slice<T: Zeroable>(slice: &mut [T]) {
         unsafe { ptr::write_volatile(ptr::from_mut::<T>(item), T::ZERO) };
     }
     compiler_fence(Ordering::SeqCst);
+}
+
+/// A heap buffer of secret values, scrubbed by [`zeroize_slice`] when
+/// dropped and, past the kept length, when truncated.
+#[derive(Clone)]
+pub(crate) struct SecretVec<T: Zeroable>(Vec<T>);
+
+impl<T: Zeroable> SecretVec<T> {
+    pub(crate) fn zeroed(len: usize) -> Self {
+        Self(vec![T::ZERO; len])
+    }
+
+    /// Take ownership of `values`, which are scrubbed from then on.
+    pub(crate) fn from_vec(values: Vec<T>) -> Self {
+        Self(values)
+    }
+
+    /// Keep the first `len` values, scrubbing the rest before letting go.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        if let Some(tail) = self.0.get_mut(len..) {
+            zeroize_slice(tail);
+        }
+        self.0.truncate(len);
+    }
+}
+
+impl<T: Zeroable> core::ops::Deref for SecretVec<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: Zeroable> core::ops::DerefMut for SecretVec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.0
+    }
+}
+
+impl<T: Zeroable> Drop for SecretVec<T> {
+    fn drop(&mut self) {
+        zeroize_slice(&mut self.0);
+    }
+}
+
+/// A heap copy of a secret array, allocated zeroed and filled in place, so
+/// that no by-value copy of the secret is made on the way.
+pub(crate) fn boxed_secret<const N: usize>(secret: &[u8; N]) -> Box<[u8; N]> {
+    let mut boxed = Box::new([0; N]);
+    boxed.copy_from_slice(secret);
+    boxed
 }
 
 // ---------------------------------------------------------------------------

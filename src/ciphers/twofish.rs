@@ -40,14 +40,15 @@ const WHITENING_SUBKEYS: usize = 2 * STATE_WORDS;
 const SUBKEYS: usize = WHITENING_SUBKEYS + 2 * ROUNDS;
 
 /// Bits in the field elements the MDS and RS matrices work over (§4.3).
-const FIELD_BITS: usize = 8;
+const FIELD_BITS: u32 = 8;
 
 const RHO: u32 = 0x0101_0101;
-// Twofish uses two GF(2^8) reduction polynomials:
+// Twofish uses two GF(2^8) reduction polynomials, each held without its
+// leading x^8:
 // - MDS matrix multiply: v(x) = x^8 + x^6 + x^5 + x^3 + 1 (0x169)
 // - RS key compressor:  w(x) = x^8 + x^6 + x^3 + x^2 + 1 (0x14d)
-const MDS_GF_POLY: u16 = 0x0169;
-const RS_GF_POLY: u16 = 0x014d;
+const MDS_GF_POLY: u8 = 0x69;
+const RS_GF_POLY: u8 = 0x4d;
 
 const Q0_T0: [u8; 16] = [8, 1, 7, 13, 6, 15, 3, 2, 0, 11, 5, 9, 14, 12, 10, 4];
 const Q0_T1: [u8; 16] = [14, 12, 11, 8, 1, 2, 3, 5, 15, 4, 10, 6, 7, 0, 9, 13];
@@ -169,17 +170,8 @@ fn q_perm(x: u8, which: usize, use_ct: bool) -> u8 {
 }
 
 #[inline]
-fn gf_mul(mut a: u8, mut b: u8, poly: u16) -> u8 {
-    let mut out = 0u8;
-    for _ in 0..FIELD_BITS {
-        let mask = 0u8.wrapping_sub(b & 1);
-        out ^= a & mask;
-        let hi = a & 0x80;
-        a <<= 1;
-        a ^= ((poly & 0xff) as u8) & 0u8.wrapping_sub((hi >> 7) & 1);
-        b >>= 1;
-    }
-    out
+fn gf_mul(a: u8, b: u8, reduction: u8) -> u8 {
+    crate::ct::gf2_mul(a, b, FIELD_BITS, reduction)
 }
 
 fn rs_encode(bytes: [u8; 8]) -> u32 {
