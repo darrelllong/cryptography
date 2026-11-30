@@ -178,6 +178,32 @@ measure ntruhrss701_keygen
 measure ntruhrss701_encaps
 measure ntruhrss701_decaps
 
+hdr "UOV (NIST additional signatures, round 3)"
+measure uov_ip_classic_keygen
+measure uov_ip_classic_sign
+measure uov_ip_classic_verify
+measure uov_ip_pkc_verify
+measure uov_ip_pkcskc_keygen
+measure uov_ip_pkcskc_sign
+measure uov_is_classic_keygen
+measure uov_is_classic_sign
+measure uov_is_classic_verify
+measure uov_is_pkc_verify
+measure uov_is_pkcskc_keygen
+measure uov_is_pkcskc_sign
+measure uov_iii_classic_keygen
+measure uov_iii_classic_sign
+measure uov_iii_classic_verify
+measure uov_iii_pkc_verify
+measure uov_iii_pkcskc_keygen
+measure uov_iii_pkcskc_sign
+measure uov_v_classic_keygen
+measure uov_v_classic_sign
+measure uov_v_classic_verify
+measure uov_v_pkc_verify
+measure uov_v_pkcskc_keygen
+measure uov_v_pkcskc_sign
+
 hdr "NTRUEncrypt (IEEE Std 1363.1-2008)"
 measure ntruees401ep1_keygen
 measure ntruees401ep1_encrypt

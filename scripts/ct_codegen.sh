@@ -8,7 +8,8 @@
 # keeps a symbol of its own: the tag comparison behind every MAC and AEAD
 # check, every constant-time block cipher, the ChaCha20 keystream, the
 # Poly1305 MAC, the X25519 and X448 ladders, a complete key agreement, a
-# complete AEAD open, and the two constant-time KEM decapsulations. The release
+# complete AEAD open, the two constant-time KEM decapsulations, and UOV
+# signing. The release
 # assembly of each symbol is extracted, along with that of the functions it
 # calls, and every conditional branch in it is listed under one of three kinds:
 #
@@ -183,6 +184,10 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 #                        arithmetic modulo L
 #   AEAD open            the §2.8 length bound, two zero-size tests before the
 #                        MAC input is freed, and the authentication result
+#   UOV signing          public indices, lengths and allocations, the key's
+#                        form and parameter set, SHAKE256 positions, AES over
+#                        the public seed_pk, and whether the linear system was
+#                        singular, an attempt whose vinegar vector is discarded
 #
 # None of them tests a key, a scalar, a tag or a plaintext byte.
 claims=(
@@ -207,6 +212,7 @@ claims=(
     "chacha20-keystream:chacha20_keystream|ChaCha2015apply_keystream"
     "poly1305-mac:poly1305_one_shot|modes8poly130512poly1305_mac"
     "chacha20poly1305-open:chacha20poly1305_open|ChaCha20Poly1305.*decrypt_in_place:d0"
+    "uov-sign:uov_sign"
 )
 # What a reading accounted for, per target: how a compiler lays the same source
 # out differs, so the counts are recorded per triple and `--accept` rewrites

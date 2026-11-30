@@ -30,8 +30,24 @@
 # comb's position and entry loops are back-edges; nothing reads the nonce,
 # the scalar or a table entry.
 #
+# Under rustc 1.100.0 on baase (Cortex-X925) tag-comparison has 3 and
+# ed25519-sign 9, as the same compiler gives for the commit before UOV: the
+# third tag-comparison branch is SHA-256's padding position, now inlined, and
+# the ninth ed25519-sign branch is the comb table's initialisation state, read
+# once more. uov-sign's 208 were read under the same compiler.
+#
+# uov-sign is UOV signing under either key form. Each branch was mapped to its
+# source line through a build with line tables: slice and range bounds on
+# public indices, iterator and chunk ends, allocation sizes and results, the
+# key's form and parameter set, SHAKE256's absorb and squeeze positions, the
+# T-table AES key schedule and rounds over the public seed_pk (ExpandP), and
+# the one test the scheme makes on a secret, whether the linear system was
+# singular, after which that attempt's vinegar vector is discarded (§5.1.1 of
+# the UOV specification). The field arithmetic and the elimination emit no
+# conditional branch of their own.
+#
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
-tag-comparison 2
+tag-comparison 3
 aes128-ct 0
 camellia128-ct 0
 cast128-ct 20
@@ -46,9 +62,10 @@ serpent128 0
 x25519-ladder 1
 x448-ladder 3
 x25519-agree 1
-ed25519-sign 8
+ed25519-sign 9
 ml-kem-decaps 28
 ntru-hps509-decaps 2
 chacha20-keystream 19
 poly1305-mac 2
 chacha20poly1305-open 4
+uov-sign 208

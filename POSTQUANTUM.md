@@ -2,7 +2,8 @@
 
 ## Scope
 
-This document covers the post-quantum lattice implementations in this repo:
+This document covers the post-quantum implementations in this repo, lattice
+and multivariate:
 
 - `MlKem` (`ML-KEM-512/768/1024`) for key encapsulation (FIPS 203)
 - `MlDsa` (`ML-DSA-44/65/87`) for signatures (FIPS 204)
@@ -10,11 +11,15 @@ This document covers the post-quantum lattice implementations in this repo:
   NTRU CCA-secure key encapsulation
 - `NtruEes401Ep1` … `NtruEes1499Ep1` (nine parameter sets) for the IEEE
   Std 1363.1-2008 NTRUEncrypt SVES-3 public-key encryption scheme
+- `Uov` (`uov-Ip`, `uov-Is`, `uov-III`, `uov-V`, each in the classic, pkc and
+  pkc+skc variants) for signatures (UOV, Round-3 specification v3.0 of NIST's
+  additional signature process)
 
 The implementations are pure Rust in-tree arithmetic (no C/FFI in production
 paths), each written from its specification: ML-KEM from FIPS 203, ML-DSA from
-FIPS 204, NTRU from the round-3 specification, and NTRUEncrypt from EESS #1
-v3.1. No reference code is used in the crate. Reference implementations serve
+FIPS 204, NTRU from the round-3 specification, NTRUEncrypt from EESS #1
+v3.1, and UOV from its Round-3 specification. No reference code is used in the
+crate. Reference implementations serve
 only as black-box oracles for test vectors, driven by original harnesses that
 call their public API: `tests/vectors/ml_kem_ref_kat.txt` and
 `tests/vectors/ml_dsa_ref_kat.txt` come from the pq-crystals reference
@@ -22,7 +27,10 @@ implementations (`scripts/gen_pq_ref_vectors.sh`, with the trees fetched on
 demand into a gitignored `third_party/` directory by
 `scripts/fetch_ml{kem,dsa}_refs.sh`), and
 `tests/vectors/ntru_ees_sves3_reference.txt` comes from Security Innovation's
-NTRUEncrypt reference at a pinned commit. Known-answer testing also runs
+NTRUEncrypt reference at a pinned commit, and `tests/vectors/uov_r3_kat.txt`
+comes from the UOV Round-3 submission's reference implementation run through
+NIST's KAT harness (`scripts/gen_uov_ref_vectors.sh`, with the package fetched
+by `scripts/fetch_uov_ref.sh`). Known-answer testing also runs
 against NIST's round-3 NTRU KAT files and a NIST ACVP subset for ML-KEM and
 ML-DSA.
 
@@ -40,6 +48,13 @@ This code sits on the worst-case/average-case lattice line of work started by:
 
 That lineage is the conceptual backbone for modern constructions such as
 module-LWE and module-SIS used by ML-KEM and ML-DSA.
+
+UOV comes from the multivariate line instead: Patarin's Oil and Vinegar scheme
+(1997), whose balanced form Kipnis and Shamir broke (1998), made unbalanced by
+Kipnis, Patarin and Goubin (1999). Its security rests on the hardness of
+inverting a random-looking system of quadratic equations over a small field
+(the MQ problem) and of recovering the subspace on which the public equations
+vanish.
 
 ## What Is Implemented
 
@@ -67,6 +82,22 @@ module-LWE and module-SIS used by ML-KEM and ML-DSA.
   - `MlDsa::verify`, `MlDsa::verify_with_context`
 - Types:
   - `MlDsaPublicKey`, `MlDsaPrivateKey`, `MlDsaSignature`
+
+### UOV (NIST additional signatures, round 3)
+
+- Parameter sets: uov-Ip, uov-Is, uov-III, uov-V (Table 4), each in the three
+  variants of §3.2.4 — classic, pkc and pkc+skc — which store one key pair in
+  different forms; a signature made under any of them verifies under the
+  others
+- APIs:
+  - `Uov::keygen`, `Uov::keygen_from_seed`
+  - `Uov::sign`, `Uov::sign_with_salt`
+  - `Uov::verify`
+  - `UovPublicKey::expand` (UOV.ExpandPK), `UovPrivateKey::expand`
+    (UOV.ExpandSK), `UovPrivateKey::compact`
+- Types:
+  - `UovParameterSet`, `UovVariant`, `UovPublicKey`, `UovPrivateKey`,
+    `UovSignature`
 
 ### NTRU (NIST PQC round 3, 2020-10-16 submission)
 
@@ -153,7 +184,8 @@ therefore not used as a yardstick.
   with the KAT's seed bytes) passed into the standard `keygen` / `encaps` entry
   points; NTRUEncrypt's interoperability tests replay the reference
   implementation's recorded random octets into `encrypt` through the same
-  `Csprng` parameter.
+  `Csprng` parameter. UOV has `keygen_from_seed` and `sign_with_salt`, and its
+  KAT test drives `keygen` and `sign` through `CtrDrbgAes256` as NTRU's does.
 - **`cryptography::vt` namespace**: side-channel characteristics are explicit at
   import sites.
 
@@ -179,6 +211,15 @@ key for another parameter set is rejected at parse time. EESS #1 v3.1 §10.2.1
 leaves the key format to the implementation ("as long as it is unambiguous"),
 and a private key is imported only if it passes the standard's key pair
 validation (kpv3, §10.2.4.1).
+
+UOV keys and signatures encode as §3.3 of its specification lays them out: a
+public key as epk ($P^{(1)} \Vert P^{(2)} \Vert P^{(3)}$) or cpk
+($\mathrm{seed}_{pk} \Vert P^{(3)}$), a private key as esk
+($\mathrm{seed}_{sk} \Vert O \Vert P^{(1)} \Vert S$) or csk
+($\mathrm{seed}_{sk}$), and a signature as $s \Vert \mathrm{salt}$. `from_wire_bytes`
+tells the two forms of a key apart by length, which differs in every
+parameter set, and the key blob's tag is the parameter set's row in Table 4.
+An esk is accepted only if it equals UOV.ExpandSK of the seed it begins with.
 
 ## Theory of Operation
 
@@ -234,6 +275,42 @@ which is why hedged signing is the default.
 Signing stops after 814 attempts, the smallest cap FIPS 204 Appendix C allows,
 and a private key whose $s_1$ or $s_2$ lies outside $[-\eta, \eta]$ makes
 signing return `None`.
+
+### UOV (NIST additional signatures, round 3)
+
+The secret is an $m$-dimensional oil subspace of $\mathbb{F}_q^n$, spanned by
+the columns of a $v \times m$ matrix $O$ stacked on the identity $I_m$
+($v = n - m$), and the public key is $m$ quadratic forms that all vanish on it.
+Each form is an upper-triangular matrix with blocks $P^{(1)}_i$ ($v \times v$),
+$P^{(2)}_i$ ($v \times m$) and $P^{(3)}_i$ ($m \times m$); the first two come
+from AES-128-CTR under a public seed, and
+$P^{(3)}_i = \mathrm{Upper}(-O^{T} P^{(1)}_i O - O^{T} P^{(2)}_i)$ is the one block
+that makes the form vanish on the oil space.
+
+1. `keygen` expands $\mathrm{seed}_{sk}$ with SHAKE256 into
+   $\mathrm{seed}_{pk}$ and $O$, expands $\mathrm{seed}_{pk}$ into
+   $P^{(1)}$ and $P^{(2)}$, and derives $P^{(3)}$; an expanded secret key also
+   holds $S_i = (P^{(1)}_i + P^{(1)T}_i) O + P^{(2)}_i$.
+2. `sign` hashes the message and a random 128-bit salt to
+   $t \in \mathbb{F}_q^m$, then fixes the vinegar part $v$ of the preimage
+   pseudorandomly from the message, salt, $\mathrm{seed}_{sk}$ and a counter.
+   Along $s = (v, 0) + (O x, x)$ every form is linear in $x$, so $x$ solves the
+   $m \times m$ system $(v^{T} S_i) x = t_i - v^{T} P^{(1)}_i v$; a
+   singular system moves on to the next counter.
+3. `verify` evaluates $s^{T} P_i s$ for every $i$ and compares the result
+   with the hash of the message and salt.
+
+**Implementation notes.** Vectors of field elements are packed into 64-bit
+words exactly as §3.3 lays them out in bytes and multiplied by a scalar a word
+at a time with masks, no tables, so the arithmetic on secrets is constant
+time; inverses are a fixed exponentiation. The Gaussian elimination of §5.1.1
+is constant time up to its final singular-or-not branch, whose vinegar vector
+is then discarded. A compact secret key signs by the reordering of §5.1.3,
+$v^{T} S_i = v^{T} P^{(2)}_i + (v^{T} (P^{(1)}_i + P^{(1)T}_i)) O$,
+without forming $S$. Verification adds each monomial's coefficients into the
+accumulator for the value of $s_j s_k$ and multiplies the accumulators out
+once (§5.1.2). ExpandP is the crate's `Ctr` mode over `Aes128`; the optional
+4-round AES of §3.2.2 belongs to no parameter set and is not provided.
 
 ### NTRU (NIST PQC round 3)
 
@@ -421,6 +498,35 @@ let sig_round =
 assert!(MlDsa::verify(&pk, b"release manifest", &sig_round));
 ```
 
+### UOV sign/verify across key forms + wire roundtrip
+
+```rust
+use cryptography::vt::{
+    Uov, UovParameterSet, UovPrivateKey, UovPublicKey, UovSignature, UovVariant,
+};
+use cryptography::CtrDrbgAes256;
+
+let mut rng = CtrDrbgAes256::new(&[0x33u8; 48]);
+let params = UovParameterSet::UovIp;
+let (cpk, csk) = Uov::keygen(params, UovVariant::PkcSkc, &mut rng);
+
+let sig = Uov::sign(&csk, b"release manifest", &mut rng).expect("sign");
+assert!(Uov::verify(&cpk, b"release manifest", &sig));
+assert!(!Uov::verify(&cpk, b"tampered", &sig));
+
+// The expanded forms hold the same key pair and sign and verify faster.
+let (epk, esk) = (cpk.expand(), csk.expand());
+let salt: [u8; 16] = sig.to_wire_bytes()[params.signature_len() - 16..].try_into().unwrap();
+assert_eq!(Uov::sign_with_salt(&esk, b"release manifest", &salt), Some(sig.clone()));
+assert!(Uov::verify(&epk, b"release manifest", &sig));
+
+let pk_round = UovPublicKey::from_wire_bytes(params, &cpk.to_wire_bytes()).expect("cpk");
+let sk_round = UovPrivateKey::from_key_blob(&csk.to_key_blob()).expect("csk");
+let sig_round = UovSignature::from_wire_bytes(params, &sig.to_wire_bytes()).expect("sig");
+assert_eq!(sk_round, csk);
+assert!(Uov::verify(&pk_round, b"release manifest", &sig_round));
+```
+
 ### NTRU end-to-end + wire roundtrip
 
 ```rust
@@ -512,6 +618,19 @@ confidence-interval widths are in the benchmark tables below.
 confidence-interval widths are in the benchmark tables below.
 
 ![ML-DSA ops/sec radar (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-mldsa-radar.svg)
+
+### UOV: Security vs. Cost
+
+**Key and signature sizes (bytes; Table 4 of the UOV Round-3 specification).**
+pkc stores (cpk, esk), classic (epk, esk) and pkc+skc (cpk, csk); csk is 32
+bytes in every set.
+
+| Parameter | Security | q | epk | esk | cpk | Signature |
+|---|:---:|---:|---:|---:|---:|---:|
+| uov-Ip | NIST 1 | 256 | 321 300 | 278 087 | 46 591 | 135 |
+| uov-Is | NIST 1 | 16 | 412 160 | 348 704 | 66 576 | 96 |
+| uov-III | NIST 3 | 256 | 1 347 912 | 1 167 440 | 189 232 | 209 |
+| uov-V | NIST 5 | 256 | 3 232 320 | 2 801 024 | 446 992 | 275 |
 
 ### NTRU: Security vs. Cost
 
@@ -659,6 +778,42 @@ half-width; it was the full width then as well.
 | mldsa87_keygen | 0.2899 | 0.003198 | 50 | 0.4043 | 0.002247 | 82 | 0.6105 | 0.001038 | 50 | 0.1184 | 0.0004809 | 188 |
 | mldsa87_sign | 0.6963 | 0.03306 | 87 | 0.7784 | 0.04432 | 50 | 1.205 | 0.07201 | 140 | 0.2628 | 0.0129 | 50 |
 | mldsa87_verify | 0.09643 | 0.0008147 | 80 | 0.1105 | 0.0008294 | 170 | 0.1548 | 0.0004587 | 50 | 0.03545 | 0.0002655 | 113 |
+
+### UOV (NIST additional signatures, round 3)
+
+UOV is not yet in a fleet sweep. These rows are from the development machine,
+an Apple M4 Pro (`dyson`, macOS), on 2026-11-30 with Pilot `a6e6e77`, driven
+by the same `measure` invocation as `scripts/bench_all_pk.sh` with
+`PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`.
+pkc keygen and sign are classic's, and pkc+skc verify is pkc's, so they are
+not listed.
+
+| Operation | M4 Pro ms/op | M4 Pro CI width (90%) | M4 Pro Runs |
+|---|---|---|---|
+| uov_ip_classic_keygen | 2.021 | 0.00643 | 230 |
+| uov_ip_classic_sign | 0.09437 | 0.0003566 | 50 |
+| uov_ip_classic_verify | 0.03383 | 7.802e-05 | 50 |
+| uov_ip_pkc_verify | 0.6294 | 0.001705 | 230 |
+| uov_ip_pkcskc_keygen | 1.587 | 0.005281 | 52 |
+| uov_ip_pkcskc_sign | 0.7642 | 0.00187 | 170 |
+| uov_is_classic_keygen | 2.302 | 0.00607 | 50 |
+| uov_is_classic_sign | 0.06701 | 0.0007367 | 50 |
+| uov_is_classic_verify | 0.03183 | 7.091e-05 | 52 |
+| uov_is_pkc_verify | 0.7674 | 0.004668 | 50 |
+| uov_is_pkcskc_keygen | 1.848 | 0.004158 | 80 |
+| uov_is_pkcskc_sign | 0.8506 | 0.005194 | 110 |
+| uov_iii_classic_keygen | 11.53 | 0.05564 | 170 |
+| uov_iii_classic_sign | 0.345 | 0.002313 | 52 |
+| uov_iii_classic_verify | 0.0999 | 0.0002251 | 50 |
+| uov_iii_pkc_verify | 2.578 | 0.03044 | 50 |
+| uov_iii_pkcskc_keygen | 8.737 | 0.03784 | 50 |
+| uov_iii_pkcskc_sign | 3.067 | 0.007008 | 80 |
+| uov_v_classic_keygen | 35.21 | 0.1271 | 80 |
+| uov_v_classic_sign | 0.7867 | 0.01214 | 50 |
+| uov_v_classic_verify | 0.2114 | 0.001903 | 50 |
+| uov_v_pkc_verify | 6.188 | 0.06898 | 86 |
+| uov_v_pkcskc_keygen | 26.09 | 0.09274 | 320 |
+| uov_v_pkcskc_sign | 7.276 | 0.04089 | 55 |
 
 ### NTRU (NIST PQC round 3)
 
@@ -817,6 +972,20 @@ integration.
   sweep under `cargo test --release --lib -- ntru --ignored`. The files in
   `kat/` are unmodified copies from NIST's submission package
   (`kat/README.md` gives their source and SHA-256 digests).
+- UOV reproduces the Round-3 submission's reference implementation, run
+  through NIST's KAT harness, for all four parameter sets and all three
+  variants: `tests/vectors/uov_r3_kat.txt` holds the first ten records per
+  set (seed, message, csk, SHA-256 digests of cpk, epk and esk, and the
+  signature), regenerated by `scripts/gen_uov_ref_vectors.sh`, whose
+  cross-check asserts that the variants agree on every field. `reference_kat`
+  replays each set's first record in a debug build and all forty in a release
+  build: key generation from the KAT DRBG, both expansions, esk import,
+  signing under esk and (by the §5.1.3 path) under csk, and verification
+  under cpk and epk. Unit tests check the sizes against Table 4, the field
+  arithmetic exhaustively (including FIPS 197's {57}·{83} = {c1} in
+  $\mathbb{F}_{256}$), word-wise against scalar products, the elimination on
+  random and singular systems, refusal of altered signatures and of an esk
+  that is not its seed's expansion, and every wire and blob round trip.
 - NTRUEncrypt parameter sets are checked against
   `tests/vectors/ntru_ees_sves3_reference.txt` by tests generated by the
   `define_ees_set!` macro in `ntru_ees_core.rs`. The reference implementation's
@@ -859,6 +1028,24 @@ in [README.md](README.md).
   (local copy: `pubs/ntru-round3-specification.pdf`). This crate's round-3 NTRU
   implementation is written from that specification and validates against the
   package's KAT files.
+- Ward Beullens, Ming-Shing Chen, Jintai Ding, Boru Gong, Matthias J.
+  Kannwischer, Jacques Patarin, Bo-Yuan Peng, Dieter Schmidt, Cheng-Jhih Shih,
+  Chengdong Tao and Bo-Yin Yang, *UOV: Unbalanced Oil and Vinegar — Algorithm
+  Specifications and Supporting Documentation*, version 3.0, 2026-08-30,
+  NIST additional signatures Round 3, published in NIST's package `UOV-R3.zip`
+  (<https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip>)
+  (local copy: `pubs/uov-round3-specification.pdf`). This crate's UOV is
+  written from that specification and validates against the package's
+  reference implementation.
+- Aviad Kipnis, Jacques Patarin and Louis Goubin, "Unbalanced Oil and Vinegar
+  Signature Schemes," *EUROCRYPT '99*, LNCS 1592, pp. 206–222, 1999.
+  DOI: [10.1007/3-540-48910-X_15](https://doi.org/10.1007/3-540-48910-X_15)
+  (local copy:
+  `pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`)
+- Ward Beullens, Ming-Shing Chen, Shih-Hao Hung, Matthias J. Kannwischer,
+  Bo-Yuan Peng, Cheng-Jhih Shih and Bo-Yin Yang, "Oil and Vinegar: Modern
+  Parameters and Implementations," *IACR TCHES* 2023(3), pp. 321–365.
+  DOI: [10.46586/tches.v2023.i3.321-365](https://doi.org/10.46586/tches.v2023.i3.321-365)
 - K. E. Batcher, "Sorting networks and their applications", *AFIPS Spring
   Joint Computer Conference*, 1968, pp. 307–314 (the constant-time sort in
   `Fixed_Type`).
@@ -883,6 +1070,8 @@ in [README.md](README.md).
 - Reference code is used only as a black-box oracle for test vectors and as a
   benchmark baseline, never as a source for this crate's code. It is fetched on
   demand into a gitignored `third_party/` directory by
-  `scripts/fetch_mlkem_refs.sh` and `scripts/fetch_mldsa_refs.sh`, and into a
+  `scripts/fetch_mlkem_refs.sh`, `scripts/fetch_mldsa_refs.sh` and
+  `scripts/fetch_uov_ref.sh` (the UOV package, checked against its SHA-256),
+  and into a
   scratch build by `scripts/ees_ref_vectors/generate.sh` (Security Innovation's
   NTRUEncrypt at a pinned commit). None of it is vendored in the repository.

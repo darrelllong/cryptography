@@ -104,10 +104,12 @@ behavior explicit at import sites.
 - `SchmidtSamoa` — encryption
 - `Dh` — finite-field Diffie-Hellman key exchange
 
-### Post-quantum lattice schemes
+### Post-quantum schemes
 
 - `MlKem` (`ML-KEM-512/768/1024`) — key encapsulation mechanism
 - `MlDsa` (`ML-DSA-44/65/87`) — digital signatures
+- `Uov` (`uov-Ip/Is/III/V`, classic, pkc and pkc+skc) — multivariate digital
+  signatures
 - Details, usage notes, and PQ-specific benchmarks are documented in
   [POSTQUANTUM.md](POSTQUANTUM.md).
 

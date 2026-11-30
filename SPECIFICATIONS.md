@@ -102,6 +102,7 @@ source in a header comment.
 | Cocks | keygen, encrypt, decrypt | Cocks, CESG memorandum (1973) | round-trip tests | prime validation, `pi` invertibility |
 | ML-KEM | keygen, encaps, decaps | FIPS 203 | `tests/vectors/ml_kem_acvp_fips203.txt` (NIST ACVP), pq-crystals oracle vectors | §7.2 and §7.3 key checks, pair-wise test on seedless import, implicit rejection |
 | ML-DSA | keygen, sign, verify | FIPS 204 | `tests/vectors/ml_dsa_fips204_subset.txt` (ACVP keyGen, sigGen, sigVer) | expanded-key consistency, range checks, hedged and deterministic paths |
+| UOV | keygen, sign, verify, ExpandPK, ExpandSK | NIST additional signatures Round 3, "UOV: Algorithm Specifications and Supporting Documentation" v3.0 | `tests/vectors/uov_r3_kat.txt` (the submission's reference run through NIST's KAT harness; all four sets, all three variants) | esk import must equal its seed's expansion, constant-time elimination, signatures interoperable across variants |
 | NTRU (round 3) | keygen, encaps, decaps | NIST round-3 submission, "NTRU: Algorithm Specifications and Supporting Documentation" | the four submission KAT files, 100 entries each (release-only) | zero polynomials refused, sampler bounds, implicit rejection |
 | NTRUEncrypt SVES-3 | keygen, encrypt, decrypt | EESS #1 v3.1 (IEEE Std 1363.1-2008 / ANSI X9.98 sets) | `tests/vectors/ntru_ees_sves3_reference.txt` (interoperability with the standard authors' implementation) | step p refusal rates measured, `dm0` pinned two ways, canonical encoding enforced; parameter sources are tabulated in the `ntru_ees_core` module documentation |
 
@@ -169,6 +170,8 @@ signed, is listed once and said to do both.
 | ML-DSA | keygen | `acvp_keygen_vectors_match_for_every_parameter_set` |
 | ML-DSA | sign | `acvp_siggen_vectors_match_for_every_parameter_set_and_both_variants` |
 | ML-DSA | verify | `acvp_sigver_vectors_get_nists_verdict_for_every_parameter_set`, `verify_refuses_reference_signature_with_one_flipped_bit_at_every_offset` |
+| UOV | keygen, sign, verify | `reference_kat` and `reference_kat_full` (the latter `#[ignore]`-gated), every parameter set and variant |
+| UOV | key forms and encodings | `variants_store_one_key_pair`, `wire_and_blob_round_trips`, `sizes_match_table_4` |
 | NTRU (round 3) | keygen, encaps, decaps | `nist_kat` and `nist_kat_full` (the latter `#[ignore]`-gated), once per parameter set |
 | NTRU (round 3) | sampler bounds | `keygen_never_uses_zero_f`, `encaps_never_uses_zero_r`, `sample_fg_refuses_exactly_the_zero_polynomials` |
 | NTRUEncrypt SVES-3 | keygen | `public_key_plausibility_test`, `crate_vector_blocks_are_reproduced` |

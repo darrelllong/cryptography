@@ -15,6 +15,16 @@
 # local build folds away. Every one of the nine is a message length, the
 # table's one-time state, or SHA-512's padding; the script prints each with
 # the function it sits in and what it tests, so a CI log is enough to read.
+# uov-sign (203, read under rustc 1.100.0 and 1.100.1) is UOV signing under
+# either key form. Each branch was mapped to its source line through a build
+# with line tables: slice and range bounds on public indices, iterator and
+# chunk ends, allocation sizes and results, the key's form and parameter set,
+# SHAKE256's absorb and squeeze positions, the T-table AES key schedule and
+# rounds over the public seed_pk (ExpandP), and the one test the scheme makes
+# on a secret, whether the linear system was singular, after which that
+# attempt's vinegar vector is discarded (§5.1.1 of the UOV specification). The
+# field arithmetic and the elimination emit no conditional branch of their own.
+#
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
 tag-comparison 3
 aes128-ct 0
@@ -37,3 +47,4 @@ ntru-hps509-decaps 4
 chacha20-keystream 16
 poly1305-mac 2
 chacha20poly1305-open 4
+uov-sign 203

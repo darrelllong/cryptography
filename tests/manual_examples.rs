@@ -10,7 +10,7 @@ use cryptography::vt::{
     MlDsaParameterSet, MlDsaSignature, MlKem, MlKemParameterSet, MlKemPrivateKey, MlKemPublicKey,
     NtruEes443Ep1, NtruEes443Ep1Ciphertext, NtruEes443Ep1PublicKey, NtruEesError, NtruHps509,
     NtruHps509Ciphertext, NtruHps509PublicKey, NtruHrss701, NtruHrss701PublicKey, Paillier, Rsa,
-    RsaOaep, RsaPss,
+    RsaOaep, RsaPss, Uov, UovParameterSet, UovPrivateKey, UovPublicKey, UovSignature, UovVariant,
 };
 use cryptography::{
     Aes128, Aes256, Cbc, ChaCha20, Cmac, Csprng, Ctr, CtrDrbgAes256, Gcm, Gmac, Hmac, Rabbit,
@@ -419,6 +419,30 @@ fn manual_postquantum_examples() {
     let sig_round =
         MlDsaSignature::from_wire_bytes(MlDsaParameterSet::MlDsa65, &sig_wire).expect("signature");
     assert!(MlDsa::verify(&dsa_pk, b"release manifest", &sig_round));
+
+    // UOV (NIST additional signatures, round 3): one key pair in its forms.
+    let uov = UovParameterSet::UovIp;
+    let (cpk, csk) = Uov::keygen(uov, UovVariant::PkcSkc, &mut rng);
+    let uov_sig = Uov::sign(&csk, b"release manifest", &mut rng).expect("sign");
+    assert!(Uov::verify(&cpk, b"release manifest", &uov_sig));
+    assert!(!Uov::verify(&cpk, b"tampered", &uov_sig));
+
+    let (epk, esk) = (cpk.expand(), csk.expand());
+    let salt: [u8; 16] = uov_sig.to_wire_bytes()[uov.signature_len() - 16..]
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        Uov::sign_with_salt(&esk, b"release manifest", &salt),
+        Some(uov_sig.clone())
+    );
+    assert!(Uov::verify(&epk, b"release manifest", &uov_sig));
+
+    let cpk_round = UovPublicKey::from_wire_bytes(uov, &cpk.to_wire_bytes()).expect("cpk");
+    let csk_round = UovPrivateKey::from_key_blob(&csk.to_key_blob()).expect("csk");
+    let uov_sig_round =
+        UovSignature::from_wire_bytes(uov, &uov_sig.to_wire_bytes()).expect("signature");
+    assert_eq!(csk_round, csk);
+    assert!(Uov::verify(&cpk_round, b"release manifest", &uov_sig_round));
 
     // NTRU-HPS-2048-509 (NIST PQC round-3 alternate KEM, KAT-validated).
     let (ntru_pk, ntru_sk) = NtruHps509::keygen(&mut rng);

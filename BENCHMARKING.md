@@ -161,6 +161,7 @@ scripts/bench_all.sh`).
 | X448 (RFC 7748) | `x448_keygen`, `x448_agree`, `x448_scalar_mult_base`, `x448_scalar_mult` |
 | ML-KEM | `mlkem512_keygen`, `mlkem512_encaps`, `mlkem512_decaps`, `mlkem768_keygen`, `mlkem768_encaps`, `mlkem768_decaps`, `mlkem1024_keygen`, `mlkem1024_encaps`, `mlkem1024_decaps` |
 | ML-DSA | `mldsa44_keygen`, `mldsa44_sign`, `mldsa44_verify`, `mldsa65_keygen`, `mldsa65_sign`, `mldsa65_verify`, `mldsa87_keygen`, `mldsa87_sign`, `mldsa87_verify` |
+| UOV | `uov_<set>_<variant>_<operation>` for set `ip`, `is`, `iii`, `v`; variant `classic`, `pkc`, `pkcskc`; operation `keygen`, `sign`, `verify` (the sweep scripts measure classic keygen, sign and verify, pkc verify, and pkc+skc keygen and sign) |
 | DSA 1024 | `dsa_sign_1024`, `dsa_verify_1024` |
 | ElGamal 1024 | `elgamal_encrypt_1024`, `elgamal_decrypt_1024` |
 | Paillier 1024 | `paillier_encrypt_1024`, `paillier_decrypt_1024` |

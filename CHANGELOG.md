@@ -9,14 +9,33 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## [Unreleased]
 
+### Added
+- UOV, the Unbalanced Oil and Vinegar signature scheme, from its NIST
+  additional-signatures Round-3 specification (v3.0, 2026-08-30): the four
+  parameter sets uov-Ip, uov-Is, uov-III and uov-V in the classic, pkc and
+  pkc+skc variants, as `cryptography::vt::{Uov, UovParameterSet, UovVariant,
+  UovPublicKey, UovPrivateKey, UovSignature}`. Keys convert between forms by
+  UOV.ExpandPK and UOV.ExpandSK, signing is constant time in the secret key
+  (claim `uov-sign` of `scripts/ct_codegen.sh`, read on all three targets),
+  and an imported esk must equal its seed's expansion. Conformance:
+  `tests/vectors/uov_r3_kat.txt`, ten records per set from the submission's
+  reference implementation run through NIST's KAT harness
+  (`scripts/fetch_uov_ref.sh`, `scripts/gen_uov_ref_vectors.sh`); every
+  record, every set and every variant reproduced byte for byte. `pilot_pk`
+  measures `uov_<set>_<variant>_<keygen|sign|verify>`, and the sweep scripts
+  include them.
+
 ### Changed
 - One constant-time multiplication in GF(2^k), k ≤ 8, serves the crate:
   `ct::gf2_mul_x` and `ct::gf2_mul` replace the copies in AES (`xtime`),
-  SNOW 3G (`MULx` and its constant multiply), Kuznyechik and Twofish.
-  Kuznyechik keeps an early-exit product for the
+  SNOW 3G (`MULx` and its constant multiply), Kuznyechik and Twofish, and
+  carry UOV's F_16 and F_256. Kuznyechik keeps an early-exit product for the
   tables it builds at compile time. `ct::SecretVec` (a scrubbed heap buffer)
   replaces ECIES's private one, and `ct::boxed_secret` the seed-boxing
   helpers of ML-KEM and ML-DSA.
+- The aarch64-unknown-linux-gnu codegen budgets for tag-comparison and
+  ed25519-sign are 3 and 9 under rustc 1.100.0, read on baase: SHA-256's
+  padding position and the comb table's initialisation state, both public.
 - The Cortex-X925 column of the published benchmark tables was taken again on
   2026-09-28 with Pilot `f01eec4` (public key) and `475063f` (symmetric and
   hash), and added to the tables beside the EPYC 7452, i5-8259U and Cortex-A76

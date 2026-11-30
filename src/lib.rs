@@ -370,7 +370,8 @@ impl<C: GcmSivBlockCipher> Aead for AesGcmSiv<C> {
 /// that in their own documentation: [`x25519`](crate::public_key::x25519) and
 /// [`x448`](crate::public_key::x448) (RFC 7748 Montgomery ladders),
 /// [`ml_kem`](crate::public_key::ml_kem) (decapsulation, including the
-/// implicit-rejection selection), and the NTRU round-3 KEMs. They live here
+/// implicit-rejection selection), [`uov`](crate::public_key::uov) (signing),
+/// and the NTRU round-3 KEMs. They live here
 /// because they share the public-key serialization conventions.
 pub mod vt {
     pub use crate::public_key::cocks::{Cocks, CocksPrivateKey, CocksPublicKey};
@@ -459,6 +460,9 @@ pub mod vt {
     pub use crate::public_key::rsa_pkcs1::{RsaOaep, RsaPss};
     pub use crate::public_key::schmidt_samoa::{
         SchmidtSamoa, SchmidtSamoaPrivateKey, SchmidtSamoaPublicKey,
+    };
+    pub use crate::public_key::uov::{
+        Uov, UovParameterSet, UovPrivateKey, UovPublicKey, UovSignature, UovVariant,
     };
     pub use crate::public_key::x25519::{X25519PrivateKey, X25519PublicKey, X25519};
     pub use crate::public_key::x448::{X448PrivateKey, X448PublicKey, X448};

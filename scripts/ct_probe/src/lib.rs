@@ -10,7 +10,8 @@ use cryptography::ChaCha20;
 use cryptography::vt::{
     Ed25519PrivateKey, Ed25519Signature, MlKem, MlKemCiphertext, MlKemPrivateKey,
     MlKemSharedSecret, NtruHps509, NtruHps509Ciphertext, NtruHps509PrivateKey,
-    NtruHps509SharedSecret, X25519, X25519PrivateKey, X25519PublicKey, X448,
+    NtruHps509SharedSecret, Uov, UovPrivateKey, UovSignature, X25519, X25519PrivateKey,
+    X25519PublicKey, X448,
 };
 use cryptography::{
     Aes128Ct, Camellia128Ct, Cast128Ct, DesCt, GrasshopperCt, Hmac, MagmaCt, Present80Ct, SeedCt,
@@ -180,4 +181,17 @@ pub extern "Rust" fn ntru_hps509_decaps(
     ciphertext: &NtruHps509Ciphertext,
 ) -> NtruHps509SharedSecret {
     NtruHps509::decaps(key, ciphertext)
+}
+
+/// UOV signing: the vinegar vector, the linear system [L | t − y] and its
+/// elimination, whose claim is that only lengths, loop counts, the key's form
+/// and parameter set, and whether the system was singular decide anything.
+#[inline(never)]
+#[no_mangle]
+pub extern "Rust" fn uov_sign(
+    key: &UovPrivateKey,
+    message: &[u8],
+    salt: &[u8; 16],
+) -> Option<UovSignature> {
+    Uov::sign_with_salt(key, message, salt)
 }

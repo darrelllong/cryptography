@@ -62,7 +62,7 @@ use cryptography::vt::{
     ElGamal, MlDsa, MlDsaParameterSet, MlKem, MlKemParameterSet, NtruEes1087Ep1, NtruEes1087Ep2,
     NtruEes1171Ep1, NtruEes1499Ep1, NtruEes401Ep1, NtruEes443Ep1, NtruEes449Ep1, NtruEes541Ep1,
     NtruEes677Ep1, NtruHps509, NtruHps677, NtruHps821, NtruHrss701, Paillier, Rabin, Rsa, RsaOaep,
-    RsaPss, SchmidtSamoa, X25519, X448,
+    RsaPss, SchmidtSamoa, Uov, UovParameterSet, UovVariant, X25519, X448,
 };
 use cryptography::{Csprng, CtrDrbgAes256, Sha256};
 
@@ -1253,11 +1253,70 @@ fn main() {
             }
             ms_per_op(t0.elapsed(), n)
         }
-        _ => {
-            eprintln!("unknown operation: {}", op);
-            std::process::exit(1);
-        }
+        // ── UOV (NIST additional signatures, round 3) ─────────────────────────
+        uov if uov.starts_with("uov_") => uov_ms(uov, &mut rng),
+        _ => unknown_operation(&op),
     };
 
     println!("{:.6}", ms);
+}
+
+fn unknown_operation(op: &str) -> ! {
+    eprintln!("unknown operation: {op}");
+    std::process::exit(1);
+}
+
+/// `uov_<set>_<variant>_<operation>`: set `ip`, `is`, `iii` or `v`; variant
+/// `classic`, `pkc` or `pkcskc`; operation `keygen`, `sign` or `verify`.
+fn uov_ms(op: &str, rng: &mut CtrDrbgAes256) -> f64 {
+    let fields: Vec<&str> = op.split('_').collect();
+    let ["uov", set, variant, operation] = fields[..] else {
+        unknown_operation(op)
+    };
+    // Base iteration counts scale with the work: n²m field products for key
+    // generation and a compressed key's ExpandP, and the per-attempt solve
+    // for signing, all roughly 10× larger for uov-V than for uov-Ip.
+    let (params, scale) = match set {
+        "ip" => (UovParameterSet::UovIp, 10),
+        "is" => (UovParameterSet::UovIs, 8),
+        "iii" => (UovParameterSet::UovIII, 3),
+        "v" => (UovParameterSet::UovV, 1),
+        _ => unknown_operation(op),
+    };
+    let variant = match variant {
+        "classic" => UovVariant::Classic,
+        "pkc" => UovVariant::Pkc,
+        "pkcskc" => UovVariant::PkcSkc,
+        _ => unknown_operation(op),
+    };
+    match operation {
+        "keygen" => {
+            let n = pk_iters(4 * scale);
+            let t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Uov::keygen(params, variant, rng));
+            }
+            ms_per_op(t0.elapsed(), n)
+        }
+        "sign" => {
+            let (_, sk) = Uov::keygen(params, variant, rng);
+            let n = pk_iters(40 * scale);
+            let t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Uov::sign(&sk, &MSG, rng).unwrap());
+            }
+            ms_per_op(t0.elapsed(), n)
+        }
+        "verify" => {
+            let (pk, sk) = Uov::keygen(params, variant, rng);
+            let sig = Uov::sign(&sk, &MSG, rng).unwrap();
+            let n = pk_iters(40 * scale);
+            let t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Uov::verify(&pk, &MSG, &sig));
+            }
+            ms_per_op(t0.elapsed(), n)
+        }
+        _ => unknown_operation(op),
+    }
 }

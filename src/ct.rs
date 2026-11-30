@@ -4,8 +4,9 @@
 //! memory-access patterns that could leak information through timing or cache
 //! side-channels.  The key primitives are:
 //!
-//! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`) — branch-free equality
-//!   test that returns an all-ones word on match, all-zeros otherwise.
+//! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`, `eq_mask_u64`) —
+//!   branch-free equality test that returns an all-ones word on match,
+//!   all-zeros otherwise.
 //! - **Small binary fields** (`gf2_mul_x`, `gf2_mul`) — multiplication in
 //!   GF(2^k) for k ≤ 8 by shifts and masks, for every cipher and scheme whose
 //!   arithmetic lives in such a field.
@@ -209,6 +210,16 @@ fn eq_mask_u8(a: u8, b: u8) -> u8 {
     let x = u16::from(a ^ b);
     let is_zero = ((x.wrapping_sub(1) >> 8) & 1) as u8;
     0u8.wrapping_sub(is_zero)
+}
+
+/// Returns `u64::MAX` if `a == b`, `0` otherwise — no branches.
+///
+/// Same trick as [`eq_mask_u32`], widened to 64 bits.
+#[inline]
+pub(crate) fn eq_mask_u64(a: u8, b: u8) -> u64 {
+    let x = u16::from(a ^ b);
+    let is_zero = u64::from((x.wrapping_sub(1) >> 8) & 1);
+    0u64.wrapping_sub(is_zero)
 }
 
 // ---------------------------------------------------------------------------

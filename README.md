@@ -128,6 +128,10 @@ Asymmetric post-quantum work:
 - ML-DSA (Dilithium) under `cryptography::vt`:
   `MlDsa`, `MlDsaParameterSet`, typed key/signature containers, strict
   encoding validation, and in-tree arithmetic (`keygen`/`sign`/`verify`).
+- UOV (Unbalanced Oil and Vinegar, NIST additional signatures round 3) under
+  `cryptography::vt`: `Uov`, `UovParameterSet`, `UovVariant`, the four
+  parameter sets in the classic, pkc and pkc+skc key forms, and in-tree
+  F_16/F_256 arithmetic (`keygen`/`sign`/`verify`, `expand`).
 
 Documentation:
 
@@ -135,7 +139,7 @@ Documentation:
 - [R-REPORT.md](R-REPORT.md): the symmetric-cipher randomness battery and its calibration on OS-random streams
 - [SYMMETRIC.md](SYMMETRIC.md): symmetric ciphers, modes, hashes, and throughput
 - [ASYMMETRIC.md](ASYMMETRIC.md): public-key primitives, wrappers, serialization, and latency
-- [POSTQUANTUM.md](POSTQUANTUM.md): ML-KEM/ML-DSA APIs, design rationale, and PQ benchmarks
+- [POSTQUANTUM.md](POSTQUANTUM.md): ML-KEM/ML-DSA/NTRU/UOV APIs, design rationale, and PQ benchmarks
 
 ## HOWTO
 
@@ -800,6 +804,7 @@ family and supporting primitive covered in this repository:
 - Bigint arithmetic kernels (implemented in the sibling [rump](https://github.com/darrelllong/rump) crate): `comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf`, `karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf`
 - Public-key primitives and RSA standards: `cocks-1973-note-on-non-secret-encryption.pdf`, `rsa-1978.pdf`, `elgamal-1985.pdf`, `rabin-1979-digitalized-signatures-and-public-key-functions.pdf`, `paillier-1999.pdf`, `schmidt-samoa.pdf`, `rfc8017-pkcs1-v2_2.pdf`, `sp800-56b-r2.pdf`, `fips186-5.pdf`
 - Post-quantum standards: `fips203-ml-kem.pdf`, `fips204-ml-dsa.pdf`
+- UOV: `uov-round3-specification.pdf`, `kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`
 - Hash standards/papers: `rfc1321-md5.pdf`, `ripemd-160-a-strengthened-version-of-ripemd.pdf`, `fips180-4.pdf`, `fips202.pdf`
 - Modes of operation: `sp800-38a.pdf`, `sp800-38b.pdf`, `sp800-38c.pdf`, `sp800-38d.pdf`, `sp800-38e.pdf`, `sp800-38f.pdf`, `rfc3394-aes-key-wrap.pdf`, `rfc5297-siv.pdf`, `rfc7253-ocb.pdf`, `rfc8452-aes-gcm-siv.pdf`
 - SIMON / SPECK: `simon_speck_2013.pdf`
@@ -1425,6 +1430,32 @@ Boyar-Peralta AES S-box circuit paper is stored at
   month       = aug,
   doi         = {10.6028/NIST.FIPS.204},
   url         = {https://csrc.nist.gov/pubs/fips/204/final},
+}
+
+@misc{uov-round3,
+  author       = {Ward Beullens and Ming-Shing Chen and Jintai Ding and Boru Gong and
+                  Matthias J. Kannwischer and Jacques Patarin and Bo-Yuan Peng and
+                  Dieter Schmidt and Cheng-Jhih Shih and Chengdong Tao and Bo-Yin Yang},
+  title        = {{UOV}: Unbalanced Oil and Vinegar. Algorithm Specifications and
+                  Supporting Documentation, Version 3.0},
+  howpublished = {NIST Post-Quantum Cryptography: Additional Digital Signature Schemes, Round 3},
+  year         = {2026},
+  month        = aug,
+  url          = {https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip},
+  note         = {Local copy: pubs/uov-round3-specification.pdf},
+}
+
+@inproceedings{kipnis-patarin-goubin-1999,
+  author    = {Aviad Kipnis and Jacques Patarin and Louis Goubin},
+  title     = {Unbalanced Oil and Vinegar Signature Schemes},
+  booktitle = {Advances in Cryptology -- {EUROCRYPT} '99},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {1592},
+  pages     = {206--222},
+  publisher = {Springer},
+  year      = {1999},
+  doi       = {10.1007/3-540-48910-X_15},
+  note      = {Local copy: pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf},
 }
 ```
 
