@@ -804,7 +804,7 @@ family and supporting primitive covered in this repository:
 - Bigint arithmetic kernels (implemented in the sibling [rump](https://github.com/darrelllong/rump) crate): `comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf`, `karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf`
 - Public-key primitives and RSA standards: `cocks-1973-note-on-non-secret-encryption.pdf`, `rsa-1978.pdf`, `elgamal-1985.pdf`, `rabin-1979-digitalized-signatures-and-public-key-functions.pdf`, `paillier-1999.pdf`, `schmidt-samoa.pdf`, `rfc8017-pkcs1-v2_2.pdf`, `sp800-56b-r2.pdf`, `fips186-5.pdf`
 - Post-quantum standards: `fips203-ml-kem.pdf`, `fips204-ml-dsa.pdf`
-- UOV: `uov-round3-specification.pdf`, `kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`
+- UOV: `uov-round3-specification.pdf`, `kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`, `kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf`, `beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf`
 - Hash standards/papers: `rfc1321-md5.pdf`, `ripemd-160-a-strengthened-version-of-ripemd.pdf`, `fips180-4.pdf`, `fips202.pdf`
 - Modes of operation: `sp800-38a.pdf`, `sp800-38b.pdf`, `sp800-38c.pdf`, `sp800-38d.pdf`, `sp800-38e.pdf`, `sp800-38f.pdf`, `rfc3394-aes-key-wrap.pdf`, `rfc5297-siv.pdf`, `rfc7253-ocb.pdf`, `rfc8452-aes-gcm-siv.pdf`
 - SIMON / SPECK: `simon_speck_2013.pdf`
@@ -1456,6 +1456,32 @@ Boyar-Peralta AES S-box circuit paper is stored at
   year      = {1999},
   doi       = {10.1007/3-540-48910-X_15},
   note      = {Local copy: pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf},
+}
+
+@inproceedings{kipnis-shamir-1998,
+  author    = {Aviad Kipnis and Adi Shamir},
+  title     = {Cryptanalysis of the Oil and Vinegar Signature Scheme},
+  booktitle = {Advances in Cryptology -- {CRYPTO} '98},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {1462},
+  pages     = {257--266},
+  publisher = {Springer},
+  year      = {1998},
+  doi       = {10.1007/BFb0055733},
+  note      = {Local copy: pubs/kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf},
+}
+
+@inproceedings{beullens-2021,
+  author    = {Ward Beullens},
+  title     = {Improved Cryptanalysis of {UOV} and {Rainbow}},
+  booktitle = {Advances in Cryptology -- {EUROCRYPT} 2021},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {12696},
+  pages     = {348--373},
+  publisher = {Springer},
+  year      = {2021},
+  doi       = {10.1007/978-3-030-77870-5_13},
+  note      = {Local copy: pubs/beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf},
 }
 ```
 

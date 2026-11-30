@@ -1042,6 +1042,17 @@ in [README.md](README.md).
   DOI: [10.1007/3-540-48910-X_15](https://doi.org/10.1007/3-540-48910-X_15)
   (local copy:
   `pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`)
+- Aviad Kipnis and Adi Shamir, "Cryptanalysis of the Oil and Vinegar
+  Signature Scheme," *CRYPTO '98*, LNCS 1462, pp. 257–266, 1998 (the attack
+  on balanced Oil and Vinegar that motivates $v > m$).
+  DOI: [10.1007/BFb0055733](https://doi.org/10.1007/BFb0055733)
+  (local copy:
+  `pubs/kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf`)
+- Ward Beullens, "Improved Cryptanalysis of UOV and Rainbow," *EUROCRYPT
+  2021*, LNCS 12696, pp. 348–373, 2021 (the oil-space description UOV v3.0
+  is written in, and the intersection attack of its §4.4).
+  DOI: [10.1007/978-3-030-77870-5_13](https://doi.org/10.1007/978-3-030-77870-5_13)
+  (local copy: `pubs/beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf`)
 - Ward Beullens, Ming-Shing Chen, Shih-Hao Hung, Matthias J. Kannwischer,
   Bo-Yuan Peng, Cheng-Jhih Shih and Bo-Yin Yang, "Oil and Vinegar: Modern
   Parameters and Implementations," *IACR TCHES* 2023(3), pp. 321–365.
