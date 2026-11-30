@@ -12,7 +12,7 @@
 //! - strict wire/key-blob framing.
 //!
 //! SHAKE256 comes from this crate's hash module, and AES-128 in counter mode
-//! from its cipher and mode modules; no C or FFI code is involved.
+//! from its cipher and mode modules.
 //!
 //! # Correspondence with the specification
 //!
@@ -21,11 +21,11 @@
 //! | §3.2.2 | Hash | `hash_message` |
 //! | §3.2.2 | Expand_v | `expand_v` |
 //! | §3.2.2 | Expand_sk | `expand_sk` |
-//! | §3.2.2 | ExpandP | `expand_p` |
-//! | Figure 2 | UOV.CompactKeyGen | `keygen_forms`, over `oil_products` and `upper_p3` |
-//! | Figure 2 | UOV.ExpandSK | [`UovPrivateKey::expand`], over `expand_secret` |
+//! | §3.2.2 | ExpandP | `ExpandP`, read whole by `expand_p` |
+//! | Figure 2 | UOV.CompactKeyGen | `keygen_forms`, over `t_matrices` and `upper_p3` |
+//! | Figure 2 | UOV.ExpandSK | [`UovPrivateKey::expand`], over `t_matrices` and `s_matrices` |
 //! | Figure 2 | UOV.ExpandPK | [`UovPublicKey::expand`] |
-//! | Figure 2 | UOV.Sign | `sign_core`; L and y from S for an expanded key, and for a compact key by the reordering of §5.1.3 |
+//! | Figure 2 | UOV.Sign | `sign_core`, with L and y from S (`linearize_expanded`) or by the reordering of §5.1.3 (`linearize_compact`) |
 //! | Figure 2 | UOV.Verify | `verify_map`, with the accumulators of §5.1.2 |
 //! | Figure 3 | the three variants | [`Uov::keygen`], [`Uov::sign`], [`Uov::verify`] |
 //! | §5.1.1, Algorithm 1 | Gaussian elimination | `solve` |
@@ -38,10 +38,13 @@
 //! of field elements per monomial, read into little-endian 64-bit words so
 //! that element i of a vector occupies the same b bits (b = log2 q) that it
 //! does in the byte string. Nearly every product the scheme forms is such a
-//! vector times a scalar c, computed a word at a time: for each bit position
-//! i of the lanes, the lanes whose bit i is set select the partial product
-//! c·x^i, broadcast to every lane. Inverses are c^(q−2) by a fixed
-//! square-and-multiply chain.
+//! vector times a field element c, computed a word at a time: c is prepared
+//! as a `Scalar`, the products c·x^i broadcast to every lane, and each word
+//! as a `Spread`, its lanes' bits i widened to masks; the lanewise product
+//! is the XOR over i of the masks ANDed with the products. Inverses are
+//! c^(q−2) by a fixed square-and-multiply chain. The field is a type
+//! parameter of the arithmetic, chosen at run time in one place,
+//! `Profile::procedures`.
 //!
 //! # Side channels
 //!
@@ -53,17 +56,20 @@
 //! constant time. What varies is the number of signing attempts: an attempt
 //! whose L is singular is retried with the next counter, which timing shows,
 //! but its vinegar vector is then discarded (§5.1.1). Verification handles
-//! only public values, and indexes its accumulators by the products of the
-//! signature's entries. `scripts/ct_codegen.sh` lists every conditional
-//! branch the compiler emits for signing (claim `uov-sign`) on three targets,
-//! and its budget files record what each turned out to test.
+//! only public values, indexes its accumulators by the products of the
+//! signature's entries, and skips the coefficients of monomials whose product
+//! is zero. `scripts/ct_codegen.sh` lists every conditional branch the
+//! compiler emits for signing (claim `uov-sign`) on three targets, and its
+//! budget files record what each turned out to test.
 //!
 //! # ExpandP
 //!
 //! ExpandP is [`Ctr`] mode over [`Aes128`] keyed by seed_pk, from the
-//! all-zero initial counter block (§3.2.2). §3.2.2 also offers 4-round AES
-//! as an option; the parameter sets of Table 4 and the submission's known
-//! answers use the full cipher, and the option is not provided.
+//! all-zero initial counter block (§3.2.2), computed a few kilobytes at a
+//! time as it is read, so no expansion holds the whole keystream. §3.2.2 also
+//! offers 4-round AES as an option; the parameter sets of Table 4 and the
+//! submission's known answers use the full cipher, and the option is not
+//! provided.
 
 use core::fmt;
 
@@ -83,7 +89,11 @@ const WORD_BITS: usize = u64::BITS as usize;
 const WORD_BYTES: usize = WORD_BITS / BYTE_BITS;
 /// The AES block, which is also the CTR counter block.
 const AES_BLOCK_BYTES: usize = 16;
-/// The larger log2 q of §3.3, which sizes the partial-product tables.
+/// AES blocks of ExpandP's keystream computed at a time: 4 KiB, enough that
+/// each call into the cipher amortizes its setup, little enough to stay in
+/// the L1 cache.
+const EXPAND_P_BLOCKS: usize = 256;
+/// The larger log2 q of §3.3, which sizes [`Scalar`] and [`Spread`].
 const MAX_FIELD_BITS: usize = 8;
 
 // ===========================================================================
@@ -167,6 +177,14 @@ impl Profile {
         match self.field {
             FieldKind::Gf16 => Gf16::BITS,
             FieldKind::Gf256 => Gf256::BITS,
+        }
+    }
+
+    /// The scheme's procedures over this set's field.
+    fn procedures(self) -> &'static dyn Procedures {
+        match self.field {
+            FieldKind::Gf16 => &Gf16,
+            FieldKind::Gf256 => &Gf256,
         }
     }
 
@@ -307,22 +325,25 @@ fn inverse<F: Field>(a: u8) -> u8 {
     power
 }
 
-/// For a scalar c, the partial products c·x^i (i < BITS) broadcast to every
-/// lane; for a vector word, its lane masks (bit i of each lane, widened to
-/// the lane). A lanewise product is the XOR over i of the two tables ANDed.
-type Lanes = [u64; MAX_FIELD_BITS];
+/// A field element c prepared as a multiplier: c·x^i for each i < BITS,
+/// broadcast to every lane of a word.
+type Scalar = [u64; MAX_FIELD_BITS];
 
-fn multiples<F: Field>(c: u8) -> Lanes {
-    let mut table = [0; MAX_FIELD_BITS];
+/// One word of a vector prepared as a multiplicand: for each i < BITS, bit i
+/// of every lane, widened to fill the lane.
+type Spread = [u64; MAX_FIELD_BITS];
+
+fn scalar<F: Field>(c: u8) -> Scalar {
+    let mut products = [0; MAX_FIELD_BITS];
     let mut term = c;
-    for slot in &mut table[..F::BITS] {
-        *slot = F::LANE_ONES * u64::from(term);
+    for product in &mut products[..F::BITS] {
+        *product = F::LANE_ONES * u64::from(term);
         term = xtime::<F>(term);
     }
-    table
+    products
 }
 
-fn lane_masks<F: Field>(word: u64) -> Lanes {
+fn spread_word<F: Field>(word: u64) -> Spread {
     let mut masks = [0; MAX_FIELD_BITS];
     for (i, mask) in masks[..F::BITS].iter_mut().enumerate() {
         *mask = ((word >> i) & F::LANE_ONES) * F::LANE;
@@ -330,31 +351,32 @@ fn lane_masks<F: Field>(word: u64) -> Lanes {
     masks
 }
 
-fn lane_product<F: Field>(masks: &Lanes, c: &Lanes) -> u64 {
-    masks[..F::BITS]
+/// x·c lane by lane: each lane XORs together the c·x^i its bits i select.
+fn lane_product<F: Field>(x: &Spread, c: &Scalar) -> u64 {
+    x[..F::BITS]
         .iter()
         .zip(&c[..F::BITS])
         .fold(0, |product, (mask, term)| product ^ (mask & term))
 }
 
-/// acc += c·x, lane by lane.
-fn mul_add<F: Field>(acc: &mut [u64], x: &[u64], c: &Lanes) {
+/// acc += c·x.
+fn mul_add<F: Field>(acc: &mut [u64], x: &[u64], c: &Scalar) {
     for (a, &word) in acc.iter_mut().zip(x) {
-        *a ^= lane_product::<F>(&lane_masks::<F>(word), c);
+        *a ^= lane_product::<F>(&spread_word::<F>(word), c);
     }
 }
 
-/// acc += c·x for an x whose lane masks `spread` has already formed: the
-/// form for a vector that meets many scalars.
-fn mul_add_spread<F: Field>(acc: &mut [u64], x: &[Lanes], c: &Lanes) {
-    for (a, masks) in acc.iter_mut().zip(x) {
-        *a ^= lane_product::<F>(masks, c);
+/// acc += c·x for an x already spread, which pays when one vector meets
+/// many field elements.
+fn mul_add_spread<F: Field>(acc: &mut [u64], x: &[Spread], c: &Scalar) {
+    for (a, word) in acc.iter_mut().zip(x) {
+        *a ^= lane_product::<F>(word, c);
     }
 }
 
-fn spread<F: Field>(x: &[u64], out: &mut [Lanes]) {
-    for (masks, &word) in out.iter_mut().zip(x) {
-        *masks = lane_masks::<F>(word);
+fn spread<F: Field>(x: &[u64], out: &mut [Spread]) {
+    for (spread, &word) in out.iter_mut().zip(x) {
+        *spread = spread_word::<F>(word);
     }
 }
 
@@ -392,9 +414,32 @@ fn upper_pairs(size: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..size).flat_map(move |j| (j..size).map(move |k| (j, k)))
 }
 
+/// The monomials x_j·x_k whose coefficients ExpandP produces, in its order:
+/// those of P1, (j, k) with j ≤ k < v, then those of P2, j < v ≤ k (§3.3).
+fn expand_p_monomials(p: Profile) -> impl Iterator<Item = (usize, usize)> {
+    let (v, n) = (p.v(), p.n);
+    upper_pairs(v).chain((0..v).flat_map(move |j| (v..n).map(move |k| (j, k))))
+}
+
 // ===========================================================================
 // Encoding (§3.3)
 // ===========================================================================
+
+/// Read one vector's encoding into its words, little-endian; a final
+/// partial word is assembled from the bytes it has.
+fn decode_into(encoding: &[u8], words: &mut [u64]) {
+    let mut chunks = encoding.chunks_exact(WORD_BYTES);
+    for (word, chunk) in words.iter_mut().zip(&mut chunks) {
+        *word = u64::from_le_bytes(chunk.try_into().expect("a whole word"));
+    }
+    let tail = chunks.remainder();
+    if !tail.is_empty() {
+        words[encoding.len() / WORD_BYTES] = tail
+            .iter()
+            .rev()
+            .fold(0, |word, &byte| (word << BYTE_BITS) | u64::from(byte));
+    }
+}
 
 /// Read consecutive encodings of `len`-element vectors into words, one
 /// vector per `p.words(len)` words.
@@ -405,11 +450,7 @@ fn decode_vectors(p: Profile, bytes: &[u8], len: usize) -> Vec<u64> {
         .chunks_exact_mut(width)
         .zip(bytes.chunks_exact(stride))
     {
-        for (word, chunk) in vector.iter_mut().zip(encoding.chunks(WORD_BYTES)) {
-            let mut le = [0; WORD_BYTES];
-            le[..chunk.len()].copy_from_slice(chunk);
-            *word = u64::from_le_bytes(le);
-        }
+        decode_into(encoding, vector);
     }
     words
 }
@@ -418,12 +459,14 @@ fn decode_vectors(p: Profile, bytes: &[u8], len: usize) -> Vec<u64> {
 fn encode_vectors(p: Profile, words: &[u64], len: usize, out: &mut Vec<u8>) {
     let (stride, width) = (p.bytes(len), p.words(len));
     for vector in words.chunks_exact(width) {
-        let start = out.len();
-        for word in vector {
-            out.extend_from_slice(&word.to_le_bytes());
+        // Never append padding: an exactly sized secret-key buffer must
+        // not reallocate and leave its previous allocation unscrubbed.
+        for (i, word) in vector.iter().enumerate() {
+            let mut bytes = word.to_le_bytes();
+            let take = (stride - i * WORD_BYTES).min(WORD_BYTES);
+            out.extend_from_slice(&bytes[..take]);
+            crate::ct::zeroize_slice(&mut bytes);
         }
-        crate::ct::zeroize_slice(&mut out[start + stride..]);
-        out.truncate(start + stride);
     }
 }
 
@@ -441,17 +484,15 @@ fn hash_message(p: Profile, message: &[u8], salt: &[u8]) -> Vec<u64> {
     decode_vectors(p, &t, p.m)
 }
 
-/// Expand_v: SHAKE256(µ ‖ salt ‖ seed_sk ‖ ctr), read as the vinegar vector
-/// in F_q^v.
-fn expand_v(p: Profile, message: &[u8], salt: &[u8], seed_sk: &[u8], ctr: u8) -> SecretVec<u64> {
+/// Expand_v: SHAKE256(µ ‖ salt ‖ seed_sk ‖ ctr), the encoding of the
+/// vinegar vector in F_q^v, written to `out`.
+fn expand_v(message: &[u8], salt: &[u8], seed_sk: &[u8], ctr: u8, out: &mut [u8]) {
     let mut xof = Shake256::new();
     xof.update(message);
     xof.update(salt);
     xof.update(seed_sk);
     xof.update(&[ctr]);
-    let mut bytes = SecretVec::<u8>::zeroed(p.bytes(p.v()));
-    xof.squeeze(&mut bytes);
-    SecretVec::from_vec(decode_vectors(p, &bytes, p.v()))
+    xof.squeeze(out);
 }
 
 /// Expand_sk: SHAKE256(seed_sk), read as seed_pk ‖ O, O column by column.
@@ -465,69 +506,137 @@ fn expand_sk(p: Profile, seed_sk: &[u8]) -> ([u8; PK_SEED_BYTES], SecretVec<u64>
     (seed_pk, SecretVec::from_vec(decode_vectors(p, &o, p.v())))
 }
 
-/// ExpandP: the AES-128-CTR keystream under seed_pk from the zero counter
-/// block, read as {P1_i} ‖ {P2_i}.
+/// ExpandP's keystream: AES-128-CTR under seed_pk from the zero counter
+/// block, computed `EXPAND_P_BLOCKS` blocks at a time as it is read. `skip`
+/// passes over bytes without computing them, the lazy sampling of §5.1.2.
+struct ExpandP {
+    ctr: Ctr<Aes128>,
+    buffer: Vec<u8>,
+    /// Keystream offset of `buffer[0]`, once the buffer holds keystream.
+    start: Option<usize>,
+    /// Keystream offset of the next byte to read.
+    offset: usize,
+}
+
+impl ExpandP {
+    fn new(seed_pk: &[u8; PK_SEED_BYTES]) -> Self {
+        Self {
+            ctr: Ctr::new(Aes128::new(seed_pk)),
+            buffer: vec![0; EXPAND_P_BLOCKS * AES_BLOCK_BYTES],
+            start: None,
+            offset: 0,
+        }
+    }
+
+    fn read(&mut self, out: &mut [u8]) {
+        let mut done = 0;
+        while done < out.len() {
+            let start = match self.start {
+                Some(start) if (start..start + self.buffer.len()).contains(&self.offset) => start,
+                _ => self.refill(),
+            };
+            let available = &self.buffer[self.offset - start..];
+            let take = available.len().min(out.len() - done);
+            out[done..done + take].copy_from_slice(&available[..take]);
+            done += take;
+            self.offset += take;
+        }
+    }
+
+    fn skip(&mut self, len: usize) {
+        self.offset += len;
+    }
+
+    /// Compute the buffer's worth of keystream from the block holding
+    /// `offset`, whose counter is its index (SP 800-38A §B.1).
+    fn refill(&mut self) -> usize {
+        let block = self.offset / AES_BLOCK_BYTES;
+        let counter = (block as u128).to_be_bytes();
+        self.buffer.fill(0);
+        self.ctr.apply_keystream(&counter, &mut self.buffer);
+        let start = block * AES_BLOCK_BYTES;
+        self.start = Some(start);
+        start
+    }
+}
+
+/// ExpandP read whole: {P1_i} and {P2_i}, one m-vector per monomial.
 fn expand_p(p: Profile, seed_pk: &[u8; PK_SEED_BYTES]) -> (Vec<u64>, Vec<u64>) {
-    let p1_bytes = p.bytes(p.m * triangle(p.v()));
-    let mut stream = vec![0; p1_bytes + p.bytes(p.m * p.v() * p.m)];
-    Ctr::new(Aes128::new(seed_pk)).apply_keystream(&[0; AES_BLOCK_BYTES], &mut stream);
-    let (p1, p2) = stream.split_at(p1_bytes);
-    (decode_vectors(p, p1, p.m), decode_vectors(p, p2, p.m))
+    let (stride, width) = (p.bytes(p.m), p.words(p.m));
+    let mut stream = ExpandP::new(seed_pk);
+    let mut encoding = vec![0; stride];
+    let mut read = |count: usize| {
+        let mut words = vec![0; count * width];
+        for vector in words.chunks_exact_mut(width) {
+            stream.read(&mut encoding);
+            decode_into(&encoding, vector);
+        }
+        words
+    };
+    let p1 = read(triangle(p.v()));
+    let p2 = read(p.v() * p.m);
+    (p1, p2)
 }
 
 // ===========================================================================
 // Key generation (Figures 2 and 3)
 // ===========================================================================
 
-/// multiples(O\[j\]\[c\]) at index j·m + c, from O's packed columns.
-fn oil_multiples<F: Field>(p: Profile, o: &[u64]) -> SecretVec<Lanes> {
+/// O's entries as scalars, O\[j\]\[c\] at index j·m + c, from O's packed
+/// columns.
+fn oil_scalars<F: Field>(p: Profile, o: &[u64]) -> SecretVec<Scalar> {
     let (v, m, width) = (p.v(), p.m, p.words(p.v()));
     let mut table = SecretVec::zeroed(v * m);
     for j in 0..v {
         for c in 0..m {
-            table[j * m + c] = multiples::<F>(get::<F>(vector(o, c, width), j));
+            table[j * m + c] = scalar::<F>(get::<F>(vector(o, c, width), j));
         }
     }
     table
 }
 
-/// T_i = P1_i·O + P2_i and, when asked, S_i = T_i + P1_iᵀ·O = (P1_i +
-/// P1_iᵀ)·O + P2_i (ExpandSK line 4), as m-vectors indexed by (j, c) ∈
-/// \[v\]×\[m\]. P1_i is upper triangular, so monomial (j, k) adds
-/// P1\[(j, k)\]·O\[k\]\[c\] to T\[(j, c)\] and P1\[(j, k)\]·O\[j\]\[c\] to
-/// (P1ᵀ·O)\[(k, c)\].
-fn oil_products<F: Field>(
-    p: Profile,
-    om: &[Lanes],
-    p1: &[u64],
-    p2: &[u64],
-    with_s: bool,
-) -> (SecretVec<u64>, Option<SecretVec<u64>>) {
+/// T_i = P1_i·O + P2_i, an m-vector per (j, c) ∈ \[v\]×\[m\]. P1_i is upper
+/// triangular, so monomial (j, k) adds P1\[(j, k)\]·O\[k\]\[c\] to T\[(j, c)\].
+///
+/// This and the other two matrix products of key generation (`s_matrices`,
+/// `upper_p3`) run once per key and are kept out of line, so that their loops
+/// compile the same whatever calls them; inlined into `Procedures::keygen`,
+/// `upper_p3` measures 14% slower in a default release build.
+#[inline(never)]
+fn t_matrices<F: Field>(p: Profile, om: &[Scalar], p1: &[u64], p2: &[u64]) -> SecretVec<u64> {
     let (v, m, width) = (p.v(), p.m, p.words(p.m));
     let mut t = SecretVec::from_vec(p2.to_vec());
-    let mut transpose = SecretVec::zeroed(if with_s { v * m * width } else { 0 });
     let mut x = vec![[0; MAX_FIELD_BITS]; width];
     for (index, (j, k)) in upper_pairs(v).enumerate() {
         spread::<F>(vector(p1, index, width), &mut x);
         for c in 0..m {
             mul_add_spread::<F>(vector_mut(&mut t, j * m + c, width), &x, &om[k * m + c]);
-            if with_s {
-                let entry = vector_mut(&mut transpose, k * m + c, width);
-                mul_add_spread::<F>(entry, &x, &om[j * m + c]);
-            }
         }
     }
-    let s = with_s.then(|| {
-        add(&mut transpose, &t);
-        transpose
-    });
-    (t, s)
+    t
+}
+
+/// S_i = (P1_i + P1_iᵀ)·O + P2_i = T_i + P1_iᵀ·O (ExpandSK line 4), indexed
+/// as T is: monomial (j, k) adds P1\[(j, k)\]·O\[j\]\[c\] to entry (k, c).
+#[inline(never)]
+fn s_matrices<F: Field>(p: Profile, om: &[Scalar], p1: &[u64], t: &[u64]) -> SecretVec<u64> {
+    let (v, m, width) = (p.v(), p.m, p.words(p.m));
+    let mut s = SecretVec::from_vec(t.to_vec());
+    let mut x = vec![[0; MAX_FIELD_BITS]; width];
+    for (index, (j, k)) in upper_pairs(v).enumerate() {
+        spread::<F>(vector(p1, index, width), &mut x);
+        for c in 0..m {
+            mul_add_spread::<F>(vector_mut(&mut s, k * m + c, width), &x, &om[j * m + c]);
+        }
+    }
+    s
 }
 
 /// P3_i = Upper(−Oᵀ·P1_i·O − Oᵀ·P2_i) = Upper(Oᵀ·T_i) (CompactKeyGen line 5,
 /// in characteristic 2). Upper keeps the diagonal and adds each entry below
 /// it to its mirror above, the upper-triangular M′ with M′ − M alternating.
-fn upper_p3<F: Field>(p: Profile, om: &[Lanes], t: &[u64]) -> Vec<u64> {
+#[inline(never)]
+fn upper_p3<F: Field>(p: Profile, om: &[Scalar], t: &[u64]) -> Vec<u64> {
     let (v, m, width) = (p.v(), p.m, p.words(p.m));
     let mut product = SecretVec::zeroed(m * m * width);
     let mut x = SecretVec::zeroed(width);
@@ -560,13 +669,13 @@ fn keygen_forms<F: Field>(
 ) -> (PublicKeyForm, Option<ExpandedSecret>) {
     let (seed_pk, o) = expand_sk(p, seed_sk);
     let (p1, p2) = expand_p(p, &seed_pk);
-    let om = oil_multiples::<F>(p, &o);
-    let (t, s) = oil_products::<F>(p, &om, &p1, &p2, variant != UovVariant::PkcSkc);
+    let om = oil_scalars::<F>(p, &o);
+    let t = t_matrices::<F>(p, &om, &p1, &p2);
     let p3 = upper_p3::<F>(p, &om, &t);
-    let expanded = s.map(|s| ExpandedSecret {
-        o,
+    let expanded = (variant != UovVariant::PkcSkc).then(|| ExpandedSecret {
+        s: s_matrices::<F>(p, &om, &p1, &t),
         p1: p1.clone(),
-        s,
+        o,
     });
     let public = match variant {
         UovVariant::Classic => PublicKeyForm::Expanded { p1, p2, p3 },
@@ -579,13 +688,10 @@ fn keygen_forms<F: Field>(
 fn expand_secret<F: Field>(p: Profile, seed_sk: &[u8; SK_SEED_BYTES]) -> ExpandedSecret {
     let (seed_pk, o) = expand_sk(p, seed_sk);
     let (p1, p2) = expand_p(p, &seed_pk);
-    let om = oil_multiples::<F>(p, &o);
-    let (_, s) = oil_products::<F>(p, &om, &p1, &p2, true);
-    ExpandedSecret {
-        o,
-        p1,
-        s: s.expect("S requested"),
-    }
+    let om = oil_scalars::<F>(p, &o);
+    let t = t_matrices::<F>(p, &om, &p1, &p2);
+    let s = s_matrices::<F>(p, &om, &p1, &t);
+    ExpandedSecret { o, p1, s }
 }
 
 // ===========================================================================
@@ -614,11 +720,11 @@ fn solve<F: Field>(m: usize, rows: &mut [u64], width: usize) -> Option<Vec<u64>>
         let pivot = get::<F>(pivot_row, i);
         invertible &= !eq_mask_u64(0, pivot);
         scaled.fill(0);
-        mul_add::<F>(&mut scaled, pivot_row, &multiples::<F>(inverse::<F>(pivot)));
+        mul_add::<F>(&mut scaled, pivot_row, &scalar::<F>(inverse::<F>(pivot)));
         pivot_row.copy_from_slice(&scaled);
         // Lines 12–14.
         for other in below.chunks_exact_mut(width) {
-            let factor = multiples::<F>(get::<F>(other, i));
+            let factor = scalar::<F>(get::<F>(other, i));
             mul_add::<F>(other, pivot_row, &factor);
         }
     }
@@ -642,25 +748,36 @@ fn solve<F: Field>(m: usize, rows: &mut [u64], width: usize) -> Option<Vec<u64>>
 }
 
 /// UOV.Sign lines 2–13 for a fixed salt. `linearize` takes the vinegar
-/// vector and writes L, as its m columns (column k is the m-vector over i of
-/// (vᵀ·S_i)_k), and y = {vᵀ·P1_i·v}.
+/// vector as scalars and adds into L, by columns (column k is the m-vector
+/// over i of (vᵀ·S_i)_k), and into y = {vᵀ·P1_i·v}. The buffers are made
+/// once and cleared for each attempt.
 fn sign_core<F: Field>(
     p: Profile,
     seed_sk: &[u8],
     o: &[u64],
     message: &[u8],
     salt: &[u8; SALT_BYTES],
-    mut linearize: impl FnMut(&[u64], &mut [u64], &mut [u64]),
+    mut linearize: impl FnMut(&[Scalar], &mut [u64], &mut [u64]),
 ) -> Option<Vec<u8>> {
     let (v, m) = (p.v(), p.m);
     let (wv, wm, wr) = (p.words(v), p.words(m), p.words(m + 1));
     let t = hash_message(p, message, salt);
+    let mut encoding = SecretVec::<u8>::zeroed(p.bytes(v));
+    let mut vinegar = SecretVec::zeroed(wv);
+    let mut vm = SecretVec::<Scalar>::zeroed(v);
+    let mut columns = SecretVec::zeroed(m * wm);
+    let mut y = SecretVec::zeroed(wm);
+    let mut rows = SecretVec::zeroed(m * wr);
     for ctr in 0..=u8::MAX {
-        let mut vinegar = expand_v(p, message, salt, seed_sk, ctr);
-        let mut columns = SecretVec::zeroed(m * wm);
-        let mut y = SecretVec::zeroed(wm);
-        linearize(&vinegar, &mut columns, &mut y);
-        let mut rows = SecretVec::zeroed(m * wr);
+        expand_v(message, salt, seed_sk, ctr, &mut encoding);
+        decode_into(&encoding, &mut vinegar);
+        for (j, vj) in vm.iter_mut().enumerate() {
+            *vj = scalar::<F>(get::<F>(&vinegar, j));
+        }
+        columns.fill(0);
+        y.fill(0);
+        linearize(&vm, &mut columns, &mut y);
+        rows.fill(0);
         for i in 0..m {
             let row = vector_mut(&mut rows, i, wr);
             for k in 0..m {
@@ -676,7 +793,7 @@ fn sign_core<F: Field>(
             mul_add::<F>(
                 &mut vinegar,
                 vector(o, k, wv),
-                &multiples::<F>(get::<F>(&x, k)),
+                &scalar::<F>(get::<F>(&x, k)),
             );
         }
         let mut signature = Vec::with_capacity(p.signature_bytes());
@@ -693,35 +810,27 @@ fn sign_core<F: Field>(
 fn linearize_expanded<F: Field>(
     p: Profile,
     key: &ExpandedSecret,
-) -> impl Fn(&[u64], &mut [u64], &mut [u64]) + '_ {
-    move |vinegar, columns, y| {
-        let (v, m, wm) = (p.v(), p.m, p.words(p.m));
-        let vm: SecretVec<Lanes> = SecretVec::from_vec(
-            (0..v)
-                .map(|j| multiples::<F>(get::<F>(vinegar, j)))
-                .collect(),
-        );
-        for j in 0..v {
+) -> impl FnMut(&[Scalar], &mut [u64], &mut [u64]) + '_ {
+    let (m, wm) = (p.m, p.words(p.m));
+    let mut row = SecretVec::zeroed(wm);
+    move |vm, columns, y| {
+        for (j, vj) in vm.iter().enumerate() {
             for k in 0..m {
                 mul_add::<F>(
                     vector_mut(columns, k, wm),
                     vector(&key.s, j * m + k, wm),
-                    &vm[j],
+                    vj,
                 );
             }
         }
-        let mut row = SecretVec::zeroed(wm);
-        let mut p1 = key.p1.chunks_exact(wm);
-        for j in 0..v {
+        let mut index = 0;
+        for (j, vj) in vm.iter().enumerate() {
             row.fill(0);
-            for multiple in &vm[j..] {
-                mul_add::<F>(
-                    &mut row,
-                    p1.next().expect("P1 has v(v + 1)/2 vectors"),
-                    multiple,
-                );
+            for vk in &vm[j..] {
+                mul_add::<F>(&mut row, vector(&key.p1, index, wm), vk);
+                index += 1;
             }
-            mul_add::<F>(y, &row, &vm[j]);
+            mul_add::<F>(y, &row, vj);
         }
     }
 }
@@ -732,112 +841,149 @@ fn linearize_expanded<F: Field>(
 /// v_j·P2\[(j, k)\].
 fn linearize_compact<'a, F: Field>(
     p: Profile,
-    om: &'a [Lanes],
+    om: &'a [Scalar],
     p1: &'a [u64],
     p2: &'a [u64],
-) -> impl Fn(&[u64], &mut [u64], &mut [u64]) + 'a {
-    move |vinegar, columns, y| {
-        let (v, m, wm) = (p.v(), p.m, p.words(p.m));
-        let vm: SecretVec<Lanes> = SecretVec::from_vec(
-            (0..v)
-                .map(|j| multiples::<F>(get::<F>(vinegar, j)))
-                .collect(),
-        );
-        let mut u = SecretVec::zeroed(v * wm);
-        let mut w = SecretVec::zeroed(v * wm);
+) -> impl FnMut(&[Scalar], &mut [u64], &mut [u64]) + 'a {
+    let (v, m, wm) = (p.v(), p.m, p.words(p.m));
+    let mut u = SecretVec::zeroed(v * wm);
+    let mut w = SecretVec::zeroed(v * wm);
+    let mut z = SecretVec::<Spread>::zeroed(wm);
+    move |vm, columns, y| {
+        u.fill(0);
+        w.fill(0);
         for (index, (j, k)) in upper_pairs(v).enumerate() {
             let coefficient = vector(p1, index, wm);
             mul_add::<F>(vector_mut(&mut u, j, wm), coefficient, &vm[k]);
             mul_add::<F>(vector_mut(&mut w, k, wm), coefficient, &vm[j]);
         }
-        let mut x = SecretVec::<Lanes>::zeroed(wm);
-        for c in 0..v {
-            mul_add::<F>(y, vector(&u, c, wm), &vm[c]);
-            let z = vector_mut(&mut u, c, wm);
-            add(z, vector(&w, c, wm));
-            spread::<F>(z, &mut x);
+        for (c, vc) in vm.iter().enumerate() {
+            mul_add::<F>(y, vector(&u, c, wm), vc);
+            let uc = vector_mut(&mut u, c, wm);
+            add(uc, vector(&w, c, wm));
+            spread::<F>(uc, &mut z);
             for k in 0..m {
-                mul_add_spread::<F>(vector_mut(columns, k, wm), &x, &om[c * m + k]);
-            }
-            for k in 0..m {
-                mul_add::<F>(
-                    vector_mut(columns, k, wm),
-                    vector(p2, c * m + k, wm),
-                    &vm[c],
-                );
+                let column = vector_mut(columns, k, wm);
+                mul_add_spread::<F>(column, &z, &om[c * m + k]);
+                mul_add::<F>(column, vector(p2, c * m + k, wm), vc);
             }
         }
     }
 }
 
-fn sign_expanded<F: Field>(
-    p: Profile,
-    seed_sk: &[u8],
-    key: &ExpandedSecret,
-    message: &[u8],
-    salt: &[u8; SALT_BYTES],
-) -> Option<Vec<u8>> {
-    sign_core::<F>(
-        p,
-        seed_sk,
-        &key.o,
-        message,
-        salt,
-        linearize_expanded::<F>(p, key),
-    )
-}
-
-fn sign_compact<F: Field>(
-    p: Profile,
-    seed_sk: &[u8; SK_SEED_BYTES],
-    message: &[u8],
-    salt: &[u8; SALT_BYTES],
-) -> Option<Vec<u8>> {
-    let (seed_pk, o) = expand_sk(p, seed_sk);
-    let (p1, p2) = expand_p(p, &seed_pk);
-    let om = oil_multiples::<F>(p, &o);
-    sign_core::<F>(
-        p,
-        seed_sk,
-        &o,
-        message,
-        salt,
-        linearize_compact::<F>(p, &om, &p1, &p2),
-    )
-}
-
 /// UOV.Verify: t = Hash(µ ‖ salt) against P(s) = {sᵀ·P_i·s}. The products
-/// s_j·s_k are public, so each monomial's m-vector is added into the
-/// accumulator for its product's value, and the accumulators are multiplied
-/// out once at the end (§5.1.2).
-fn verify_map<F: Field>(
-    p: Profile,
-    p1: &[u64],
-    p2: &[u64],
-    p3: &[u64],
-    message: &[u8],
-    signature: &[u8],
-) -> bool {
-    let (n, v, m, wm) = (p.n, p.v(), p.m, p.words(p.m));
-    let (s_bytes, salt) = signature.split_at(p.bytes(n));
-    let s_words = decode_vectors(p, s_bytes, n);
+/// s_j·s_k are public, so each monomial's coefficient vector is added into
+/// the accumulator for its product's value, and the accumulators are
+/// multiplied out once at the end (§5.1.2). A monomial whose product is zero
+/// adds nothing, and under a cpk its coefficients are skipped in the
+/// keystream rather than computed.
+fn verify_map<F: Field>(p: Profile, key: &PublicKeyForm, message: &[u8], signature: &[u8]) -> bool {
+    let (n, v, wm) = (p.n, p.v(), p.words(p.m));
+    let (s_encoding, salt) = signature.split_at(p.bytes(n));
+    let s_words = decode_vectors(p, s_encoding, n);
     let s: Vec<u8> = (0..n).map(|j| get::<F>(&s_words, j)).collect();
+    let value = |(j, k): (usize, usize)| usize::from(mul::<F>(s[j], s[k]));
     let mut accumulators = vec![0; (1 << F::BITS) * wm];
-    let (mut p1, mut p3) = (p1.chunks_exact(wm), p3.chunks_exact(wm));
-    for (j, k) in upper_pairs(n) {
-        let coefficient = match (j < v, k < v) {
-            (true, true) => p1.next().expect("P1 has v(v + 1)/2 vectors"),
-            (true, false) => vector(p2, j * m + (k - v), wm),
-            (false, _) => p3.next().expect("P3 has m(m + 1)/2 vectors"),
-        };
-        let value = usize::from(mul::<F>(s[j], s[k]));
+    let mut accumulate = |value: usize, coefficient: &[u64]| {
         add(vector_mut(&mut accumulators, value, wm), coefficient);
+    };
+    let p3 = match key {
+        PublicKeyForm::Expanded { p1, p2, p3 } => {
+            let coefficients = p1.chunks_exact(wm).chain(p2.chunks_exact(wm));
+            for (monomial, coefficient) in expand_p_monomials(p).zip(coefficients) {
+                accumulate(value(monomial), coefficient);
+            }
+            p3
+        }
+        PublicKeyForm::Compressed { seed_pk, p3 } => {
+            let mut stream = ExpandP::new(seed_pk);
+            let mut encoding = vec![0; p.bytes(p.m)];
+            let mut coefficient = vec![0; wm];
+            for monomial in expand_p_monomials(p) {
+                match value(monomial) {
+                    0 => stream.skip(encoding.len()),
+                    product => {
+                        stream.read(&mut encoding);
+                        decode_into(&encoding, &mut coefficient);
+                        accumulate(product, &coefficient);
+                    }
+                }
+            }
+            p3
+        }
+    };
+    for ((a, b), coefficient) in upper_pairs(p.m).zip(p3.chunks_exact(wm)) {
+        accumulate(value((v + a, v + b)), coefficient);
     }
     let mut evaluation = vec![0; wm];
     for (value, accumulator) in accumulators.chunks_exact(wm).enumerate().skip(1) {
-        mul_add::<F>(&mut evaluation, accumulator, &multiples::<F>(value as u8));
+        mul_add::<F>(&mut evaluation, accumulator, &scalar::<F>(value as u8));
     }
     evaluation == hash_message(p, message, salt)
+}
+
+/// The scheme's procedures over one field, each instantiated for it;
+/// `Profile::procedures` chooses among them.
+trait Procedures {
+    fn keygen(
+        &self,
+        p: Profile,
+        variant: UovVariant,
+        seed_sk: &[u8; SK_SEED_BYTES],
+    ) -> (PublicKeyForm, Option<ExpandedSecret>);
+    fn expand_secret(&self, p: Profile, seed_sk: &[u8; SK_SEED_BYTES]) -> ExpandedSecret;
+    fn sign(
+        &self,
+        p: Profile,
+        key: &UovPrivateKey,
+        message: &[u8],
+        salt: &[u8; SALT_BYTES],
+    ) -> Option<Vec<u8>>;
+    fn verify(&self, p: Profile, key: &PublicKeyForm, message: &[u8], signature: &[u8]) -> bool;
+}
+
+impl<F: Field> Procedures for F {
+    fn keygen(
+        &self,
+        p: Profile,
+        variant: UovVariant,
+        seed_sk: &[u8; SK_SEED_BYTES],
+    ) -> (PublicKeyForm, Option<ExpandedSecret>) {
+        keygen_forms::<F>(p, variant, seed_sk)
+    }
+
+    fn expand_secret(&self, p: Profile, seed_sk: &[u8; SK_SEED_BYTES]) -> ExpandedSecret {
+        expand_secret::<F>(p, seed_sk)
+    }
+
+    fn sign(
+        &self,
+        p: Profile,
+        key: &UovPrivateKey,
+        message: &[u8],
+        salt: &[u8; SALT_BYTES],
+    ) -> Option<Vec<u8>> {
+        let seed_sk = &key.seed_sk[..];
+        match &key.expanded {
+            Some(expanded) => {
+                let linearize = linearize_expanded::<F>(p, expanded);
+                sign_core::<F>(p, seed_sk, &expanded.o, message, salt, linearize)
+            }
+            None => {
+                // UOV.pkc+skc.Sign: ExpandSK's inputs, derived again for this
+                // signature; §5.1.3 needs no S.
+                let (seed_pk, o) = expand_sk(p, seed_sk);
+                let (p1, p2) = expand_p(p, &seed_pk);
+                let om = oil_scalars::<F>(p, &o);
+                let linearize = linearize_compact::<F>(p, &om, &p1, &p2);
+                sign_core::<F>(p, seed_sk, &o, message, salt, linearize)
+            }
+        }
+    }
+
+    fn verify(&self, p: Profile, key: &PublicKeyForm, message: &[u8], signature: &[u8]) -> bool {
+        verify_map::<F>(p, key, message, signature)
+    }
 }
 
 // ===========================================================================
@@ -1050,10 +1196,11 @@ impl UovPrivateKey {
     /// csk repeats for every signature.
     #[must_use]
     pub fn expand(&self) -> Self {
+        let p = self.params.profile();
         let expanded = self
             .expanded
             .clone()
-            .unwrap_or_else(|| expand_secret_for(self.params.profile(), &self.seed_sk));
+            .unwrap_or_else(|| p.procedures().expand_secret(p, &self.seed_sk));
         Self {
             params: self.params,
             seed_sk: boxed_secret(&self.seed_sk),
@@ -1135,13 +1282,6 @@ impl UovPrivateKey {
     }
 }
 
-fn expand_secret_for(p: Profile, seed_sk: &[u8; SK_SEED_BYTES]) -> ExpandedSecret {
-    match p.field {
-        FieldKind::Gf16 => expand_secret::<Gf16>(p, seed_sk),
-        FieldKind::Gf256 => expand_secret::<Gf256>(p, seed_sk),
-    }
-}
-
 impl UovSignature {
     /// The parameter set this signature belongs to.
     #[must_use]
@@ -1193,10 +1333,7 @@ impl Uov {
         seed_sk: &[u8; SK_SEED_BYTES],
     ) -> (UovPublicKey, UovPrivateKey) {
         let p = params.profile();
-        let (form, expanded) = match p.field {
-            FieldKind::Gf16 => keygen_forms::<Gf16>(p, variant, seed_sk),
-            FieldKind::Gf256 => keygen_forms::<Gf256>(p, variant, seed_sk),
-        };
+        let (form, expanded) = p.procedures().keygen(p, variant, seed_sk);
         (
             UovPublicKey { params, form },
             UovPrivateKey {
@@ -1233,17 +1370,7 @@ impl Uov {
         salt: &[u8; SALT_BYTES],
     ) -> Option<UovSignature> {
         let p = private_key.params.profile();
-        let seed_sk = &private_key.seed_sk;
-        let bytes = match (&private_key.expanded, p.field) {
-            (Some(key), FieldKind::Gf16) => {
-                sign_expanded::<Gf16>(p, &seed_sk[..], key, message, salt)
-            }
-            (Some(key), FieldKind::Gf256) => {
-                sign_expanded::<Gf256>(p, &seed_sk[..], key, message, salt)
-            }
-            (None, FieldKind::Gf16) => sign_compact::<Gf16>(p, seed_sk, message, salt),
-            (None, FieldKind::Gf256) => sign_compact::<Gf256>(p, seed_sk, message, salt),
-        }?;
+        let bytes = p.procedures().sign(p, private_key, message, salt)?;
         Some(UovSignature {
             params: private_key.params,
             bytes,
@@ -1262,27 +1389,16 @@ impl Uov {
         Self::sign_with_salt(private_key, message, &salt)
     }
 
-    /// UOV.Verify (Figure 2); a compressed key is expanded for this
-    /// verification only, as UOV.pkc.Verify does. A signature from another
-    /// parameter set is rejected.
+    /// UOV.Verify (Figure 2). Under a compressed key the coefficients P1 and
+    /// P2 are computed from seed_pk as verification reaches them, which is
+    /// UOV.pkc.Verify without holding the expanded key. A signature from
+    /// another parameter set is rejected.
     #[must_use]
     pub fn verify(public_key: &UovPublicKey, message: &[u8], signature: &UovSignature) -> bool {
-        if public_key.params != signature.params {
-            return false;
-        }
         let p = public_key.params.profile();
-        let expanded;
-        let (p1, p2, p3) = match &public_key.form {
-            PublicKeyForm::Expanded { p1, p2, p3 } => (p1, p2, p3),
-            PublicKeyForm::Compressed { seed_pk, p3 } => {
-                expanded = expand_p(p, seed_pk);
-                (&expanded.0, &expanded.1, p3)
-            }
-        };
-        match p.field {
-            FieldKind::Gf16 => verify_map::<Gf16>(p, p1, p2, p3, message, &signature.bytes),
-            FieldKind::Gf256 => verify_map::<Gf256>(p, p1, p2, p3, message, &signature.bytes),
-        }
+        public_key.params == signature.params
+            && p.procedures()
+                .verify(p, &public_key.form, message, &signature.bytes)
     }
 }
 
@@ -1293,6 +1409,51 @@ mod tests {
     use crate::{CtrDrbgAes256, Sha256};
 
     const VARIANTS: [UovVariant; 3] = [UovVariant::Classic, UovVariant::Pkc, UovVariant::PkcSkc];
+
+    #[test]
+    fn encoding_does_not_reallocate_an_exactly_sized_secret_buffer() {
+        for params in UovParameterSet::ALL {
+            let p = params.profile();
+            for len in [p.v(), p.m] {
+                // Two vectors, including the partially occupied final word
+                // of uov-Ip's O and S. Padding must never reach the output.
+                let words = vec![u64::MAX; 2 * p.words(len)];
+                let bytes = 2 * p.bytes(len);
+                let mut out = Vec::with_capacity(bytes);
+                encode_vectors(p, &words, len, &mut out);
+                assert_eq!(out, vec![u8::MAX; bytes]);
+                assert_eq!(out.capacity(), bytes, "{params:?}, {len} elements");
+            }
+        }
+    }
+
+    #[test]
+    fn expand_p_reads_and_skips_follow_the_keystream() {
+        let buffer = EXPAND_P_BLOCKS * AES_BLOCK_BYTES;
+        // (read, skip) pairs: short and unaligned, a read across a refill,
+        // a whole buffer, a skip past more than a buffer, and a read after it.
+        let steps = [
+            (1, 0),
+            (45, 3),
+            (buffer, 0),
+            (100, buffer + 7),
+            (33, 1),
+            (buffer / 2, 0),
+        ];
+        let total: usize = steps.iter().map(|(read, skip)| read + skip).sum();
+        let seed = [0x5a; PK_SEED_BYTES];
+        let mut whole = vec![0; total];
+        Ctr::new(Aes128::new(&seed)).apply_keystream(&[0; AES_BLOCK_BYTES], &mut whole);
+        let mut stream = ExpandP::new(&seed);
+        let mut offset = 0;
+        for (read, skip) in steps {
+            let mut out = vec![0; read];
+            stream.read(&mut out);
+            assert_eq!(out, whole[offset..offset + read], "read at {offset}");
+            stream.skip(skip);
+            offset += read + skip;
+        }
+    }
 
     #[test]
     fn sizes_match_table_4() {
@@ -1363,8 +1524,8 @@ mod tests {
             let c = c as u8;
             let mut direct = vec![0; words.len()];
             let mut spread_product = vec![0; words.len()];
-            mul_add::<F>(&mut direct, &words, &multiples::<F>(c));
-            mul_add_spread::<F>(&mut spread_product, &spread_words, &multiples::<F>(c));
+            mul_add::<F>(&mut direct, &words, &scalar::<F>(c));
+            mul_add_spread::<F>(&mut spread_product, &spread_words, &scalar::<F>(c));
             assert_eq!(direct, spread_product);
             for i in 0..words.len() * lanes {
                 assert_eq!(get::<F>(&direct, i), mul::<F>(get::<F>(&words, i), c));

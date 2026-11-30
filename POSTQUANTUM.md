@@ -309,8 +309,12 @@ is then discarded. A compact secret key signs by the reordering of §5.1.3,
 $v^{T} S_i = v^{T} P^{(2)}_i + (v^{T} (P^{(1)}_i + P^{(1)T}_i)) O$,
 without forming $S$. Verification adds each monomial's coefficients into the
 accumulator for the value of $s_j s_k$ and multiplies the accumulators out
-once (§5.1.2). ExpandP is the crate's `Ctr` mode over `Aes128`; the optional
-4-round AES of §3.2.2 belongs to no parameter set and is not provided.
+once (§5.1.2); a monomial whose product is zero is skipped, and under a
+compressed key its coefficients are not computed at all (§5.1.2's lazy
+sampling). ExpandP is the crate's `Ctr` mode over `Aes128`, computed 4 KiB at
+a time as it is read, so no expansion holds the whole keystream; the optional
+4-round AES of §3.2.2 belongs to no parameter set and is not provided. The
+field is a type parameter of the arithmetic, chosen at run time in one place.
 
 ### NTRU (NIST PQC round 3)
 
@@ -781,39 +785,39 @@ half-width; it was the full width then as well.
 
 ### UOV (NIST additional signatures, round 3)
 
-UOV is not yet in a fleet sweep. These rows are from the development machine,
-an Apple M4 Pro (`dyson`, macOS), on 2026-11-30 with Pilot `a6e6e77`, driven
-by the same `measure` invocation as `scripts/bench_all_pk.sh` with
-`PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`.
-pkc keygen and sign are classic's, and pkc+skc verify is pkc's, so they are
-not listed.
+UOV is not yet in a full sweep. These rows are from `baase`, the published
+sweep's Cortex-X925 host, idle and pinned to CPU 9 (`taskset -c 9`), on
+2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0, driven by the same
+`measure` invocation as `scripts/bench_all_pk.sh` with `PILOT_PRESET=normal
+PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`. pkc keygen and sign are
+classic's, and pkc+skc verify is pkc's, so they are not listed.
 
-| Operation | M4 Pro ms/op | M4 Pro CI width (90%) | M4 Pro Runs |
+| Operation | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
 |---|---|---|---|
-| uov_ip_classic_keygen | 2.021 | 0.00643 | 230 |
-| uov_ip_classic_sign | 0.09437 | 0.0003566 | 50 |
-| uov_ip_classic_verify | 0.03383 | 7.802e-05 | 50 |
-| uov_ip_pkc_verify | 0.6294 | 0.001705 | 230 |
-| uov_ip_pkcskc_keygen | 1.587 | 0.005281 | 52 |
-| uov_ip_pkcskc_sign | 0.7642 | 0.00187 | 170 |
-| uov_is_classic_keygen | 2.302 | 0.00607 | 50 |
-| uov_is_classic_sign | 0.06701 | 0.0007367 | 50 |
-| uov_is_classic_verify | 0.03183 | 7.091e-05 | 52 |
-| uov_is_pkc_verify | 0.7674 | 0.004668 | 50 |
-| uov_is_pkcskc_keygen | 1.848 | 0.004158 | 80 |
-| uov_is_pkcskc_sign | 0.8506 | 0.005194 | 110 |
-| uov_iii_classic_keygen | 11.53 | 0.05564 | 170 |
-| uov_iii_classic_sign | 0.345 | 0.002313 | 52 |
-| uov_iii_classic_verify | 0.0999 | 0.0002251 | 50 |
-| uov_iii_pkc_verify | 2.578 | 0.03044 | 50 |
-| uov_iii_pkcskc_keygen | 8.737 | 0.03784 | 50 |
-| uov_iii_pkcskc_sign | 3.067 | 0.007008 | 80 |
-| uov_v_classic_keygen | 35.21 | 0.1271 | 80 |
-| uov_v_classic_sign | 0.7867 | 0.01214 | 50 |
-| uov_v_classic_verify | 0.2114 | 0.001903 | 50 |
-| uov_v_pkc_verify | 6.188 | 0.06898 | 86 |
-| uov_v_pkcskc_keygen | 26.09 | 0.09274 | 320 |
-| uov_v_pkcskc_sign | 7.276 | 0.04089 | 55 |
+| uov_ip_classic_keygen | 2.745 | 0.006351 | 50 |
+| uov_ip_classic_sign | 0.1024 | 0.0003006 | 50 |
+| uov_ip_classic_verify | 0.04398 | 0.0003173 | 50 |
+| uov_ip_pkc_verify | 0.8689 | 0.004756 | 50 |
+| uov_ip_pkcskc_keygen | 2.146 | 0.004868 | 147 |
+| uov_ip_pkcskc_sign | 1.048 | 0.002154 | 50 |
+| uov_is_classic_keygen | 3.42 | 0.01163 | 50 |
+| uov_is_classic_sign | 0.08887 | 0.0009545 | 50 |
+| uov_is_classic_verify | 0.03957 | 8.669e-05 | 50 |
+| uov_is_pkc_verify | 1.025 | 0.009221 | 50 |
+| uov_is_pkcskc_keygen | 2.724 | 0.008466 | 50 |
+| uov_is_pkcskc_sign | 1.258 | 0.004048 | 50 |
+| uov_iii_classic_keygen | 14.44 | 0.02889 | 50 |
+| uov_iii_classic_sign | 0.3707 | 0.001852 | 50 |
+| uov_iii_classic_verify | 0.1131 | 0.00409 | 50 |
+| uov_iii_pkc_verify | 3.447 | 0.01965 | 50 |
+| uov_iii_pkcskc_keygen | 10.97 | 0.01607 | 50 |
+| uov_iii_pkcskc_sign | 4.022 | 0.01666 | 50 |
+| uov_v_classic_keygen | 42.54 | 0.07078 | 50 |
+| uov_v_classic_sign | 0.8509 | 0.005769 | 50 |
+| uov_v_classic_verify | 0.1854 | 0.002113 | 50 |
+| uov_v_pkc_verify | 8.167 | 0.03422 | 50 |
+| uov_v_pkcskc_keygen | 31.68 | 0.07439 | 50 |
+| uov_v_pkcskc_sign | 9.652 | 0.07898 | 50 |
 
 ### NTRU (NIST PQC round 3)
 

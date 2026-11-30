@@ -212,7 +212,8 @@ claims=(
     "chacha20-keystream:chacha20_keystream|ChaCha2015apply_keystream"
     "poly1305-mac:poly1305_one_shot|modes8poly130512poly1305_mac"
     "chacha20poly1305-open:chacha20poly1305_open|ChaCha20Poly1305.*decrypt_in_place:d0"
-    "uov-sign:uov_sign"
+    "uov-sign-gf16:4Gf16[A-Za-z0-9_]*10Procedures4sign"
+    "uov-sign-gf256:5Gf256[A-Za-z0-9_]*10Procedures4sign"
 )
 # What a reading accounted for, per target: how a compiler lays the same source
 # out differs, so the counts are recorded per triple and `--accept` rewrites

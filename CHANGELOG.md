@@ -26,6 +26,20 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   include them.
 
 ### Changed
+- UOV's internals: the field is chosen in one place (`Profile::procedures`,
+  a trait instantiated once per field) rather than in four `match`es; the
+  products of key generation are `t_matrices` and `s_matrices`, where one
+  function took a flag and returned an `Option`; a prepared field element
+  (`Scalar`) and a prepared vector word (`Spread`) are named apart; signing
+  makes its buffers once per signature; and ExpandP is read as a stream, 4 KiB
+  of keystream at a time, so no expansion holds the whole keystream and
+  verification under a cpk skips, uncomputed, the coefficients of monomials
+  whose product is zero (the lazy sampling of §5.1.2). Measured against the
+  previous code: verification under a cpk 4–9% faster, under an epk up to 21%
+  faster (uov-V), key generation and signing within 3%. The constant-time
+  claim is read per field, `uov-sign-gf16` and `uov-sign-gf256`, starting at
+  the signing code itself, which the trait call keeps the public wrapper's
+  reading from reaching.
 - One constant-time multiplication in GF(2^k), k ≤ 8, serves the crate:
   `ct::gf2_mul_x` and `ct::gf2_mul` replace the copies in AES (`xtime`),
   SNOW 3G (`MULx` and its constant multiply), Kuznyechik and Twofish, and
@@ -50,6 +64,10 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   that names `rust-mp` itself names 0.4 with this.
 
 ### Fixed
+- UOV's key encoder appended whole words and then truncated, so writing an
+  esk into an exactly sized buffer could reallocate and leave a copy of the
+  key unscrubbed; it now writes only the encoded bytes. Found and fixed by
+  Codex, with a test that the buffer is never reallocated.
 - The benchmark tables and documentation called Pilot's interval a half-width
   and printed it as `±CI`; Pilot prints the full width. The column is now
   `CI width`.
