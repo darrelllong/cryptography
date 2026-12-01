@@ -16,10 +16,6 @@ const ROUNDS: usize = 80;
 const DIGEST_BYTES: usize = STATE_WORDS * WORD_BYTES;
 /// The first sixteen schedule words are the block itself (§6.1.2 step 1).
 const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
-/// §5.1.1 padding: a `0x80` byte, zeros, and the 64-bit big-endian length.
-const PAD_START: u8 = 0x80;
-const LENGTH_BYTES: usize = 8;
-const LENGTH_OFFSET: usize = BLOCK_BYTES - LENGTH_BYTES;
 
 const IV: [u32; STATE_WORDS] = [
     0x6745_2301,
@@ -204,19 +200,12 @@ impl Sha1 {
     fn finalize_in_place(&mut self, out: &mut [u8; 20]) {
         self.bit_len = self.bit_len.wrapping_add((self.pos as u64) * 8);
 
-        self.block[self.pos] = PAD_START;
-        self.pos += 1;
-
-        if self.pos > LENGTH_OFFSET {
-            self.block[self.pos..].fill(0);
-            compress(&mut self.state, &self.block);
-            self.block = [0u8; BLOCK_BYTES];
-            self.pos = 0;
-        }
-
-        self.block[self.pos..LENGTH_OFFSET].fill(0);
-        self.block[LENGTH_OFFSET..].copy_from_slice(&self.bit_len.to_be_bytes());
-        compress(&mut self.state, &self.block);
+        super::block_buffer::pad(
+            &mut self.block,
+            &mut self.pos,
+            &self.bit_len.to_be_bytes(),
+            |block| compress(&mut self.state, block),
+        );
 
         for (chunk, word) in out.chunks_exact_mut(WORD_BYTES).zip(self.state.iter()) {
             chunk.copy_from_slice(&word.to_be_bytes());
@@ -241,20 +230,11 @@ impl Digest for Sha1 {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
-        while !data.is_empty() {
-            let take = (BLOCK_BYTES - self.pos).min(data.len());
-            self.block[self.pos..self.pos + take].copy_from_slice(&data[..take]);
-            self.pos += take;
-            data = &data[take..];
-
-            if self.pos == BLOCK_BYTES {
-                compress(&mut self.state, &self.block);
-                self.block = [0u8; BLOCK_BYTES];
-                self.pos = 0;
-                self.bit_len = self.bit_len.wrapping_add(8 * BLOCK_BYTES as u64);
-            }
-        }
+    fn update(&mut self, data: &[u8]) {
+        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
+            compress(&mut self.state, block);
+            self.bit_len = self.bit_len.wrapping_add(8 * BLOCK_BYTES as u64);
+        });
     }
 
     fn finalize_into(mut self, out: &mut [u8]) {
@@ -271,10 +251,12 @@ impl Digest for Sha1 {
     }
 
     fn zeroize(&mut self) {
-        crate::ct::zeroize_slice(self.state.as_mut_slice());
-        crate::ct::zeroize_slice(self.block.as_mut_slice());
-        self.pos = 0;
-        self.bit_len = 0;
+        super::block_buffer::zeroize(
+            &mut self.state,
+            &mut self.block,
+            &mut self.pos,
+            &mut self.bit_len,
+        );
     }
 }
 

@@ -303,37 +303,7 @@ fn next_word_core<const CT: bool>(core: &mut ZucCore) -> u32 {
     w ^ x3
 }
 
-fn fill_core<const CT: bool>(core: &mut ZucCore, mut buf: &mut [u8]) {
-    // Drain the unused bytes of the last partial word first, so a sequence
-    // of `fill` calls sees one continuous keystream regardless of how the
-    // caller chunks its buffers.
-    let pending = usize::from(core.ks_len);
-    if pending > 0 {
-        let take = pending.min(buf.len());
-        let start = 4 - pending;
-        for (b, k) in buf[..take].iter_mut().zip(&core.ks[start..start + take]) {
-            *b ^= k;
-        }
-        core.ks_len = u8::try_from(pending - take).expect("at most 3");
-        buf = &mut buf[take..];
-    }
-    let mut chunks = buf.chunks_exact_mut(4);
-    for ch in &mut chunks {
-        let ks = next_word_core::<CT>(core).to_be_bytes();
-        for (b, k) in ch.iter_mut().zip(ks.iter()) {
-            *b ^= k;
-        }
-    }
-    let rem = chunks.into_remainder();
-    if !rem.is_empty() {
-        let ks = next_word_core::<CT>(core).to_be_bytes();
-        for (b, k) in rem.iter_mut().zip(ks.iter()) {
-            *b ^= k;
-        }
-        core.ks = ks;
-        core.ks_len = u8::try_from(4 - rem.len()).expect("at most 3");
-    }
-}
+super::word_stream::define_fill!(fill_core, ZucCore, next_word_core);
 
 /// ZUC-128 stream cipher (ETSI/SAGE ZUC Specification v1.6; GM/T 0001.1).
 ///

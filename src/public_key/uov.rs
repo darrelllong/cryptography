@@ -59,8 +59,8 @@
 //! only public values, indexes its accumulators by the products of the
 //! signature's entries, and skips the coefficients of monomials whose product
 //! is zero. `scripts/ct_codegen.sh` lists every conditional branch the
-//! compiler emits for signing (claim `uov-sign`) on three targets, and its
-//! budget files record what each turned out to test.
+//! compiler emits for signing (`uov-sign-gf16` and `uov-sign-gf256`) on
+//! three targets, and its budget files record what each turned out to test.
 //!
 //! # ExpandP
 //!
@@ -73,7 +73,7 @@
 
 use core::fmt;
 
-use crate::ct::{boxed_secret, eq_mask_u64, gf2_mul, gf2_mul_x, SecretVec};
+use crate::ct::{boxed_secret, eq_mask_u64, gf2_mul_ct, gf2_mul_x_ct, SecretVec};
 use crate::hash::sha3::Shake256;
 use crate::hash::Xof;
 use crate::modes::Ctr;
@@ -307,11 +307,11 @@ impl Field for Gf256 {
 }
 
 fn xtime<F: Field>(a: u8) -> u8 {
-    gf2_mul_x(a, F::BITS as u32, F::REDUCTION)
+    gf2_mul_x_ct(a, F::BITS as u32, F::REDUCTION)
 }
 
 fn mul<F: Field>(a: u8, b: u8) -> u8 {
-    gf2_mul(a, b, F::BITS as u32, F::REDUCTION)
+    gf2_mul_ct(a, b, F::BITS as u32, F::REDUCTION)
 }
 
 /// a^(q−2): the inverse of a nonzero a, and 0 for 0. The exponent chain
@@ -703,15 +703,17 @@ fn expand_secret<F: Field>(p: Profile, seed_sk: &[u8; SK_SEED_BYTES]) -> Expande
 /// added to the pivot row under a mask that is set only while the pivot is
 /// zero, so the work does not depend on the matrix; the singular case is
 /// decided once, at the end.
-fn solve<F: Field>(m: usize, rows: &mut [u64], width: usize) -> Option<Vec<u64>> {
+fn solve<F: Field>(m: usize, rows: &mut [u64], scaled: &mut [u64]) -> Option<Vec<u64>> {
+    let width = scaled.len();
     let mut invertible = u64::MAX;
-    let mut scaled = SecretVec::zeroed(width);
     for i in 0..m {
         let (head, below) = rows.split_at_mut((i + 1) * width);
         let pivot_row = &mut head[i * width..];
         // Lines 3–6.
         for other in below.chunks_exact(width) {
-            let zero = eq_mask_u64(0, get::<F>(pivot_row, i));
+            // Without the barrier LLVM can skip this row when the pivot is
+            // nonzero, introducing a secret-dependent branch on x86_64.
+            let zero = core::hint::black_box(eq_mask_u64(0, get::<F>(pivot_row, i)));
             for (a, b) in pivot_row.iter_mut().zip(other) {
                 *a ^= b & zero;
             }
@@ -720,8 +722,8 @@ fn solve<F: Field>(m: usize, rows: &mut [u64], width: usize) -> Option<Vec<u64>>
         let pivot = get::<F>(pivot_row, i);
         invertible &= !eq_mask_u64(0, pivot);
         scaled.fill(0);
-        mul_add::<F>(&mut scaled, pivot_row, &scalar::<F>(inverse::<F>(pivot)));
-        pivot_row.copy_from_slice(&scaled);
+        mul_add::<F>(scaled, pivot_row, &scalar::<F>(inverse::<F>(pivot)));
+        pivot_row.copy_from_slice(scaled);
         // Lines 12–14.
         for other in below.chunks_exact_mut(width) {
             let factor = scalar::<F>(get::<F>(other, i));
@@ -768,6 +770,7 @@ fn sign_core<F: Field>(
     let mut columns = SecretVec::zeroed(m * wm);
     let mut y = SecretVec::zeroed(wm);
     let mut rows = SecretVec::zeroed(m * wr);
+    let mut scaled = SecretVec::zeroed(wr);
     for ctr in 0..=u8::MAX {
         expand_v(message, salt, seed_sk, ctr, &mut encoding);
         decode_into(&encoding, &mut vinegar);
@@ -785,7 +788,7 @@ fn sign_core<F: Field>(
             }
             set::<F>(row, m, get::<F>(&t, i) ^ get::<F>(&y, i));
         }
-        let Some(x) = solve::<F>(m, &mut rows, wr) else {
+        let Some(x) = solve::<F>(m, &mut rows, &mut scaled) else {
             continue;
         };
         // Line 11: s = (v + O·x, x).
@@ -1552,6 +1555,8 @@ mod tests {
                 .zip(y)
                 .fold(0, |sum, (&a, &b)| sum ^ mul::<F>(a, b))
         };
+        // Reuse the same dirty scratch after the singular first trial.
+        let mut scaled = vec![u64::MAX; width];
         for trial in 0..16 {
             let x: Vec<u8> = (0..m).map(|_| random()).collect();
             let mut equations: Vec<Vec<u8>> =
@@ -1575,7 +1580,7 @@ mod tests {
                     set::<F>(packed, k, value);
                 }
             }
-            let found = solve::<F>(m, &mut rows, width);
+            let found = solve::<F>(m, &mut rows, &mut scaled);
             assert_eq!(found.is_none(), trial == 0, "trial {trial}");
             if let Some(found) = found {
                 let found: Vec<u8> = (0..m).map(|k| get::<F>(&found, k)).collect();

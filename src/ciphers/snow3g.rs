@@ -332,37 +332,7 @@ impl Snow3gCore {
     }
 }
 
-fn fill_core<const CT: bool>(core: &mut Snow3gCore, mut buf: &mut [u8]) {
-    // Drain the unused bytes of the last partial word first, so a sequence
-    // of `fill` calls sees one continuous keystream regardless of how the
-    // caller chunks its buffers.
-    let pending = usize::from(core.ks_len);
-    if pending > 0 {
-        let take = pending.min(buf.len());
-        let start = 4 - pending;
-        for (b, k) in buf[..take].iter_mut().zip(&core.ks[start..start + take]) {
-            *b ^= k;
-        }
-        core.ks_len = u8::try_from(pending - take).expect("at most 3");
-        buf = &mut buf[take..];
-    }
-    let mut chunks = buf.chunks_exact_mut(4);
-    for chunk in &mut chunks {
-        let ks = keystream_word::<CT>(core).to_be_bytes();
-        for (b, k) in chunk.iter_mut().zip(ks.iter()) {
-            *b ^= k;
-        }
-    }
-    let rem = chunks.into_remainder();
-    if !rem.is_empty() {
-        let ks = keystream_word::<CT>(core).to_be_bytes();
-        for (b, k) in rem.iter_mut().zip(ks.iter()) {
-            *b ^= k;
-        }
-        core.ks = ks;
-        core.ks_len = u8::try_from(4 - rem.len()).expect("at most 3");
-    }
-}
+super::word_stream::define_fill!(fill_core, Snow3gCore, keystream_word);
 
 /// SNOW 3G stream cipher (ETSI/SAGE Document 2, version 1.1).
 ///

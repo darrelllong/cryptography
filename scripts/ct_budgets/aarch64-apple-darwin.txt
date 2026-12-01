@@ -15,18 +15,20 @@
 # local build folds away. Every one of the nine is a message length, the
 # table's one-time state, or SHA-512's padding; the script prints each with
 # the function it sits in and what it tests, so a CI log is enough to read.
-# uov-sign-gf16 (233) and uov-sign-gf256 (234), read under rustc 1.100.0 and
-# 1.100.1, are UOV signing, one claim per field: the trait method through which
-# each field's signing is entered, followed into the code it calls. Each branch
-# was mapped to its source line through a build with line tables: slice and
-# range bounds on public indices, iterator and chunk ends, allocation sizes and
-# results, the key's form, the length of a partial final word when a vector is
-# decoded, the fill state of ExpandP's keystream buffer, SHAKE256's absorb and
-# squeeze positions, the T-table AES key schedule and rounds over the public
-# seed_pk (ExpandP), and the one test the scheme makes on a secret, whether the
-# linear system was singular, after which that attempt's vinegar vector is
-# discarded (§5.1.1 of the UOV specification). The field arithmetic and the
-# elimination emit no conditional branch of their own.
+# UOV was re-read under rustc 1.100.1 after reusing solve's scratch and
+# adding barriers to scalar field masks and the pivot-row accumulation mask.
+# The old reading missed secret-bit branches in Linux ARM back-substitution
+# and secret-pivot branches on x86, including ones labelled loop back-edges.
+# All branch categories in the changed sign, solve and oil_scalars functions
+# were mapped to source using instruction-identical line-table builds.
+# Remaining conditions are public slice lengths, indices, iterator ends,
+# allocation metadata, key form, decoding tails and loop/vector widths;
+# solve's final singularity test and its caller's retry are the documented
+# exception (UOV section 5.1.1). No field-operand bit or pivot value selects
+# a branch or address. Other callees are instruction-identical after symbol
+# normalization: SHAKE positions, ExpandP buffers, and AES over public seed_pk.
+# uov-sign-gf16 is 233; uov-sign-gf256 is 234.
+# The GF16 budget retains the earlier 1.100.0 maximum; 1.100.1 emits 232.
 #
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
 tag-comparison 3

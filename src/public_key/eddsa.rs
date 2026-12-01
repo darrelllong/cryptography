@@ -140,11 +140,7 @@ impl EdDsaPublicKey {
     /// Rebuild a public key from a compressed Edwards point plus explicit curve parameters.
     #[must_use]
     pub fn from_wire_bytes(curve: TwistedEdwardsCurve, bytes: &[u8]) -> Option<Self> {
-        let a_point = curve.decode_point(bytes)?;
-        if !curve.is_valid_public_point(&a_point) {
-            return None;
-        }
-        let a_table = curve.precompute_mul_table(&a_point);
+        let (curve, a_point, a_table) = super::edwards_io::public_from_wire(curve, bytes)?;
         Some(Self {
             curve,
             a_point,
@@ -188,35 +184,12 @@ impl EdDsaPublicKey {
 
     /// Schema fields for the crate-defined serialization formats.
     fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.curve.p.clone(),
-            self.curve.a.clone(),
-            self.curve.d.clone(),
-            self.curve.n.clone(),
-            self.curve.gx.clone(),
-            self.curve.gy.clone(),
-            self.a_point.x.clone(),
-            self.a_point.y.clone(),
-        ]
+        super::edwards_io::public_fields(&self.curve, &self.a_point)
     }
 
     /// Validate schema fields and rebuild the key with its derived state.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let a = fields.next()?;
-        let d = fields.next()?;
-        let n = fields.next()?;
-        let gx = fields.next()?;
-        let gy = fields.next()?;
-        let ax = fields.next()?;
-        let ay = fields.next()?;
-        let curve = TwistedEdwardsCurve::from_explicit(p, a, d, n, gx, gy)?;
-        let a_point = EdwardsPoint::new(ax, ay);
-        if !curve.is_valid_public_point(&a_point) {
-            return None;
-        }
-        let a_table = curve.precompute_mul_table(&a_point);
+        let (curve, a_point, a_table) = super::edwards_io::public_from_fields(fields)?;
         Some(Self {
             curve,
             a_point,
@@ -318,32 +291,12 @@ impl EdDsaPrivateKey {
 
     /// Schema fields for the crate-defined serialization formats.
     fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.curve.p.clone(),
-            self.curve.a.clone(),
-            self.curve.d.clone(),
-            self.curve.n.clone(),
-            self.curve.gx.clone(),
-            self.curve.gy.clone(),
-            self.d.clone(),
-        ]
+        super::edwards_io::private_fields(&self.curve, &self.d)
     }
 
     /// Validate schema fields and rebuild the key with its derived state.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let a = fields.next()?;
-        let d_curve = fields.next()?;
-        let n = fields.next()?;
-        let gx = fields.next()?;
-        let gy = fields.next()?;
-        let d = fields.next()?;
-        let curve = TwistedEdwardsCurve::from_explicit(p, a, d_curve, n, gx, gy)?;
-        if d.is_zero() || d >= curve.n {
-            return None;
-        }
-        let a_point = curve.scalar_mul_base(&d);
+        let (curve, d, a_point) = super::edwards_io::private_from_fields(fields)?;
         Some(Self { curve, d, a_point })
     }
 }

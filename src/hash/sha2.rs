@@ -299,16 +299,6 @@ mod sha512 {
     }
 }
 
-/// FIPS 180-4 §5.1.1 pads with a `0x80` byte, zeros, and the message length
-/// as a big-endian integer filling the block's last bytes.
-const PAD_START: u8 = 0x80;
-/// SHA-256's length field is 64 bits, SHA-512's 128 (§5.1.1, §5.1.2).
-const SHA256_LENGTH_BYTES: usize = 8;
-const SHA512_LENGTH_BYTES: usize = 16;
-/// The offset the length field starts at in the final block.
-const SHA256_LENGTH_OFFSET: usize = sha256::BLOCK_BYTES - SHA256_LENGTH_BYTES;
-const SHA512_LENGTH_OFFSET: usize = sha512::BLOCK_BYTES - SHA512_LENGTH_BYTES;
-
 #[derive(Clone)]
 struct Sha2_32Core {
     state: [u32; sha256::STATE_WORDS],
@@ -327,20 +317,11 @@ impl Sha2_32Core {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
-        while !data.is_empty() {
-            let take = (sha256::BLOCK_BYTES - self.pos).min(data.len());
-            self.block[self.pos..self.pos + take].copy_from_slice(&data[..take]);
-            self.pos += take;
-            data = &data[take..];
-
-            if self.pos == sha256::BLOCK_BYTES {
-                sha256::compress(&mut self.state, &self.block);
-                self.block = [0u8; sha256::BLOCK_BYTES];
-                self.pos = 0;
-                self.bit_len = self.bit_len.wrapping_add(8 * sha256::BLOCK_BYTES as u64);
-            }
-        }
+    fn update(&mut self, data: &[u8]) {
+        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
+            sha256::compress(&mut self.state, block);
+            self.bit_len = self.bit_len.wrapping_add(8 * sha256::BLOCK_BYTES as u64);
+        });
     }
 
     fn finalize<const OUT: usize>(mut self) -> [u8; OUT] {
@@ -357,19 +338,12 @@ impl Sha2_32Core {
     /// (`finalize_reset`).
     fn finalize_in_place<const OUT: usize>(&mut self, out: &mut [u8; OUT]) {
         self.bit_len = self.bit_len.wrapping_add((self.pos as u64) * 8);
-        self.block[self.pos] = PAD_START;
-        self.pos += 1;
-
-        if self.pos > SHA256_LENGTH_OFFSET {
-            self.block[self.pos..].fill(0);
-            sha256::compress(&mut self.state, &self.block);
-            self.block = [0u8; sha256::BLOCK_BYTES];
-            self.pos = 0;
-        }
-
-        self.block[self.pos..SHA256_LENGTH_OFFSET].fill(0);
-        self.block[SHA256_LENGTH_OFFSET..].copy_from_slice(&self.bit_len.to_be_bytes());
-        sha256::compress(&mut self.state, &self.block);
+        super::block_buffer::pad(
+            &mut self.block,
+            &mut self.pos,
+            &self.bit_len.to_be_bytes(),
+            |block| sha256::compress(&mut self.state, block),
+        );
 
         let mut full = [0u8; sha256::STATE_WORDS * sha256::WORD_BYTES];
         for (chunk, word) in full
@@ -384,10 +358,12 @@ impl Sha2_32Core {
     }
 
     fn zeroize(&mut self) {
-        crate::ct::zeroize_slice(self.state.as_mut_slice());
-        crate::ct::zeroize_slice(self.block.as_mut_slice());
-        self.pos = 0;
-        self.bit_len = 0;
+        super::block_buffer::zeroize(
+            &mut self.state,
+            &mut self.block,
+            &mut self.pos,
+            &mut self.bit_len,
+        );
     }
 }
 
@@ -416,20 +392,11 @@ impl Sha2_64Core {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
-        while !data.is_empty() {
-            let take = (sha512::BLOCK_BYTES - self.pos).min(data.len());
-            self.block[self.pos..self.pos + take].copy_from_slice(&data[..take]);
-            self.pos += take;
-            data = &data[take..];
-
-            if self.pos == sha512::BLOCK_BYTES {
-                sha512::compress(&mut self.state, &self.block);
-                self.block = [0u8; sha512::BLOCK_BYTES];
-                self.pos = 0;
-                self.bit_len = self.bit_len.wrapping_add(8 * sha512::BLOCK_BYTES as u128);
-            }
-        }
+    fn update(&mut self, data: &[u8]) {
+        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
+            sha512::compress(&mut self.state, block);
+            self.bit_len = self.bit_len.wrapping_add(8 * sha512::BLOCK_BYTES as u128);
+        });
     }
 
     fn finalize<const OUT: usize>(mut self) -> [u8; OUT] {
@@ -446,19 +413,12 @@ impl Sha2_64Core {
     /// (`finalize_reset`).
     fn finalize_in_place<const OUT: usize>(&mut self, out: &mut [u8; OUT]) {
         self.bit_len = self.bit_len.wrapping_add((self.pos as u128) * 8);
-        self.block[self.pos] = PAD_START;
-        self.pos += 1;
-
-        if self.pos > SHA512_LENGTH_OFFSET {
-            self.block[self.pos..].fill(0);
-            sha512::compress(&mut self.state, &self.block);
-            self.block = [0u8; sha512::BLOCK_BYTES];
-            self.pos = 0;
-        }
-
-        self.block[self.pos..SHA512_LENGTH_OFFSET].fill(0);
-        self.block[SHA512_LENGTH_OFFSET..].copy_from_slice(&self.bit_len.to_be_bytes());
-        sha512::compress(&mut self.state, &self.block);
+        super::block_buffer::pad(
+            &mut self.block,
+            &mut self.pos,
+            &self.bit_len.to_be_bytes(),
+            |block| sha512::compress(&mut self.state, block),
+        );
 
         let mut full = [0u8; sha512::STATE_WORDS * sha512::WORD_BYTES];
         for (chunk, word) in full
@@ -473,10 +433,12 @@ impl Sha2_64Core {
     }
 
     fn zeroize(&mut self) {
-        crate::ct::zeroize_slice(self.state.as_mut_slice());
-        crate::ct::zeroize_slice(self.block.as_mut_slice());
-        self.pos = 0;
-        self.bit_len = 0;
+        super::block_buffer::zeroize(
+            &mut self.state,
+            &mut self.block,
+            &mut self.pos,
+            &mut self.bit_len,
+        );
     }
 }
 

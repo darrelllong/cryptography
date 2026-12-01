@@ -96,6 +96,10 @@
 //! avoid intrinsics and FFI, and add dependencies only where they materially
 //! improve interoperability or maintenance.
 
+mod curve_field;
+mod edwards_io;
+mod montgomery_ladder;
+
 pub mod cocks;
 mod curve_pkix;
 pub mod dh;

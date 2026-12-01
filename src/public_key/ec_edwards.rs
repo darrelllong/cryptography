@@ -131,125 +131,42 @@ pub struct TwistedEdwardsCurve {
 /// methods below unwrap it and keep the formulas readable.
 #[derive(Clone, Debug)]
 pub(crate) struct EdwardsFieldCtx {
-    /// Montgomery context for arithmetic mod `p`.
-    ctx: MontgomeryContext,
-    /// Curve coefficient `a`, encoded once into the Montgomery domain.
-    a_mont: MontgomeryResidue,
-    /// `true` when `a ≡ −1 (mod p)`, which selects the cheaper `a = −1`
-    /// addition formula (Ed25519); other `a` take the general formula.
+    field: super::curve_field::CurveField,
     a_is_minus_one: bool,
-    /// `d mod p`, encoded once into the Montgomery domain.
     d_mont: MontgomeryResidue,
-    /// `2·d mod p`, encoded once into the Montgomery domain.
     d2_mont: MontgomeryResidue,
-    /// The zero residue of the field.
-    zero: MontgomeryResidue,
+}
+
+impl core::ops::Deref for EdwardsFieldCtx {
+    type Target = super::curve_field::CurveField;
+    fn deref(&self) -> &Self::Target {
+        &self.field
+    }
 }
 
 impl EdwardsFieldCtx {
-    const SAME_CTX: &'static str = "curve residues share the curve's field context";
-
     fn new(ctx: MontgomeryContext, a: &BigUint, d: &BigUint, d2: &BigUint) -> Self {
-        let a_mont = ctx.to_residue(a);
         let a_is_minus_one = *a == ctx.modulus().sub(&BigUint::one());
         let d_mont = ctx.to_residue(d);
         let d2_mont = ctx.to_residue(d2);
-        let zero = ctx.to_residue(&BigUint::zero());
         Self {
-            ctx,
-            a_mont,
+            field: super::curve_field::CurveField::new(ctx, a),
             a_is_minus_one,
             d_mont,
             d2_mont,
-            zero,
         }
     }
 
-    /// `a·b` in the Montgomery domain, reusing `scratch` across the ladder.
-    #[inline]
-    fn mul(
-        &self,
-        a: &MontgomeryResidue,
-        b: &MontgomeryResidue,
-        scratch: &mut MontgomeryScratch,
-    ) -> MontgomeryResidue {
-        self.ctx
-            .mul_residue_with(a, b, scratch)
-            .expect(Self::SAME_CTX)
-    }
-
-    /// `a²` in the Montgomery domain, reusing `scratch` across the ladder.
-    #[inline]
-    fn sqr(&self, a: &MontgomeryResidue, scratch: &mut MontgomeryScratch) -> MontgomeryResidue {
-        self.ctx
-            .square_residue_with(a, scratch)
-            .expect(Self::SAME_CTX)
-    }
-
-    /// `a + b` in the Montgomery domain (the encoding is linear).
-    #[inline]
-    fn add(&self, a: &MontgomeryResidue, b: &MontgomeryResidue) -> MontgomeryResidue {
-        self.ctx.add_residue(a, b).expect(Self::SAME_CTX)
-    }
-
-    /// `a − b` in the Montgomery domain.
-    #[inline]
-    fn sub(&self, a: &MontgomeryResidue, b: &MontgomeryResidue) -> MontgomeryResidue {
-        self.ctx.sub_residue(a, b).expect(Self::SAME_CTX)
-    }
-
-    /// Whether `a` is the zero residue.
-    #[inline]
-    fn is_zero(&self, a: &MontgomeryResidue) -> bool {
-        *a == self.zero
-    }
-
-    /// The zero residue of the field.
-    #[inline]
-    fn zero(&self) -> &MontgomeryResidue {
-        &self.zero
-    }
-
-    /// The one residue of the field.
-    #[inline]
-    fn one(&self) -> MontgomeryResidue {
-        self.ctx.one()
-    }
-
-    /// The curve coefficient `a` as a residue.
-    #[inline]
-    fn a_mont(&self) -> &MontgomeryResidue {
-        &self.a_mont
-    }
-
-    /// `d mod p` as a residue, which the general-`a` addition multiplies by.
+    /// d in the Montgomery domain for the general-a addition formula.
     #[inline]
     fn d_mont(&self) -> &MontgomeryResidue {
         &self.d_mont
     }
 
-    /// `2·d mod p` as a residue, which the `a = −1` addition multiplies by.
+    /// 2d in the Montgomery domain for the a = -1 addition formula.
     #[inline]
     fn d2_mont(&self) -> &MontgomeryResidue {
         &self.d2_mont
-    }
-
-    /// Encode an ordinary value into the Montgomery domain.
-    #[inline]
-    fn to_residue(&self, value: &BigUint) -> MontgomeryResidue {
-        self.ctx.to_residue(value)
-    }
-
-    /// The underlying context, for one-shot arithmetic on ordinary values.
-    #[inline]
-    fn ctx(&self) -> &MontgomeryContext {
-        &self.ctx
-    }
-
-    /// Decode a residue back to an ordinary value in `[0, p)`.
-    #[inline]
-    fn decode(&self, a: &MontgomeryResidue) -> BigUint {
-        self.ctx.from_residue(a).expect(Self::SAME_CTX)
     }
 }
 

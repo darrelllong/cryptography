@@ -12,6 +12,7 @@
 //!   exempt, but the exemption must be explicitly recorded in `src/scrub.rs`.
 
 mod simon_speck_util;
+mod word_stream;
 
 pub mod aes;
 pub mod camellia;

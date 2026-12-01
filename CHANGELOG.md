@@ -16,7 +16,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   pkc+skc variants, as `cryptography::vt::{Uov, UovParameterSet, UovVariant,
   UovPublicKey, UovPrivateKey, UovSignature}`. Keys convert between forms by
   UOV.ExpandPK and UOV.ExpandSK, signing is constant time in the secret key
-  (claim `uov-sign` of `scripts/ct_codegen.sh`, read on all three targets),
+  (claims `uov-sign-gf16` and `uov-sign-gf256` of `scripts/ct_codegen.sh`,
+  read on all three targets),
   and an imported esk must equal its seed's expansion. Conformance:
   `tests/vectors/uov_r3_kat.txt`, ten records per set from the submission's
   reference implementation run through NIST's KAT harness
@@ -34,16 +35,15 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   makes its buffers once per signature; and ExpandP is read as a stream, 4 KiB
   of keystream at a time, so no expansion holds the whole keystream and
   verification under a cpk skips, uncomputed, the coefficients of monomials
-  whose product is zero (the lazy sampling of §5.1.2). Measured against the
-  previous code: verification under a cpk 4–9% faster, under an epk up to 21%
-  faster (uov-V), key generation and signing within 3%. The constant-time
+  whose product is zero (the lazy sampling of §5.1.2). The constant-time
   claim is read per field, `uov-sign-gf16` and `uov-sign-gf256`, starting at
   the signing code itself, which the trait call keeps the public wrapper's
   reading from reaching.
-- One constant-time multiplication in GF(2^k), k ≤ 8, serves the crate:
+- One implementation of multiplication in GF(2^k), k ≤ 8, serves the crate:
   `ct::gf2_mul_x` and `ct::gf2_mul` replace the copies in AES (`xtime`),
   SNOW 3G (`MULx` and its constant multiply), Kuznyechik and Twofish, and
-  carry UOV's F_16 and F_256. Kuznyechik keeps an early-exit product for the
+  supply UOV's F_16 and F_256 through runtime variants with mask barriers.
+  Kuznyechik keeps an early-exit product for the
   tables it builds at compile time. `ct::SecretVec` (a scrubbed heap buffer)
   replaces ECIES's private one, and `ct::boxed_secret` the seed-boxing
   helpers of ML-KEM and ML-DSA.
@@ -64,6 +64,10 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   that names `rust-mp` itself names 0.4 with this.
 
 ### Fixed
+- UOV's scalar products and masked pivot-row additions could compile into
+  secret-dependent branches on Linux ARM and x86, respectively. Runtime mask
+  barriers prevent those rewrites; const table generation shares the same
+  field arithmetic. The solver also reuses its scratch buffer across retries.
 - UOV's key encoder appended whole words and then truncated, so writing an
   esk into an exactly sized buffer could reallocate and leave a copy of the
   key unscrubbed; it now writes only the encoded bytes. Found and fixed by

@@ -45,10 +45,9 @@
 //!   Use in the Internet X.509 Public Key Infrastructure", §3, §4, §7.
 //! - D. J. Bernstein, "Curve25519: new Diffie-Hellman speed records" (2006).
 
-use super::fe25519::{
-    fe_add, fe_cswap, fe_from_bytes, fe_invert, fe_mul, fe_mul_small, fe_sq, fe_sub, fe_to_bytes,
-    fe_zeroize, Fe,
-};
+use super::fe25519::{fe_from_bytes, fe_mul_small, fe_to_bytes, Fe};
+#[cfg(test)]
+use super::fe25519::{fe_invert, fe_mul};
 use crate::ct::zeroize_slice;
 use crate::public_key::curve_pkix::{self, ID_X25519};
 use crate::public_key::pkix::{pem_decode, pem_encode, PRIVATE_KEY_LABEL, PUBLIC_KEY_LABEL};
@@ -82,103 +81,15 @@ fn clamp_scalar(scalar: &mut [u8; X25519_LEN]) {
     scalar[X25519_LEN - 1] |= CLAMP_HIGH_SET;
 }
 
-/// X25519 Montgomery ladder. Computes `scalar * u` per RFC 7748 §5 with
-/// constant-time scalar processing.
-fn x25519_inner(scalar: &[u8; X25519_LEN], u: &[u8; X25519_LEN]) -> [u8; X25519_LEN] {
-    let mut k = *scalar;
-    clamp_scalar(&mut k);
-
-    let x1 = fe_from_bytes(u);
-    let mut x2 = Fe::ONE;
-    let mut z2 = Fe::ZERO;
-    let mut x3 = x1;
-    let mut z3 = Fe::ONE;
-    let mut swap: u64 = 0;
-    // One ladder step's intermediates. They live outside the loop so the
-    // final step's values, which determine the result, can be wiped below.
-    let mut a = Fe::ZERO;
-    let mut aa = Fe::ZERO;
-    let mut b = Fe::ZERO;
-    let mut bb = Fe::ZERO;
-    let mut e = Fe::ZERO;
-    let mut c = Fe::ZERO;
-    let mut d = Fe::ZERO;
-    let mut da = Fe::ZERO;
-    let mut cb = Fe::ZERO;
-    let mut da_plus_cb = Fe::ZERO;
-    let mut da_minus_cb = Fe::ZERO;
-    let mut da_minus_cb_sq = Fe::ZERO;
-    let mut a24_e = Fe::ZERO;
-    let mut aa_plus_a24e = Fe::ZERO;
-
-    // Process bits 254 down to 0. Bits above 254 are forced to zero by the
-    // clamp; bit 254 is forced to 1 (so swap on that bit is well-defined).
-    for t in (0..=SCALAR_TOP_BIT).rev() {
-        let byte = t / 8;
-        let bit = t % 8;
-        let k_t = ((k[byte] >> bit) & 1) as u64;
-        swap ^= k_t;
-        fe_cswap(&mut x2, &mut x3, swap);
-        fe_cswap(&mut z2, &mut z3, swap);
-        swap = k_t;
-
-        a = fe_add(&x2, &z2);
-        aa = fe_sq(&a);
-        b = fe_sub(&x2, &z2);
-        bb = fe_sq(&b);
-        e = fe_sub(&aa, &bb);
-        c = fe_add(&x3, &z3);
-        d = fe_sub(&x3, &z3);
-        da = fe_mul(&d, &a);
-        cb = fe_mul(&c, &b);
-        da_plus_cb = fe_add(&da, &cb);
-        da_minus_cb = fe_sub(&da, &cb);
-        x3 = fe_sq(&da_plus_cb);
-        da_minus_cb_sq = fe_sq(&da_minus_cb);
-        z3 = fe_mul(&x1, &da_minus_cb_sq);
-        x2 = fe_mul(&aa, &bb);
-        a24_e = fe_mul_a24(&e);
-        aa_plus_a24e = fe_add(&aa, &a24_e);
-        z2 = fe_mul(&e, &aa_plus_a24e);
-    }
-    fe_cswap(&mut x2, &mut x3, swap);
-    fe_cswap(&mut z2, &mut z3, swap);
-
-    let mut z2_inv = fe_invert(&z2);
-    let mut result = fe_mul(&x2, &z2_inv);
-
-    zeroize_slice(&mut k[..]);
-    let out = fe_to_bytes(&result);
-    // The final ladder state is `scalar·u` in projective form, and the last
-    // step's intermediates determine it: wipe them with the clamped scalar.
-    // (`swap` needs no wipe: it ends as the scalar's bit 0, which clamping
-    // clears.)
-    for fe in [
-        &mut x2,
-        &mut z2,
-        &mut x3,
-        &mut z3,
-        &mut z2_inv,
-        &mut result,
-        &mut a,
-        &mut aa,
-        &mut b,
-        &mut bb,
-        &mut e,
-        &mut c,
-        &mut d,
-        &mut da,
-        &mut cb,
-        &mut da_plus_cb,
-        &mut da_minus_cb,
-        &mut da_minus_cb_sq,
-        &mut a24_e,
-        &mut aa_plus_a24e,
-    ] {
-        fe_zeroize(fe);
-    }
-    out
-}
+super::montgomery_ladder::define_ladder!(
+    x25519_inner,
+    X25519_LEN,
+    SCALAR_TOP_BIT,
+    super::fe25519,
+    fe_mul_a24,
+    super::fe25519::fe_zeroize,
+    clamp_scalar
+);
 
 /// The canonical encoding of the u-coordinate `bytes` names, read as RFC 7748
 /// §5 reads one: bit 255 masked, and a non-canonical value (2^255 − 19 through

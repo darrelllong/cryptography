@@ -7,9 +7,9 @@
 //! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`, `eq_mask_u64`) —
 //!   branch-free equality test that returns an all-ones word on match,
 //!   all-zeros otherwise.
-//! - **Small binary fields** (`gf2_mul_x`, `gf2_mul`) — multiplication in
-//!   GF(2^k) for k ≤ 8 by shifts and masks, for every cipher and scheme whose
-//!   arithmetic lives in such a field.
+//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`) — multiplication
+//!   in GF(2^k) for k ≤ 8 with barriers on secret masks. Const variants share
+//!   the arithmetic for table generation and multiplication by public constants.
 //! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`) — index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
@@ -226,29 +226,44 @@ pub(crate) fn eq_mask_u64(a: u8, b: u8) -> u64 {
 // Small binary fields
 // ---------------------------------------------------------------------------
 
-/// `a·x` in GF(2^bits) = GF(2)\[x\]/(x^bits + r(x)), for `bits` ≤ 8 and
-/// `reduction` the coefficients of r(x): a shift, with the bit shifted out
-/// folded back by mask rather than by branch.
-#[inline]
-pub(crate) const fn gf2_mul_x(a: u8, bits: u32, reduction: u8) -> u8 {
-    let carry = 0u8.wrapping_sub((a >> (bits - 1)) & 1);
-    ((a << 1) & (u8::MAX >> (u8::BITS - bits))) ^ (carry & reduction)
+macro_rules! binary_field_mask {
+    (const, $value:expr) => {
+        $value
+    };
+    (runtime, $value:expr) => {
+        black_box($value)
+    };
 }
 
-/// `a·b` in the field of [`gf2_mul_x`], by shift-and-add over the bits of
-/// `b`, each selecting a partial product by mask: the same operations
-/// whatever `a` and `b` are.
-#[inline]
-pub(crate) const fn gf2_mul(mut a: u8, b: u8, bits: u32, reduction: u8) -> u8 {
-    let mut product = 0;
-    let mut i = 0;
-    while i < bits {
-        product ^= a & 0u8.wrapping_sub((b >> i) & 1);
-        a = gf2_mul_x(a, bits, reduction);
-        i += 1;
-    }
-    product
+macro_rules! define_binary_field_mul {
+    ($times_x:ident, $multiply:ident, ($($qualifier:tt)*), $mode:ident) => {
+        /// `a·x` in GF(2^bits) modulo x^bits + reduction, for `bits` ≤ 8.
+        #[inline]
+        pub(crate) $($qualifier)* fn $times_x(a: u8, bits: u32, reduction: u8) -> u8 {
+            let carry = binary_field_mask!($mode, 0u8.wrapping_sub((a >> (bits - 1)) & 1));
+            ((a << 1) & (u8::MAX >> (u8::BITS - bits))) ^ (carry & reduction)
+        }
+
+        /// Shift-and-add multiplication in the field of the matching times-x operation.
+        #[inline]
+        pub(crate) $($qualifier)* fn $multiply(mut a: u8, b: u8, bits: u32, reduction: u8) -> u8 {
+            let mut product = 0;
+            let mut i = 0;
+            while i < bits {
+                product ^= a & binary_field_mask!($mode, 0u8.wrapping_sub((b >> i) & 1));
+                a = $times_x(a, bits, reduction);
+                i += 1;
+            }
+            product
+        }
+    };
 }
+
+// Table generation needs const evaluation. Secret runtime operands need the
+// mask barrier: LLVM can otherwise turn a multiply into branches on b's bits
+// (observed in UOV back-substitution on aarch64-unknown-linux-gnu).
+define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
+define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
 
 // ---------------------------------------------------------------------------
 // Zeroization

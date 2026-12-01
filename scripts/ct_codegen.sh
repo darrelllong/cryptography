@@ -13,8 +13,8 @@
 # assembly of each symbol is extracted, along with that of the functions it
 # calls, and every conditional branch in it is listed under one of three kinds:
 #
-#   loop back-edge  branches to a label above it, so it closes a loop whose
-#                   trip count the source fixes;
+#   loop back-edge  branches to a label above it; inspect the source to establish
+#                   whether this is a loop with a public trip count;
 #   failure guard   branches to a panic, a slice-index failure, the
 #                   allocation-error handler or a trap, so it checks an index,
 #                   a length or an allocation;
@@ -24,9 +24,10 @@
 # lengths, fixed loop counts and indices derived from them. A branch that
 # tests a key, a secret scalar, a tag or a plaintext byte is a secret-dependent
 # branch, and the claim for that function no longer holds on that target and
-# compiler. The first two kinds are public by construction; the unclassified
-# ones are the reading list: the claims table below says what each one turned
-# out to be, and `src/ct.rs`, `src/ciphers/aes.rs`, the two ladder modules and
+# compiler. These categories are navigation aids, not proofs: a secret-dependent
+# branch can also jump backwards or reach a failure. Read every branch when a
+# claim's implementation changes. The claims table below records the reading,
+# and `src/ct.rs`, `src/ciphers/aes.rs`, the two ladder modules and
 # `src/modes/chacha20_poly1305.rs` say the same where the claim is made.
 #
 # `scripts/ct_budgets/<triple>.txt` records how many unclassified branches a
@@ -52,6 +53,12 @@ probe=$root/scripts/ct_probe
 out=${CT_CODEGEN_OUT:-$root/target/ct-codegen}
 mkdir -p "$out"
 
+# Cargo can leave assembly from older source/compiler fingerprints beside
+# the current output. Searching that directory can silently audit stale code.
+# Isolate each build; the extracted claim bodies remain in $out for review.
+build=$(mktemp -d "$out/build.XXXXXX")
+trap 'rm -rf -- "$build"' EXIT
+
 # The probe carries the generic paths, which are instantiated in it; the
 # library carries the rest, so both are emitted and both are searched.
 #
@@ -61,7 +68,7 @@ mkdir -p "$out"
 # reproducible, and inlines at least as much as a release build would.
 RUSTFLAGS="--emit asm -C codegen-units=1" cargo build --release \
     --manifest-path "$probe/Cargo.toml" --target "$target" -q \
-    --target-dir "$out/target"
+    --target-dir "$build"
 
 # The probe's assembly first, then the library's, each in a fixed order. A
 # claim's pattern may match a symbol in both: the probe's wrapper, which is
@@ -70,7 +77,7 @@ RUSTFLAGS="--emit asm -C codegen-units=1" cargo build --release \
 # changed from run to run: ml-kem-decaps was read from the probe (the 65
 # unclassified branches the budget accounts for) or from the library's
 # ml_kem_decaps_internal (72), by chance.
-release=$out/target/$target/release
+release=$build/$target/release
 asm=$( { find "$release" -name 'ct_probe-*.s' | sort; find "$release" -name '*.s' -not -name 'ct_probe-*.s' | sort; } )
 [ -n "$asm" ] || { echo "no assembly emitted for $target" >&2; exit 1; }
 
@@ -187,9 +194,11 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 #   UOV signing          public indices, lengths and allocations, the key's
 #                        form and parameter set, SHAKE256 positions, AES over
 #                        the public seed_pk, and whether the linear system was
-#                        singular, an attempt whose vinegar vector is discarded
+#                        singular, an attempt whose vinegar vector is discarded.
+#                        Scalar field multiplication uses opaque masks: without
+#                        them LLVM emitted secret-bit branches in back-substitution.
 #
-# None of them tests a key, a scalar, a tag or a plaintext byte.
+# Apart from the documented result/refusal decisions, branch conditions are public.
 claims=(
     "tag-comparison:verify_tag"
     "aes128-ct:Aes128Ct.*encrypt_block"

@@ -101,6 +101,8 @@ pub trait Xof {
     fn squeeze(&mut self, out: &mut [u8]);
 }
 
+mod block_buffer;
+
 pub mod hkdf;
 pub mod hmac;
 pub mod md5;
