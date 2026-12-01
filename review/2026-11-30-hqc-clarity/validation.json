@@ -1,0 +1,20 @@
+{
+  "release_suite": {
+    "passed": 1757,
+    "failed": 0,
+    "ignored": 25
+  },
+  "hqc_kat_records": 300,
+  "reed_solomon_records": 120,
+  "independent_rejection_cases": 32,
+  "rejection_fixture_regeneration": "byte-identical",
+  "format": "passed",
+  "clippy": "passed",
+  "docs": "passed",
+  "rust_1_87_check_all_targets": "passed",
+  "codegen": {
+    "aarch64-apple-darwin": 209,
+    "aarch64-unknown-linux-gnu": 212,
+    "x86_64-unknown-linux-gnu": 239
+  }
+}

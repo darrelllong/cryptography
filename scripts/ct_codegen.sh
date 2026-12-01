@@ -8,8 +8,9 @@
 # keeps a symbol of its own: the tag comparison behind every MAC and AEAD
 # check, every constant-time block cipher, the ChaCha20 keystream, the
 # Poly1305 MAC, the X25519 and X448 ladders, a complete key agreement, a
-# complete AEAD open, the three constant-time KEM decapsulations (ML-KEM,
-# NTRU-HPS-509 and HQC), and UOV signing. The release
+# complete AEAD open, three KEM decapsulations (ML-KEM, NTRU-HPS-509 and
+# HQC), and UOV signing. HQC includes the key-dependent sampling exception
+# described below. The release
 # assembly of each symbol is extracted, along with that of the functions it
 # calls, and every conditional branch in it is listed under one of three kinds:
 #
@@ -20,7 +21,8 @@
 #                   a length or an allocation;
 #   unclassified    everything else, which a person must read.
 #
-# What to look for: every branch must be over a public value, which here means
+# What to look for: outside the documented exceptions, every branch must be
+# over a public value, which here means
 # lengths, fixed loop counts and indices derived from them. A branch that
 # tests a key, a secret scalar, a tag or a plaintext byte is a secret-dependent
 # branch, and the claim for that function no longer holds on that target and
@@ -197,8 +199,15 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 #                        singular, an attempt whose vinegar vector is discarded.
 #                        Scalar field multiplication uses opaque masks: without
 #                        them LLVM emitted secret-bit branches in back-substitution.
+#   HQC decapsulation    parameter sets, lengths, allocation checks, fixed loop
+#                        indices, and hash padding. SampleSupport1 is an exception:
+#                        its threshold rejections and duplicate acceptance branch
+#                        on draws derived from the private-key seed. This work
+#                        depends on the key, not the ciphertext. The ciphertext
+#                        comparison and the choice of shared key use masks.
 #
-# Apart from the documented result/refusal decisions, branch conditions are public.
+# Apart from the documented result/refusal decisions and sampling exceptions,
+# branch conditions are public.
 claims=(
     "tag-comparison:verify_tag"
     "aes128-ct:Aes128Ct.*encrypt_block"

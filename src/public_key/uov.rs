@@ -1216,7 +1216,7 @@ impl UovPrivateKey {
     }
 
     /// Serialize to the §3.3 encoding of esk (seed_sk ‖ O ‖ P1 ‖ S) or csk
-    /// (seed_sk).
+    /// (seed_sk). The caller owns the returned copy; it is not wiped on drop.
     #[must_use]
     pub fn to_wire_bytes(&self) -> Vec<u8> {
         let p = self.params.profile();
@@ -1322,7 +1322,9 @@ impl UovSignature {
 impl Uov {
     /// The KeyGen of `variant` (Figure 3) on the caller's seed_sk, which
     /// determines the whole key pair: every variant derives the same map
-    /// from it and stores it in its own forms.
+    /// from it and stores it in its own forms. Supply 32 uniformly random
+    /// secret bytes and manage the lifetime of the caller's copy.
+    /// [`Self::keygen`] draws the seed from a cryptographic RNG.
     #[must_use]
     pub fn keygen_from_seed(
         params: UovParameterSet,
@@ -1356,10 +1358,11 @@ impl Uov {
     }
 
     /// UOV.Sign (Figure 2) with the caller's salt in place of line 1's
-    /// random draw; a compact key is expanded for this signature only, as
-    /// UOV.pkc+skc.Sign does. `None` is the procedure's ⊥: L was singular
-    /// for all 256 counter values, which happens with probability about
-    /// q^−256.
+    /// random draw. Supply a fresh, uniformly random 16-byte salt for the
+    /// randomized procedure; [`Self::sign`] obtains it from a cryptographic
+    /// RNG. A compact key's expansion inputs are derived for this signature
+    /// only, without materializing S (§5.1.3). `None` is the procedure's ⊥:
+    /// L was singular for all 256 counter values.
     #[must_use]
     pub fn sign_with_salt(
         private_key: &UovPrivateKey,

@@ -64,4 +64,8 @@ poly1305-mac 2
 chacha20poly1305-open 4
 uov-sign-gf16 233
 uov-sign-gf256 234
-hqc-decaps 208
+# HQC's temporary-buffer wiping was read under rustc 1.100.1. The extra
+# unclassified condition tests the reconstructed ciphertext's length before
+# its SecretVec wipe; the wipe loop counts bytes, and rejection-key selection
+# remains masked. Neither condition tests decoded data or the equality mask.
+hqc-decaps 209

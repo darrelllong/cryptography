@@ -376,8 +376,9 @@ secret word's multiples at indices taken from the public word. The fixed-weight
 vectors are written by scanning every word, the de-duplication of
 SampleSupport2 is a select, and both decoders run as fixed sequences of masked
 operations: Berlekamp's secret-offset update becomes a polynomial shifted every
-step. SampleSupport1's rejections, made while deriving $x$ and $y$ from the
-key, are the one data-dependent loop, and depend on the key alone. Reductions
+step. SampleSupport1's rejections while deriving $x$ and $y$ depend on the key,
+not the ciphertext. Decapsulation repeats that sampling from the private-key
+seed, so the complete operation is variable-time in the key. Reductions
 modulo $n$ use a reciprocal (Granlund and Montgomery) rather than a division.
 
 ### NTRU (NIST PQC round 3)

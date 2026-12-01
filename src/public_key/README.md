@@ -32,6 +32,9 @@ documentation:
   mask-driven conditional swap in the RFC 7748 Montgomery ladder.
 - `ml_kem.rs`: data-independent arithmetic on the secret polynomials, and
   decapsulation, including the implicit-rejection selection, by masks.
+- `hqc.rs`: masked vector arithmetic, decoding, ciphertext comparison and
+  shared-key selection. Decapsulation remains variable-time in the key
+  because it regenerates the private vectors with rejection sampling.
 - `ml_dsa.rs`: data-independent arithmetic on the secret values, masked
   rejection tests and hint counting, `sample_in_ball` by masked scans, and
   the same work on every signing attempt whichever rejection test fails; the

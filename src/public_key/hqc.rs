@@ -44,16 +44,20 @@
 //! # Side channels
 //!
 //! The decapsulation key, the vectors x, y, r1, r2 and e, the message m and
-//! everything decoded from a ciphertext are secret. Their arithmetic uses
-//! masks through `black_box` in place of branches and never indexes memory by
-//! a secret value: the fixed-weight vectors are written by scanning every
-//! word, the products read tables only at public indices, and the decoders
-//! of §3.5, whose pseudocode branches on the received word, run here as fixed
-//! sequences of masked operations (Berlekamp's secret shift by a polynomial
-//! shifted every step). Decapsulation compares the re-encrypted ciphertext in
-//! constant time and selects K′ or K̄ under a mask. What varies is the number
-//! of draws SampleSupport1 rejects while making x and y: a function of the
-//! decapsulation key alone, the same in every decapsulation under that key.
+//! everything decoded from a ciphertext are secret. The vector arithmetic
+//! and decoders use masked operations and public table indices. Fixed-weight
+//! vectors are written by scanning every word. Berlekamp's iteration shifts
+//! a polynomial one place per step instead of indexing by a secret shift.
+//! Decapsulation compares the entire reconstructed ciphertext and selects
+//! K′ or K̄ under a mask.
+//!
+//! SampleSupport1 branches on rejected draws while generating x and y.
+//! Decapsulation repeats that sampling from the private-key seed, so the
+//! complete operation is variable-time in the key, although the sampling
+//! work does not depend on the ciphertext. `black_box` barriers constrain
+//! compiler optimization; they do not establish a portable timing guarantee.
+//! `scripts/ct_codegen.sh` emits code for checking these conditions on each
+//! supported compiler and target, including the sampler's exception.
 
 use core::fmt;
 use core::hint::black_box;
@@ -106,9 +110,8 @@ const SUPPORT2_DRAW_BYTES: usize = 4;
 /// (Granlund and Montgomery, 1994, Theorem 4.2).
 const RECIPROCAL_SHIFT: u32 = SUPPORT1_CANDIDATE_BITS + 16;
 
-/// Words of the schoolbook blocks at the bottom of the Karatsuba recursion.
-/// Below this size the three half products of a split cost more in
-/// bookkeeping than the quarter of the work they save.
+/// Switch from Karatsuba recursion to schoolbook multiplication at this
+/// number of words per factor.
 const SCHOOLBOOK_WORDS: usize = 16;
 /// Bits of the window by which a public word indexes the table of a secret
 /// word's multiples, and the table's size.
@@ -231,14 +234,14 @@ impl Profile {
     }
 
     /// n2, the bytes of one duplicated Reed-Muller codeword (Table 7).
-    const fn n2(self) -> usize {
+    const fn rm_block_bytes(self) -> usize {
         RM_BYTES * self.multiplicity
     }
 
     /// Bytes of a codeword of C, n1·n2: the part of v and of a truncated
     /// vector (Truncate, §3.2).
     const fn code_bytes(self) -> usize {
-        self.n1 * self.n2()
+        self.n1 * self.rm_block_bytes()
     }
 
     /// k/8, the byte the KEM appends to its seed (§3.7).
@@ -437,9 +440,8 @@ fn reduce_candidate(p: Profile, c: u32) -> u32 {
 
 /// SampleFixedWeightVect$ (SampleSupport1): `weight` distinct positions, each
 /// a three-byte candidate below rejection_threshold_n reduced modulo n and
-/// kept unless already taken. The rejections branch, as the specification's
-/// loop does; the test for a repeated position does not, so a rejection
-/// shows only that one happened.
+/// kept unless already taken. The duplicate scan has no early exit, but
+/// both threshold rejection and duplicate acceptance branch on secret data.
 fn sample_fixed_weight_uniform(p: Profile, xof: &mut Shake256, weight: usize) -> SecretVec<u64> {
     let mut support = SecretVec::<u64>::zeroed(weight);
     let mut candidate = [0u8; SUPPORT1_CANDIDATE_BYTES];
@@ -518,6 +520,7 @@ fn window_table(a: u64) -> [[u64; 2]; WINDOW_ENTRIES] {
         // a·w = a·(w with its lowest set bit cleared) + a·x^bit.
         let bit = w.trailing_zeros();
         let [low, high] = table[w & (w - 1)];
+        // Split the right shift so bit = 0 never shifts by 64.
         table[w] = [low ^ (a << bit), high ^ ((a >> 1) >> (u64::BITS - 1 - bit))];
     }
     table
@@ -533,6 +536,7 @@ fn clmul(table: &[[u64; 2]; WINDOW_ENTRIES], b: u64) -> (u64, u64) {
         let shift = window * WINDOW_BITS;
         let [part_low, part_high] = table[((b >> shift) as usize) & (WINDOW_ENTRIES - 1)];
         low ^= part_low << shift;
+        // The split right shift also handles shift = 0 without shifting by 64.
         high ^= (part_high << shift) | ((part_low >> 1) >> (WORD_BITS - 1 - shift));
     }
     (low, high)
@@ -543,12 +547,13 @@ fn clmul(table: &[[u64; 2]; WINDOW_ENTRIES], b: u64) -> (u64, u64) {
 fn schoolbook(a: &[u64], b: &[u64], out: &mut [u64]) {
     out.fill(0);
     for (i, &secret) in a.iter().enumerate() {
-        let table = window_table(secret);
+        let mut table = window_table(secret);
         for (j, &public) in b.iter().enumerate() {
             let (low, high) = clmul(&table, public);
             out[i + j] ^= low;
             out[i + j + 1] ^= high;
         }
+        crate::ct::zeroize_slice(&mut table);
     }
 }
 
@@ -688,8 +693,9 @@ fn rs_error_locator(p: Profile, syndromes: &[u8]) -> SecretVec<u8> {
     let mut d_mu = syndromes[0];
     for mu in 0..2 * t1 {
         let mu_i = mu as i64;
-        let update = nonzero_u8(d_mu);
-        let factor = gf_mul(d_mu, gf_inverse(d_rho)) & update;
+        let update_mask = nonzero_mask_u64(u64::from(d_mu));
+        // A zero discrepancy already makes the polynomial update zero.
+        let factor = gf_mul(d_mu, gf_inverse(d_rho));
         previous.copy_from_slice(&sigma);
         for (s, &b) in sigma.iter_mut().zip(shifted.iter()) {
             *s ^= gf_mul(factor, b);
@@ -699,7 +705,6 @@ fn rs_error_locator(p: Profile, syndromes: &[u8]) -> SecretVec<u8> {
         let grown = select_i64(lt_i64(degree, reach), reach, degree);
         let bounded = select_i64(lt_i64(t1 as i64, grown), t1 as i64, grown);
         let previous_degree = degree;
-        let update_mask = nonzero_mask_u64(u64::from(update));
         degree = select_i64(update_mask, bounded, degree);
         // sigma_rho ← sigma_mu when mu − deg_sigma_mu > rho − deg_sigma_rho.
         let swap = update_mask & lt_i64(rho - rho_degree, mu_i - previous_degree);
@@ -723,8 +728,8 @@ fn rs_error_locator(p: Profile, syndromes: &[u8]) -> SecretVec<u8> {
     sigma
 }
 
-/// All ones if `a < b`, for the signed degrees of `rs_error_locator`, whose
-/// magnitudes are far below 2^62.
+/// All ones if `a < b`. Flipping the sign bit maps signed order to unsigned
+/// order for `lt_mask_u64`.
 fn lt_i64(a: i64, b: i64) -> u64 {
     lt_mask_u64((a as u64) ^ (1 << 63), (b as u64) ^ (1 << 63))
 }
@@ -800,7 +805,7 @@ const RM_GENERATOR: [[u8; RM_BYTES]; 8] = {
 /// bit 7 − i of the byte is set, under a mask) and repeated rm_multiplicity
 /// times.
 fn rm_encode(p: Profile, symbols: &[u8], codeword: &mut [u8]) {
-    for (block, &symbol) in codeword.chunks_exact_mut(p.n2()).zip(symbols) {
+    for (block, &symbol) in codeword.chunks_exact_mut(p.rm_block_bytes()).zip(symbols) {
         let mut encoded = [0u8; RM_BYTES];
         for (i, row) in RM_GENERATOR.iter().enumerate() {
             let take = 0u8.wrapping_sub((symbol >> (7 - i)) & 1);
@@ -844,6 +849,7 @@ fn hadamard(p: Profile, sums: &[i32; RM_LENGTH]) -> [i32; RM_LENGTH] {
         core::mem::swap(&mut source, &mut target);
     }
     source[0] -= (half * p.multiplicity) as i32;
+    crate::ct::zeroize_slice(&mut target);
     source
 }
 
@@ -870,7 +876,10 @@ fn rm_peak(coefficients: &[i32; RM_LENGTH]) -> u8 {
 /// dRM.Decode, block by block.
 fn rm_decode(p: Profile, word: &[u8], symbols: &mut [u8]) {
     let mut sums = [0; RM_LENGTH];
-    for (block, symbol) in word.chunks_exact(p.n2()).zip(symbols.iter_mut()) {
+    for (block, symbol) in word
+        .chunks_exact(p.rm_block_bytes())
+        .zip(symbols.iter_mut())
+    {
         rm_bit_sums(block, &mut sums);
         let mut coefficients = hadamard(p, &sums);
         *symbol = rm_peak(&coefficients);
@@ -970,6 +979,8 @@ fn pke_decrypt(p: Profile, y: &[u64], ciphertext: &[u8]) -> SecretVec<u8> {
     let mut u = vec![0; p.vector_words()];
     load(u_bytes, &mut u);
     let last = u.len() - 1;
+    // Decryption uses only n bits. Decapsulation still compares every byte,
+    // so nonzero padding bits cause implicit rejection.
     u[last] &= p.last_word_mask();
     let product = ring_mul(p, &u, y);
     // Exactly sized, so that storing into it never reallocates a copy.
@@ -1140,6 +1151,7 @@ impl HqcPrivateKey {
     }
 
     /// Serialize to the encoding of dk_KEM, the 32-byte seed.
+    /// The returned copy belongs to the caller and is not wiped on drop.
     #[must_use]
     pub fn to_wire_bytes(&self) -> Vec<u8> {
         self.seed.to_vec()
@@ -1289,7 +1301,9 @@ impl Drop for HqcSharedSecret {
 
 impl Hqc {
     /// HQC-KEM.Keygen lines 2–9 on the caller's seed_KEM, which is the
-    /// decapsulation key.
+    /// decapsulation key. The caller must supply 32 uniformly random secret
+    /// bytes and manage the lifetime of its copy. [`Self::keygen`] draws
+    /// the seed from a cryptographic RNG.
     #[must_use]
     pub fn keygen_from_seed(
         params: HqcParameterSet,
@@ -1318,6 +1332,11 @@ impl Hqc {
     /// HQC-KEM.Encaps with the caller's message m (k/8 bytes,
     /// [`HqcParameterSet::message_len`]) and salt in place of lines 1–2's
     /// draws; `None` if `message` has another length.
+    ///
+    /// `message` is fresh, uniformly random secret input, not application
+    /// plaintext. The salt must also be freshly sampled. Prefer [`Self::encaps`]
+    /// unless the caller supplies both draws from a cryptographic RNG, and
+    /// scrub the caller's copy of `message` when it is no longer needed.
     #[must_use]
     pub fn encaps_with_randomness(
         public_key: &HqcPublicKey,
@@ -1362,8 +1381,8 @@ impl Hqc {
     ///
     /// `Some` is not authentication: a ciphertext that re-encryption does not
     /// reproduce yields the implicit-rejection key K̄ = J(H(ek) ‖ σ ‖ c),
-    /// chosen over K′ under a mask, with nothing to tell the two apart
-    /// outside this function.
+    /// chosen over K′ under a mask. Both outcomes return `Some`; the API
+    /// does not return a ciphertext-validity flag.
     #[must_use]
     pub fn decaps(
         private_key: &HqcPrivateKey,
@@ -1389,13 +1408,23 @@ impl Hqc {
         let mut candidate = HqcSharedSecret {
             bytes: [0; SHARED_SECRET_BYTES],
         };
-        let reencrypted = kem_encaps(p, &key, &key_hash, &message, salt, &mut candidate.bytes);
+        // On rejection this depends on a secretly decoded message, rather
+        // than reproducing the public ciphertext. Scrub it on both paths.
+        let reencrypted = SecretVec::from_vec(kem_encaps(
+            p,
+            &key,
+            &key_hash,
+            &message,
+            salt,
+            &mut candidate.bytes,
+        ));
         // Lines 12–15: K̄, and the choice under a mask.
-        let rejection = hash_j(&[&key_hash, &sigma, c]);
+        let mut rejection = hash_j(&[&key_hash, &sigma, c]);
         let same = constant_time_eq_mask(&reencrypted, c);
-        for (k, r) in candidate.bytes.iter_mut().zip(rejection) {
+        for (k, &r) in candidate.bytes.iter_mut().zip(&rejection) {
             *k = select_u8(same, *k, r);
         }
+        crate::ct::zeroize_slice(&mut rejection);
         Some(candidate)
     }
 }
@@ -1436,7 +1465,7 @@ mod tests {
             let p = params.profile();
             assert_eq!(p.last_byte_mask(), mask, "{params:?}");
             assert_eq!(p.rejection_threshold(), threshold, "{params:?}");
-            assert_eq!(p.n2(), n2, "{params:?}");
+            assert_eq!(p.rm_block_bytes(), n2, "{params:?}");
             assert_eq!(p.n1 - p.k1, 2 * p.t1, "{params:?}: d1 = 2·t1 + 1 (Table 6)");
         }
     }
@@ -1603,9 +1632,9 @@ mod tests {
             rm_encode(p, &symbols, &mut codeword);
             // Flip just under half of the minimum distance d2 in each block.
             let flips = RM_LENGTH / 4 * p.multiplicity - 1;
-            for block in codeword.chunks_exact_mut(p.n2()) {
+            for block in codeword.chunks_exact_mut(p.rm_block_bytes()) {
                 for f in 0..flips {
-                    let bit = (f * 7) % (8 * p.n2());
+                    let bit = (f * 7) % (8 * p.rm_block_bytes());
                     block[bit / 8] ^= 0x80 >> (bit % 8);
                 }
             }
@@ -1616,68 +1645,127 @@ mod tests {
     }
 
     #[test]
-    fn wire_and_blob_round_trips() {
-        let (pk, sk) = Hqc::keygen_from_seed(HqcParameterSet::Hqc1, &[0x42; SEED_BYTES]);
-        assert_eq!(
-            HqcPublicKey::from_wire_bytes(HqcParameterSet::Hqc1, &pk.to_wire_bytes()),
-            Some(pk.clone())
-        );
-        assert_eq!(
-            HqcPublicKey::from_key_blob(&pk.to_key_blob()),
-            Some(pk.clone())
-        );
-        assert_eq!(
-            HqcPrivateKey::from_key_blob(&sk.to_key_blob()),
-            Some(sk.clone())
-        );
-        assert_eq!(sk.public_key(), pk);
-        // An encapsulation key with a bit of s set from n on is not an encoding.
-        let mut bytes = pk.to_wire_bytes();
-        *bytes.last_mut().unwrap() |= !HQC_1.last_byte_mask();
-        assert_eq!(
-            HqcPublicKey::from_wire_bytes(HqcParameterSet::Hqc1, &bytes),
-            None
-        );
-        assert_eq!(
-            HqcPublicKey::from_wire_bytes(HqcParameterSet::Hqc1, &bytes[1..]),
-            None
-        );
-        assert_eq!(HqcPublicKey::from_key_blob(&[2]), None);
-        assert_eq!(format!("{sk:?}"), "HqcPrivateKey(<redacted>)");
+    fn rejection_matches_independent_hashlib_answers() {
+        let records = kat_records();
+        let mut state = None;
+        let mut mutation = "";
+        let mut checked = 0;
+        for (field, value) in vector_fields(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/hqc_rejection.txt"
+        ))) {
+            match field {
+                "set" => {
+                    let params = SETS.iter().find(|(_, name)| *name == value).unwrap().0;
+                    let first = records
+                        .iter()
+                        .find(|r| r.params == params && r.count == 0)
+                        .unwrap();
+                    let second = records
+                        .iter()
+                        .find(|r| r.params == params && r.count == 1)
+                        .unwrap();
+                    let mut rng = CtrDrbgAes256::new(&decode_hex_array::<48>(first.fields["seed"]));
+                    let (pk, sk) = Hqc::keygen(params, &mut rng);
+                    let (ct, ss) = Hqc::encaps(&pk, &mut rng);
+                    let other =
+                        HqcPrivateKey::from_wire_bytes(params, &decode_hex(second.fields["sk"]))
+                            .unwrap();
+                    state = Some((params, sk, ct.to_wire_bytes(), ss, other));
+                }
+                "mutation" => mutation = value,
+                "key" => {
+                    let (params, sk, original, shared, other) = state.as_ref().expect("set first");
+                    let mut bytes = original.clone();
+                    let mut key = sk;
+                    let parts: Vec<_> = mutation.split(':').collect();
+                    match parts.as_slice() {
+                        ["flip", index, bit] => {
+                            bytes[index.parse::<usize>().unwrap()] ^=
+                                1u8 << bit.parse::<u32>().unwrap();
+                        }
+                        ["fill", byte] => bytes.fill(byte.parse().unwrap()),
+                        ["wrong-key"] => key = other,
+                        _ => panic!("unknown mutation {mutation}"),
+                    }
+                    let ct = HqcCiphertext::from_wire_bytes(*params, &bytes).unwrap();
+                    let result = Hqc::decaps(key, &ct).expect("same parameter set");
+                    assert_eq!(
+                        result.to_wire_bytes(),
+                        decode_hex_array::<32>(value),
+                        "{params:?} {mutation}"
+                    );
+                    assert_ne!(&result, shared, "{params:?} {mutation}");
+                    checked += 1;
+                }
+                _ => panic!("unknown field {field}"),
+            }
+        }
+        assert_eq!(checked, 32);
     }
 
     #[test]
-    fn decapsulation_rejects_implicitly() {
-        let params = HqcParameterSet::Hqc1;
-        let p = params.profile();
-        let (pk, sk) = Hqc::keygen_from_seed(params, &[0x17; SEED_BYTES]);
-        let (ct, ss) = Hqc::encaps(&pk, &mut CtrDrbgAes256::new(&[0x18; 48]));
-        assert_eq!(Hqc::decaps(&sk, &ct), Some(ss.clone()));
-        // σ from seed_KEM, as decapsulation derives it.
-        let mut xof = kem_xof(p, &[0x17; SEED_BYTES]);
-        let mut sigma = [0u8; SEED_BYTES + 16];
-        xof.squeeze(&mut sigma);
-        let sigma = &sigma[SEED_BYTES..];
-        let key_hash = hash_h(&pk.to_wire_bytes());
-        let bytes = ct.to_wire_bytes();
-        // A bit of u, of v and of the salt; and a bit of u from n on.
-        let last_u = p.vector_bytes() - 1;
-        for (index, bit) in [
-            (0, 0),
-            (p.vector_bytes(), 3),
-            (bytes.len() - 1, 7),
-            (last_u, 7),
-        ] {
-            let mut tampered = bytes.clone();
-            tampered[index] ^= 1 << bit;
-            let tampered = HqcCiphertext::from_wire_bytes(params, &tampered).expect("length");
-            let rejected = Hqc::decaps(&sk, &tampered).expect("same parameter set");
-            let expected = hash_j(&[&key_hash, sigma, &tampered.to_wire_bytes()]);
-            assert_eq!(rejected.to_wire_bytes(), expected, "byte {index} bit {bit}");
-            assert_ne!(rejected, ss, "byte {index} bit {bit}");
+    fn wire_round_trips_and_framing_boundaries() {
+        for (params, _) in SETS {
+            let (pk, sk) = Hqc::keygen_from_seed(params, &[0x42; SEED_BYTES]);
+            let p = params.profile();
+            let public = pk.to_wire_bytes();
+            assert_eq!(
+                HqcPublicKey::from_wire_bytes(params, &public),
+                Some(pk.clone())
+            );
+            assert_eq!(
+                HqcPrivateKey::from_wire_bytes(params, &sk.to_wire_bytes()),
+                Some(sk.clone())
+            );
+            assert_eq!(sk.public_key(), pk);
+            assert_eq!(format!("{sk:?}"), "HqcPrivateKey(<redacted>)");
+            assert_eq!(
+                HqcPublicKey::from_key_blob(&pk.to_key_blob()),
+                Some(pk.clone())
+            );
+            assert_eq!(
+                HqcPrivateKey::from_key_blob(&sk.to_key_blob()),
+                Some(sk.clone())
+            );
+            for len in [0, 1, public.len() - 1, public.len() + 1] {
+                assert!(HqcPublicKey::from_wire_bytes(params, &vec![0; len]).is_none());
+            }
+            for bit in p.n % BYTE_BITS..BYTE_BITS {
+                let mut noncanonical = public.clone();
+                *noncanonical.last_mut().unwrap() |= 1 << bit;
+                assert!(HqcPublicKey::from_wire_bytes(params, &noncanonical).is_none());
+            }
+            for len in [0, 1, SEED_BYTES - 1, SEED_BYTES + 1] {
+                assert!(HqcPrivateKey::from_wire_bytes(params, &vec![0; len]).is_none());
+                assert!(HqcSharedSecret::from_wire_bytes(&vec![0; len]).is_none());
+            }
+            for len in [
+                0,
+                1,
+                params.ciphertext_len() - 1,
+                params.ciphertext_len() + 1,
+            ] {
+                assert!(HqcCiphertext::from_wire_bytes(params, &vec![0; len]).is_none());
+            }
+            for len in [0, params.message_len() - 1, params.message_len() + 1] {
+                assert!(
+                    Hqc::encaps_with_randomness(&pk, &vec![0; len], &[0; SALT_BYTES]).is_none()
+                );
+            }
+            let ct =
+                HqcCiphertext::from_wire_bytes(params, &vec![0; params.ciphertext_len()]).unwrap();
+            for (other, _) in SETS {
+                if other != params {
+                    let wrong = HqcPrivateKey::from_wire_bytes(other, &[0x42; SEED_BYTES]).unwrap();
+                    assert!(Hqc::decaps(&wrong, &ct).is_none());
+                }
+            }
         }
-        let (_, other) = Hqc::keygen_from_seed(HqcParameterSet::Hqc3, &[0x17; SEED_BYTES]);
-        assert_eq!(Hqc::decaps(&other, &ct), None);
+        for blob in [&[][..], &[0][..], &[2][..], &[255][..]] {
+            assert!(HqcPublicKey::from_key_blob(blob).is_none());
+            assert!(HqcPrivateKey::from_key_blob(blob).is_none());
+        }
     }
 
     // ---- The HQC team's known answers ----

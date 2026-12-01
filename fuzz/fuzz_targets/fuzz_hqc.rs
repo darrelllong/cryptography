@@ -7,8 +7,8 @@
 //! the keys as generated and after a wire round trip; the decapsulation key
 //! derives the encapsulation key; the same message and salt under the
 //! re-parsed public key give the same ciphertext. A ciphertext with one
-//! flipped bit, in u, v or the salt, decapsulates to a different key
-//! (re-encryption no longer reproduces it, so the key is K̄), and a public
+//! flipped bit, in u, v or the salt, must decapsulate to a different key;
+//! exact rejection keys are checked by the independent unit-test vectors. A public
 //! key with one flipped bit is refused by the parser or, since H(ek) enters
 //! G(H(ek) ‖ m ‖ salt), yields a different shared key. The input is also
 //! parsed as key blobs, which must not panic.

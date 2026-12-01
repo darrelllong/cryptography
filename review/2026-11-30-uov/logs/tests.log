@@ -1,0 +1,19 @@
+   Compiling cryptography-rs v0.8.0 (/Users/darrell/cryptography)
+    Finished `release` profile [optimized] target(s) in 17.35s
+     Running unittests src/lib.rs (target/release/build/cryptography-rs/335df43f727bfdb6/out/cryptography-335df43f727bfdb6)
+
+running 11 tests
+test public_key::uov::tests::reference_kat_full ... ignored, replays 40 key generations; reference_kat covers them in release builds
+test public_key::uov::tests::sizes_match_table_4 ... ok
+test public_key::uov::tests::encoding_does_not_reallocate_an_exactly_sized_secret_buffer ... ok
+test public_key::uov::tests::expand_p_reads_and_skips_follow_the_keystream ... ok
+test public_key::uov::tests::lanewise_products_match_scalar_products ... ok
+test public_key::uov::tests::field_arithmetic ... ok
+test public_key::uov::tests::verification_rejects_tampering ... ok
+test public_key::uov::tests::variants_store_one_key_pair ... ok
+test public_key::uov::tests::wire_and_blob_round_trips ... ok
+test public_key::uov::tests::gaussian_elimination_solves_or_refuses ... ok
+test public_key::uov::tests::reference_kat ... ok
+
+test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 1461 filtered out; finished in 1.53s
+

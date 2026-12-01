@@ -1,0 +1,22 @@
+   Compiling cryptography-rs v0.8.0 (/Users/darrell/cryptography)
+    Finished `release` profile [optimized] target(s) in 18.58s
+     Running unittests src/lib.rs (target/release/build/cryptography-rs/c00ce6bba7aef3a1/out/cryptography-c00ce6bba7aef3a1)
+
+running 14 tests
+test public_key::hqc::tests::derived_constants_match_tables_4_and_7 ... ok
+test public_key::hqc::tests::reference_kat_full ... ignored, replays 300 key generations; reference_kat covers them in release builds
+test public_key::hqc::tests::generator_polynomials_match_section_3_5_2 ... ok
+test public_key::hqc::tests::rm_generator_matches_section_3_5_3 ... ok
+test public_key::hqc::tests::sizes_match_table_9 ... ok
+test public_key::hqc::tests::wire_and_blob_round_trips ... ok
+test public_key::hqc::tests::reed_muller_decodes_within_its_distance ... ok
+test public_key::hqc::tests::framing_boundaries_for_every_parameter_set ... ok
+test public_key::hqc::tests::decapsulation_rejects_implicitly ... ok
+test public_key::hqc::tests::reed_solomon_matches_published_vectors ... ok
+test public_key::hqc::tests::candidate_reduction_matches_division ... ok
+test public_key::hqc::tests::ring_product_matches_its_definition ... ok
+test public_key::hqc::tests::rejection_matches_independent_hashlib_answers ... ok
+test public_key::hqc::tests::reference_kat ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 1460 filtered out; finished in 0.98s
+

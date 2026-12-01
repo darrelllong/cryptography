@@ -1,0 +1,4 @@
+    Checking cryptography-rs v0.8.0 (/Users/darrell/cryptography)
+ Documenting cryptography-rs v0.8.0 (/Users/darrell/cryptography)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.34s
+   Generated /Users/darrell/cryptography/target/doc/cryptography/index.html and 7 other files

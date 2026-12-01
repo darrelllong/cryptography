@@ -1,9 +1,11 @@
 //! The crate's constant-time claims, each behind a symbol of its own.
 //!
 //! `scripts/ct_codegen.sh` reads the release assembly of these functions and
-//! lists the conditional branches in each. A claim holds for a target when the
-//! only branches are over public lengths and loop counts: no branch may test a
-//! key, a secret scalar, a tag or a plaintext byte.
+//! lists the conditional branches in each. Outside the result/refusal and
+//! sampling exceptions documented in that script, branches must depend only
+//! on public values such as lengths and loop counts. In particular, HQC's
+//! private-vector sampling remains key-dependent; a passing branch budget
+//! does not make the complete operation constant time.
 
 use cryptography::modes::chacha20_poly1305::ChaCha20Poly1305;
 use cryptography::ChaCha20;

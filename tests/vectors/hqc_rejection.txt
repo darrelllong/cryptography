@@ -1,0 +1,73 @@
+# HQC v5.1 implicit-rejection answers, independently derived with hashlib.
+# Regenerate: python3 -I scripts/hqc_vectors/rejection.py
+# Upstream v5.1.0 commit: 06567ccbad10580d78dd7863b15d23f41076d57f
+
+set = hqc-1
+mutation = flip:0:0
+key = 6bbe6aef59c40eeb8a07b54b84f9a644a8a5a19687dcfc99f907033257294619
+mutation = flip:2209:3
+key = 2aa0ece585b7cecb9b1ae17d4554c3419b2e3270110f70487ef4d9a70d688e18
+mutation = flip:4432:7
+key = e45e5071829ef94730f209e66e8ab74ca71995f3c7e30e2e1d66649e0ab293cc
+mutation = flip:2208:5
+key = e7c72d76048a481f4f693aa9b1f04c072ae2610e619dc515d07361fca24d3af7
+mutation = flip:2208:6
+key = c47f9c61e3d6f2a3ff9717fdba3c52f2d0532fe5ba2476d6fbd22ebcccf4cac8
+mutation = flip:2208:7
+key = 05d63957af40a2c9be499d3674322a2b23bbf27e7be3e2d4eb5e19af4f1bbb2a
+mutation = fill:0
+key = 99bf71a90b53e16944e550ceec445d7fac16597c489035cff32ba9e6016ebf8f
+mutation = fill:255
+key = a9e6e828417f625a9c0428328c55d0641fa79b1d28dce7a0bd2f105a86e7c127
+mutation = fill:170
+key = 5d11087c95ad79cab18ecfe9a63c7d9b647e7c56b2b310ba222624dc972eea6d
+mutation = wrong-key
+key = 22cbae7f15e9e189c031ea73e2cc9ea009ea3cd79b17c0b857cde574d3408112
+
+set = hqc-3
+mutation = flip:0:0
+key = d22b0a99020f236f45f6e3aef702f25d5ff53d592d5787864becfe32df7418cf
+mutation = flip:4482:3
+key = a0f26fa8b73383f7a752067d7fb1a372846ab3f2ca74c0124310aa9a257c874e
+mutation = flip:8977:7
+key = f0c7816d9c0d7af2767b585b4113f672fc161e8ea44b1f48cf74f34c40ac190d
+mutation = flip:4481:3
+key = ccf27c8725f467c1c7bb47263ef7240f9ee024e98a050944db778610a346ca83
+mutation = flip:4481:4
+key = 48111cf600f98375a5f2e925d796362ca948047c9aa0ea43484d4b99cfc8711a
+mutation = flip:4481:5
+key = 4a6afd2586df74e78da5c5b4d36ed42d6e0be0207936018afd9b54d1d4f2267f
+mutation = flip:4481:6
+key = 44b909819df4ed389d6aa1b41f9f2860ac690ac385163197ec9eae3d259d19b8
+mutation = flip:4481:7
+key = 40336b31d92fcf3a09b3c65198e24ce3b5e80c591f42210a384c3a7e7f053ee9
+mutation = fill:0
+key = 1462a7f048c52f396d23b55da39bbf06903063d26e1b30323b065aa9babd57c7
+mutation = fill:255
+key = 52ab11809da0ca5da0e51b393f5df66f8b7d3c6d14afc3383086145afee0c7bb
+mutation = fill:170
+key = b5050eac994cf232c0dea6a40bedf4aa0fc594f2aeb89a62a5ceb737d5683f0d
+mutation = wrong-key
+key = d2ee5f4988a45fd558d30b2eb08dd7bb97d6727ec13cb1e205a634d05f65083f
+
+set = hqc-5
+mutation = flip:0:0
+key = 21024c8c992e2959b86d87c94f978789e95a9eb5ed08d77aedb9f6ddeb24f52d
+mutation = flip:7205:3
+key = d66440817a25a0c64a55e57e44729695d97eef932333eebdb183333895bac2ee
+mutation = flip:14420:7
+key = 8726a22d64cb5c7f8822c25299f4fbd9d01750b2ee56567996227dd50c6e6cd6
+mutation = flip:7204:5
+key = d5cc8c2f467f9b70505b16c851deebcfe2eddeca70b2f5ba2f4c7a2ad4b33106
+mutation = flip:7204:6
+key = 409aed691c7dd0df896d188afadaf79660c89322eeeba456d5d69f6c562e9e9e
+mutation = flip:7204:7
+key = 4618943117d773470cacdd562364651781e73788d6192f9dd1c014a45c6f51c6
+mutation = fill:0
+key = bbbbbc8cd5e4ffbf5a5c4786b3f5b702ce5c6c97bd360dc8a16f88e23939c96e
+mutation = fill:255
+key = fee630cb30349232f0dbc6445d33f5f4765ee8c2ec83e76fac8984a4e8b7ef18
+mutation = fill:170
+key = ed7fcbfbad7477b90c52fe5e0961859b5968b95a6dc683d57555fb491fc27ff1
+mutation = wrong-key
+key = 6bdd3478d418d71f37962d573486d12376612de3bab220fd44e62d4fb1e593cc

@@ -1,0 +1,326 @@
+{
+  "release_suite": {
+    "command": "cargo test --release --features ct_profile,arm-sha3",
+    "passed": 1759,
+    "ignored": 25,
+    "failed": 0
+  },
+  "hqc_kat_records": 300,
+  "reed_solomon_records": 120,
+  "independent_rejection_cases": 32,
+  "format": "passed",
+  "clippy_all_targets_both_features": "passed",
+  "documentation_warnings_denied": "passed",
+  "rust_1_87_check_all_targets": "passed",
+  "codegen": [
+    {
+      "target": "aarch64-apple-darwin",
+      "script_exit_code": 0,
+      "hqc_unclassified": 209,
+      "claims": {
+        "x25519-ladder": {
+          "unclassified": 0,
+          "budget": 1
+        },
+        "cast128-ct": {
+          "unclassified": 20,
+          "budget": 20
+        },
+        "ml-kem-decaps": {
+          "unclassified": 27,
+          "budget": 73
+        },
+        "ed25519-sign": {
+          "unclassified": 9,
+          "budget": 9
+        },
+        "des-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "present80-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "magma-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "hqc-decaps": {
+          "unclassified": 209,
+          "budget": 209
+        },
+        "chacha20poly1305-open": {
+          "unclassified": 4,
+          "budget": 4
+        },
+        "grasshopper-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "twofish128-ct": {
+          "unclassified": 9,
+          "budget": 13
+        },
+        "x25519-agree": {
+          "unclassified": 1,
+          "budget": 1
+        },
+        "poly1305-mac": {
+          "unclassified": 2,
+          "budget": 2
+        },
+        "tag-comparison": {
+          "unclassified": 3,
+          "budget": 3
+        },
+        "sm4-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "aes128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "x448-ladder": {
+          "unclassified": 0,
+          "budget": 3
+        },
+        "camellia128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "uov-sign-gf16": {
+          "unclassified": 232,
+          "budget": 233
+        },
+        "chacha20-keystream": {
+          "unclassified": 16,
+          "budget": 16
+        },
+        "ntru-hps509-decaps": {
+          "unclassified": 2,
+          "budget": 4
+        },
+        "serpent128": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "uov-sign-gf256": {
+          "unclassified": 234,
+          "budget": 234
+        },
+        "seed-ct": {
+          "unclassified": 1,
+          "budget": 1
+        }
+      }
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "script_exit_code": 0,
+      "hqc_unclassified": 212,
+      "claims": {
+        "uov-sign-gf16": {
+          "unclassified": 234,
+          "budget": 234
+        },
+        "seed-ct": {
+          "unclassified": 1,
+          "budget": 1
+        },
+        "cast128-ct": {
+          "unclassified": 20,
+          "budget": 20
+        },
+        "grasshopper-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "sm4-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "tag-comparison": {
+          "unclassified": 3,
+          "budget": 3
+        },
+        "aes128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "hqc-decaps": {
+          "unclassified": 212,
+          "budget": 212
+        },
+        "des-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "ed25519-sign": {
+          "unclassified": 9,
+          "budget": 9
+        },
+        "present80-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "uov-sign-gf256": {
+          "unclassified": 236,
+          "budget": 236
+        },
+        "x25519-ladder": {
+          "unclassified": 0,
+          "budget": 1
+        },
+        "x448-ladder": {
+          "unclassified": 0,
+          "budget": 3
+        },
+        "ml-kem-decaps": {
+          "unclassified": 27,
+          "budget": 28
+        },
+        "twofish128-ct": {
+          "unclassified": 9,
+          "budget": 9
+        },
+        "serpent128": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "chacha20-keystream": {
+          "unclassified": 19,
+          "budget": 19
+        },
+        "ntru-hps509-decaps": {
+          "unclassified": 2,
+          "budget": 2
+        },
+        "poly1305-mac": {
+          "unclassified": 2,
+          "budget": 2
+        },
+        "chacha20poly1305-open": {
+          "unclassified": 4,
+          "budget": 4
+        },
+        "x25519-agree": {
+          "unclassified": 1,
+          "budget": 1
+        },
+        "magma-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "camellia128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        }
+      }
+    },
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "script_exit_code": 0,
+      "hqc_unclassified": 239,
+      "claims": {
+        "chacha20poly1305-open": {
+          "unclassified": 4,
+          "budget": 4
+        },
+        "x448-ladder": {
+          "unclassified": 0,
+          "budget": 3
+        },
+        "poly1305-mac": {
+          "unclassified": 2,
+          "budget": 2
+        },
+        "twofish128-ct": {
+          "unclassified": 40,
+          "budget": 40
+        },
+        "camellia128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "x25519-agree": {
+          "unclassified": 1,
+          "budget": 1
+        },
+        "ml-kem-decaps": {
+          "unclassified": 33,
+          "budget": 65
+        },
+        "ed25519-sign": {
+          "unclassified": 10,
+          "budget": 10
+        },
+        "x25519-ladder": {
+          "unclassified": 0,
+          "budget": 1
+        },
+        "uov-sign-gf256": {
+          "unclassified": 368,
+          "budget": 368
+        },
+        "serpent128": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "present80-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "cast128-ct": {
+          "unclassified": 22,
+          "budget": 22
+        },
+        "seed-ct": {
+          "unclassified": 1,
+          "budget": 1
+        },
+        "aes128-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "chacha20-keystream": {
+          "unclassified": 17,
+          "budget": 17
+        },
+        "ntru-hps509-decaps": {
+          "unclassified": 19,
+          "budget": 19
+        },
+        "des-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "magma-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "hqc-decaps": {
+          "unclassified": 239,
+          "budget": 239
+        },
+        "sm4-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "uov-sign-gf16": {
+          "unclassified": 376,
+          "budget": 376
+        },
+        "grasshopper-ct": {
+          "unclassified": 0,
+          "budget": 0
+        },
+        "tag-comparison": {
+          "unclassified": 3,
+          "budget": 3
+        }
+      }
+    }
+  ]
+}

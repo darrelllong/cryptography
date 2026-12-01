@@ -29,9 +29,11 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   specification v5.1 (2026-11-09): HQC-1, HQC-3 and HQC-5 as
   `cryptography::vt::{Hqc, HqcParameterSet, HqcPublicKey, HqcPrivateKey,
   HqcCiphertext, HqcSharedSecret}`, with the 32-byte seed as the
-  decapsulation key. Decapsulation is constant time in the key and the
-  decoded message (claim `hqc-decaps` of `scripts/ct_codegen.sh`, read on all
-  three targets), SampleSupport1's rejections being the documented exception.
+  decapsulation key. Arithmetic, decoding, ciphertext comparison and shared-key
+  selection use masked operations (`hqc-decaps` of `scripts/ct_codegen.sh`,
+  read on all three targets). Decapsulation as a whole is variable-time in
+  the key: regenerating the private vectors repeats SampleSupport1's
+  key-dependent rejection sampling.
   Conformance: `tests/vectors/hqc_kat.txt` keeps all 300 records of the
   known-answer files the HQC team publishes with its v5.1.0 release, and
   `tests/vectors/hqc_rs.txt` samples its Reed-Solomon vectors
@@ -79,6 +81,10 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   that names `rust-mp` itself names 0.4 with this.
 
 ### Fixed
+- HQC now scrubs the secret-word multiplication tables, Hadamard scratch
+  array, reconstructed ciphertext and implicit-rejection key after use.
+  The deterministic encapsulation API documents that its message argument
+  must be fresh secret randomness.
 - UOV's scalar products and masked pivot-row additions could compile into
   secret-dependent branches on Linux ARM and x86, respectively. Runtime mask
   barriers prevent those rewrites; const table generation shares the same
