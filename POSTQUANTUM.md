@@ -921,21 +921,26 @@ classic's, and pkc+skc verify is pkc's, so they are not listed.
 
 HQC is not yet in a full sweep. These rows are from `baase`, the published
 sweep's Cortex-X925 host, idle and pinned to CPU 9 (`taskset -c 9`), on
-2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0, driven by the same
-`measure` invocation as `scripts/bench_pk_suite.sh` with `PILOT_PRESET=normal
-PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`.
+2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0. They measure the reviewed
+implementation at `ae11002`, including secret-buffer wiping, built with the
+default features. Pilot used its normal preset, 90% confidence intervals,
+and a 300-second session limit per operation; it chose the number of rounds.
+`PILOT_PK_ITERS_PERCENT=25` gives batches of 60, 20, and 10 operations at
+HQC-1, HQC-3, and HQC-5. The command, source identities, and raw results are
+preserved in [the benchmark record](bench/hqc-2026-11-30/README.md).
+The CI column reports the full interval width.
 
 | Operation | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
 |---|---|---|---|
-| hqc_1_keygen | 0.1697 | 0.00104 | 50 |
-| hqc_1_encaps | 0.3632 | 0.002349 | 50 |
-| hqc_1_decaps | 0.7094 | 0.003063 | 50 |
-| hqc_3_keygen | 0.5197 | 0.004255 | 50 |
-| hqc_3_encaps | 1.084 | 0.02689 | 50 |
-| hqc_3_decaps | 2.015 | 0.00806 | 50 |
-| hqc_5_keygen | 1.213 | 0.006871 | 55 |
-| hqc_5_encaps | 2.489 | 0.01794 | 50 |
-| hqc_5_decaps | 4.727 | 0.01781 | 64 |
+| hqc_1_keygen | 0.1648 | 0.0001915 | 50 |
+| hqc_1_encaps | 0.3536 | 0.0003429 | 50 |
+| hqc_1_decaps | 0.6941 | 0.001125 | 50 |
+| hqc_3_keygen | 0.5021 | 0.0005161 | 50 |
+| hqc_3_encaps | 1.045 | 0.0008402 | 50 |
+| hqc_3_decaps | 1.963 | 0.001222 | 50 |
+| hqc_5_keygen | 1.164 | 0.0008042 | 50 |
+| hqc_5_encaps | 2.383 | 0.001231 | 184 |
+| hqc_5_decaps | 4.517 | 0.006867 | 50 |
 
 ### NTRU (NIST PQC round 3)
 
@@ -1045,15 +1050,15 @@ PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`.
 - `HQC` costs grow with the ring length as Karatsuba predicts: $n$ rises
   from 17 669 to 57 637, so the dense products of §3.4 should cost
   $(57\,637/17\,669)^{\log_2 3} = 6.5$ times as much at HQC-5 as at HQC-1,
-  and keygen, encaps and decaps measure 7.1×, 6.9× and 6.7× on the
+  and keygen, encaps and decaps measure 7.1×, 6.7× and 6.5× on the
   Cortex-X925 (3.1× predicted at HQC-3, 2.8–3.1× measured). Decapsulation
-  costs 1.9× encapsulation at every level because the decapsulation key is
+  costs 1.9–2.0× encapsulation because the decapsulation key is
   the 32-byte seed, as v5.1 makes it by default: each decapsulation derives
   $x$, $y$ and $s = x + h y$ again before it decrypts and re-encrypts, the
   overhead the specification's changelog says caching expanded keys
   mitigates. Against ML-KEM on the same host HQC is 25× slower to encapsulate
-  at the first level (0.3632 ms against ML-KEM-512's 0.01423 ms) and 150×
-  slower to decapsulate at the fifth (4.727 ms against ML-KEM-1024's
+  at the first level (0.3536 ms against ML-KEM-512's 0.01423 ms) and 144×
+  slower to decapsulate at the fifth (4.517 ms against ML-KEM-1024's
   0.03145 ms): ML-KEM's ring stays at degree 256 with an NTT, while HQC's
   grows with the security level and has none.
 
