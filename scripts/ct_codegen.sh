@@ -8,8 +8,8 @@
 # keeps a symbol of its own: the tag comparison behind every MAC and AEAD
 # check, every constant-time block cipher, the ChaCha20 keystream, the
 # Poly1305 MAC, the X25519 and X448 ladders, a complete key agreement, a
-# complete AEAD open, the two constant-time KEM decapsulations, and UOV
-# signing. The release
+# complete AEAD open, the three constant-time KEM decapsulations (ML-KEM,
+# NTRU-HPS-509 and HQC), and UOV signing. The release
 # assembly of each symbol is extracted, along with that of the functions it
 # calls, and every conditional branch in it is listed under one of three kinds:
 #
@@ -223,6 +223,7 @@ claims=(
     "chacha20poly1305-open:chacha20poly1305_open|ChaCha20Poly1305.*decrypt_in_place:d0"
     "uov-sign-gf16:4Gf16[A-Za-z0-9_]*10Procedures4sign"
     "uov-sign-gf256:5Gf256[A-Za-z0-9_]*10Procedures4sign"
+    "hqc-decaps:hqc_decaps"
 )
 # What a reading accounted for, per target: how a compiler lays the same source
 # out differs, so the counts are recorded per triple and `--accept` rewrites

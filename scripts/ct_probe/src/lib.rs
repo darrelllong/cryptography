@@ -8,10 +8,10 @@
 use cryptography::modes::chacha20_poly1305::ChaCha20Poly1305;
 use cryptography::ChaCha20;
 use cryptography::vt::{
-    Ed25519PrivateKey, Ed25519Signature, MlKem, MlKemCiphertext, MlKemPrivateKey,
-    MlKemSharedSecret, NtruHps509, NtruHps509Ciphertext, NtruHps509PrivateKey,
-    NtruHps509SharedSecret, Uov, UovPrivateKey, UovSignature, X25519, X25519PrivateKey,
-    X25519PublicKey, X448,
+    Ed25519PrivateKey, Ed25519Signature, Hqc, HqcCiphertext, HqcPrivateKey, HqcSharedSecret,
+    MlKem, MlKemCiphertext, MlKemPrivateKey, MlKemSharedSecret, NtruHps509, NtruHps509Ciphertext,
+    NtruHps509PrivateKey, NtruHps509SharedSecret, Uov, UovPrivateKey, UovSignature, X25519,
+    X25519PrivateKey, X25519PublicKey, X448,
 };
 use cryptography::{
     Aes128Ct, Camellia128Ct, Cast128Ct, DesCt, GrasshopperCt, Hmac, MagmaCt, Present80Ct, SeedCt,
@@ -194,4 +194,17 @@ pub extern "Rust" fn uov_sign(
     salt: &[u8; 16],
 ) -> Option<UovSignature> {
     Uov::sign_with_salt(key, message, salt)
+}
+
+/// HQC decapsulation: the decapsulation key's x and y, the product u·y, both
+/// decoders of §3.5, the re-encryption, and the choice of K′ or K̄, whose
+/// claim is that only lengths, loop counts and the documented rejections of
+/// SampleSupport1 decide anything.
+#[inline(never)]
+#[no_mangle]
+pub extern "Rust" fn hqc_decaps(
+    key: &HqcPrivateKey,
+    ciphertext: &HqcCiphertext,
+) -> Option<HqcSharedSecret> {
+    Hqc::decaps(key, ciphertext)
 }

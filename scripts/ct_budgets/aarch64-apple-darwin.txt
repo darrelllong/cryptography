@@ -28,6 +28,16 @@
 # a branch or address. Other callees are instruction-identical after symbol
 # normalization: SHAKE positions, ExpandP buffers, and AES over public seed_pk.
 # uov-sign-gf16 is 233; uov-sign-gf256 is 234.
+# hqc-decaps was read under rustc 1.100.1: every branch of decaps and its
+# callees was mapped to source with an instruction-identical line-table build
+# and its compare operands read. The conditions are slice lengths and indices,
+# iterator ends, Vec capacities, allocation results, the parameter-set match,
+# the Reed-Solomon loop bounds (2·t1, t1, mu), the ALPHA_POWERS index, the
+# Keccak block positions and the constant length of the inversion chain.
+# SampleSupport1's rejection of a candidate is the documented exception and
+# depends on the decapsulation key alone. No ring word, syndrome, locator
+# coefficient, Reed-Muller sum or decoded byte selects a branch or an address.
+# hqc-decaps is 208.
 # The GF16 budget retains the earlier 1.100.0 maximum; 1.100.1 emits 232.
 #
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
@@ -54,3 +64,4 @@ poly1305-mac 2
 chacha20poly1305-open 4
 uov-sign-gf16 233
 uov-sign-gf256 234
+hqc-decaps 208

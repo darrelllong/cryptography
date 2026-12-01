@@ -402,6 +402,9 @@ pub mod vt {
         ElGamal, ElGamalCiphertext, ElGamalPrivateKey, ElGamalPublicKey,
     };
     pub use crate::public_key::hpke::{Hpke, HpkeAead, HpkeContext, HpkeMode};
+    pub use crate::public_key::hqc::{
+        Hqc, HqcCiphertext, HqcParameterSet, HqcPrivateKey, HqcPublicKey, HqcSharedSecret,
+    };
     pub use crate::public_key::ml_dsa::{
         MlDsa, MlDsaParameterSet, MlDsaPrivateKey, MlDsaPublicKey, MlDsaSignature,
     };

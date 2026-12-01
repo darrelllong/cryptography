@@ -60,16 +60,19 @@ Items are marked **owner** when only the repository owner can do them.
    classifies every conditional branch in the machine code of each claim the
    crate makes: the tag comparison, every `Ct` block cipher, the ChaCha20
    keystream, the Poly1305 MAC, the X25519 and X448 ladders, a complete
-   X25519 key agreement, a complete ChaCha20-Poly1305 open, and the two
-   constant-time KEM decapsulations (ML-KEM and NTRU round 3). On
-   aarch64-apple-darwin and x86_64-unknown-linux-gnu every branch is a loop
-   the source bounds, a guard that ends in a panic or the allocator, or a
-   comparison of a public length, round count, encoding width or path
-   selector; the claims table in the script says what each reading found,
-   `scripts/ct_budgets/` holds the counts, and CI fails the build when a claim
-   gains a branch nobody has read. `scripts/ct_timing` adds the measured half:
-   the dudect experiment with both a positive and a negative control, over
-   pairs of fixed inputs, whose runs are in its `RESULTS.md`.
+   X25519 key agreement, a complete ChaCha20-Poly1305 open, the three
+   constant-time KEM decapsulations (ML-KEM, NTRU round 3 and HQC) and UOV
+   signing. On aarch64-apple-darwin, aarch64-unknown-linux-gnu and
+   x86_64-unknown-linux-gnu every branch is a loop the source bounds, a guard
+   that ends in a panic or the allocator, a comparison of a public length,
+   round count, encoding width or path selector, or one of the retries the
+   specifications make on key-derived values (UOV's singular systems, HQC's
+   SampleSupport1 rejections); the claims table in the script says what each
+   reading found, `scripts/ct_budgets/` holds the counts, and CI fails the
+   build when a claim gains a branch nobody has read. `scripts/ct_timing` adds
+   the measured half: the dudect experiment with both a positive and a
+   negative control, over pairs of fixed inputs, whose runs are in its
+   `RESULTS.md`.
 
    What the measurement found, and what is still open: on an Apple M4 Pro the
    ladder separates scalars by how often its conditional swap fires, for

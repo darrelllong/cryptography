@@ -162,6 +162,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fuzz_hqc"
+path = "fuzz_targets/fuzz_hqc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "fuzz_pk_parse"
 path = "fuzz_targets/fuzz_pk_parse.rs"
 test = false

@@ -2403,6 +2403,103 @@ equal ciphertexts), documented as such on each type.
   indication; `Some(false)` for an invalid signature or a parameter-set
   mismatch)
 
+#### Post-quantum multivariate types
+
+##### `UovParameterSet`
+
+- `UovIp`, `UovIs`, `UovIII`, `UovV`
+- `public_key_len(variant)`
+- `private_key_len(variant)`
+- `signature_len()`
+
+##### `UovVariant`
+
+- `Classic`, `Pkc`, `PkcSkc`
+
+##### `UovPublicKey`
+
+- metadata:
+  - `parameter_set()`
+  - `is_compressed()`
+- `expand()` — UOV.ExpandPK, the expanded form epk
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+  - `to_key_blob()`, `from_key_blob(...)`
+
+##### `UovPrivateKey`
+
+- metadata:
+  - `parameter_set()`
+  - `is_compact()`
+- `expand()` — UOV.ExpandSK, the expanded form esk
+- `compact()` — the seed-only form csk
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+  - `to_key_blob()`, `from_key_blob(...)`
+
+##### `UovSignature`
+
+- metadata:
+  - `parameter_set()`
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+  - `to_key_blob()`, `from_key_blob(...)`
+
+##### `Uov`
+
+- `keygen(params, variant, rng)`
+- `keygen_from_seed(params, variant, seed_sk)`
+- `sign(private_key, message, rng)`
+- `sign_with_salt(private_key, message, salt)`
+- `verify(public_key, message, signature)`
+
+#### Post-quantum code-based types
+
+##### `HqcParameterSet`
+
+- `Hqc1`, `Hqc3`, `Hqc5`
+- `public_key_len()`
+- `private_key_len()`
+- `ciphertext_len()`
+- `message_len()` — k/8, the length of the message `encaps_with_randomness` takes
+
+##### `HqcPublicKey`
+
+- metadata:
+  - `parameter_set()`
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+  - `to_key_blob()`, `from_key_blob(...)`
+
+##### `HqcPrivateKey`
+
+- metadata:
+  - `parameter_set()`
+- `public_key()` — the encapsulation key the seed derives
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+  - `to_key_blob()`, `from_key_blob(...)`
+
+##### `HqcCiphertext`
+
+- metadata:
+  - `parameter_set()`
+- encoding:
+  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
+
+##### `HqcSharedSecret`
+
+- `to_wire_bytes()`
+- `from_wire_bytes(...)`
+
+##### `Hqc`
+
+- `keygen(params, rng)`
+- `keygen_from_seed(params, seed)`
+- `encaps(public_key, rng)`
+- `encaps_with_randomness(public_key, message, salt)`
+- `decaps(private_key, ciphertext)`
+
 #### HPKE types
 
 ##### `Hpke`

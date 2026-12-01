@@ -110,6 +110,7 @@ behavior explicit at import sites.
 - `MlDsa` (`ML-DSA-44/65/87`) — digital signatures
 - `Uov` (`uov-Ip/Is/III/V`, classic, pkc and pkc+skc) — multivariate digital
   signatures
+- `Hqc` (`HQC-1/3/5`) — code-based key encapsulation mechanism
 - Details, usage notes, and PQ-specific benchmarks are documented in
   [POSTQUANTUM.md](POSTQUANTUM.md).
 

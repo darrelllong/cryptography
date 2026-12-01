@@ -7,9 +7,12 @@
 //! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`, `eq_mask_u64`) —
 //!   branch-free equality test that returns an all-ones word on match,
 //!   all-zeros otherwise.
-//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`) — multiplication
-//!   in GF(2^k) for k ≤ 8 with barriers on secret masks. Const variants share
-//!   the arithmetic for table generation and multiplication by public constants.
+//! - **Order and zero masks** (`nonzero_mask_u64`, `lt_mask_u64`) — the same
+//!   all-ones or all-zeros answer for `x ≠ 0` and `a < b`.
+//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`)
+//!   — multiplication and inversion in GF(2^k) for k ≤ 8 with barriers on
+//!   secret masks. Const variants share the arithmetic for table generation
+//!   and multiplication by public constants.
 //! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`) — index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
@@ -222,6 +225,22 @@ pub(crate) fn eq_mask_u64(a: u8, b: u8) -> u64 {
     0u64.wrapping_sub(is_zero)
 }
 
+/// Returns `u64::MAX` if `x != 0`, `0` otherwise — no branches: the top bit
+/// of `x | −x` is set exactly when `x` is nonzero. The mask passes through
+/// `black_box`, so that a select it drives stays a select.
+#[inline]
+pub(crate) fn nonzero_mask_u64(x: u64) -> u64 {
+    black_box(((x | x.wrapping_neg()) >> (u64::BITS - 1)).wrapping_neg())
+}
+
+/// Returns `u64::MAX` if `a < b`, `0` otherwise — no branches: the borrow out
+/// of `a − b`, widened. Through `black_box`, as [`nonzero_mask_u64`] is.
+#[inline]
+pub(crate) fn lt_mask_u64(a: u64, b: u64) -> u64 {
+    let (_, borrow) = a.overflowing_sub(b);
+    black_box(u64::from(borrow).wrapping_neg())
+}
+
 // ---------------------------------------------------------------------------
 // Small binary fields
 // ---------------------------------------------------------------------------
@@ -264,6 +283,28 @@ macro_rules! define_binary_field_mul {
 // (observed in UOV back-substitution on aarch64-unknown-linux-gnu).
 define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
 define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
+
+/// a^(2^bits − 2) in the field of [`gf2_mul_ct`]: the inverse of a nonzero
+/// `a`, and 0 for 0, with no test on `a`. The exponent chain e ← 2e + 2 from
+/// e = 2 reaches 2^bits − 2 after bits − 2 steps.
+///
+/// Inlined at every call, where `bits` is a constant, so every loop here
+/// runs a constant number of times: out of line, with callers of two field
+/// sizes, LLVM keeps `bits` a runtime bound that every step tests.
+#[inline(always)]
+pub(crate) fn gf2_inverse_ct(a: u8, bits: u32, reduction: u8) -> u8 {
+    let square = gf2_mul_ct(a, a, bits, reduction);
+    let mut power = square;
+    for _ in 2..bits {
+        power = gf2_mul_ct(
+            gf2_mul_ct(power, power, bits, reduction),
+            square,
+            bits,
+            reduction,
+        );
+    }
+    power
+}
 
 // ---------------------------------------------------------------------------
 // Zeroization

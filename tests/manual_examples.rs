@@ -6,9 +6,10 @@ use cryptography::public_key::ec_edwards::ed25519;
 use cryptography::public_key::ecies::EciesSetup;
 use cryptography::public_key::primes::{FfcHash, FfcParameterSize};
 use cryptography::vt::{
-    p256, BigUint, Dh, Dsa, Ecdh, Ecdsa, Ecies, Ed25519, EdDsa, EdwardsDh, ElGamal, MlDsa,
-    MlDsaParameterSet, MlDsaSignature, MlKem, MlKemParameterSet, MlKemPrivateKey, MlKemPublicKey,
-    NtruEes443Ep1, NtruEes443Ep1Ciphertext, NtruEes443Ep1PublicKey, NtruEesError, NtruHps509,
+    p256, BigUint, Dh, Dsa, Ecdh, Ecdsa, Ecies, Ed25519, EdDsa, EdwardsDh, ElGamal, Hqc,
+    HqcCiphertext, HqcParameterSet, HqcPrivateKey, HqcPublicKey, MlDsa, MlDsaParameterSet,
+    MlDsaSignature, MlKem, MlKemParameterSet, MlKemPrivateKey, MlKemPublicKey, NtruEes443Ep1,
+    NtruEes443Ep1Ciphertext, NtruEes443Ep1PublicKey, NtruEesError, NtruHps509,
     NtruHps509Ciphertext, NtruHps509PublicKey, NtruHrss701, NtruHrss701PublicKey, Paillier, Rsa,
     RsaOaep, RsaPss, Uov, UovParameterSet, UovPrivateKey, UovPublicKey, UovSignature, UovVariant,
 };
@@ -443,6 +444,24 @@ fn manual_postquantum_examples() {
         UovSignature::from_wire_bytes(uov, &uov_sig.to_wire_bytes()).expect("signature");
     assert_eq!(csk_round, csk);
     assert!(Uov::verify(&cpk_round, b"release manifest", &uov_sig_round));
+
+    // HQC-1 (HQC v5.1): the decapsulation key is a seed that derives the
+    // encapsulation key.
+    let hqc = HqcParameterSet::Hqc1;
+    let (hqc_pk, hqc_sk) = Hqc::keygen(hqc, &mut rng);
+    let (hqc_ct, hqc_sender) = Hqc::encaps(&hqc_pk, &mut rng);
+    let hqc_receiver = Hqc::decaps(&hqc_sk, &hqc_ct).expect("same parameter set");
+    assert_eq!(hqc_sender, hqc_receiver);
+
+    let hqc_sk_round = HqcPrivateKey::from_wire_bytes(hqc, &hqc_sk.to_wire_bytes()).expect("dk");
+    assert_eq!(hqc_sk_round.public_key(), hqc_pk);
+    let hqc_pk_round = HqcPublicKey::from_key_blob(&hqc_pk.to_key_blob()).expect("ek");
+    let hqc_ct_round = HqcCiphertext::from_wire_bytes(hqc, &hqc_ct.to_wire_bytes()).expect("c");
+    assert_eq!(
+        Hqc::decaps(&hqc_sk_round, &hqc_ct_round),
+        Some(hqc_receiver)
+    );
+    assert_eq!(hqc_pk_round, hqc_pk);
 
     // NTRU-HPS-2048-509 (NIST PQC round-3 alternate KEM, KAT-validated).
     let (ntru_pk, ntru_sk) = NtruHps509::keygen(&mut rng);

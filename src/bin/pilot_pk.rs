@@ -59,10 +59,11 @@ use cryptography::public_key::ecies::EciesSetup;
 use cryptography::public_key::primes::{FfcHash, FfcParameterSize};
 use cryptography::vt::{
     p256, BigUint, Cocks, Dsa, EcElGamal, Ecdh, Ecdsa, Ecies, Ed25519, EdwardsDh, EdwardsElGamal,
-    ElGamal, MlDsa, MlDsaParameterSet, MlKem, MlKemParameterSet, NtruEes1087Ep1, NtruEes1087Ep2,
-    NtruEes1171Ep1, NtruEes1499Ep1, NtruEes401Ep1, NtruEes443Ep1, NtruEes449Ep1, NtruEes541Ep1,
-    NtruEes677Ep1, NtruHps509, NtruHps677, NtruHps821, NtruHrss701, Paillier, Rabin, Rsa, RsaOaep,
-    RsaPss, SchmidtSamoa, Uov, UovParameterSet, UovVariant, X25519, X448,
+    ElGamal, Hqc, HqcParameterSet, MlDsa, MlDsaParameterSet, MlKem, MlKemParameterSet,
+    NtruEes1087Ep1, NtruEes1087Ep2, NtruEes1171Ep1, NtruEes1499Ep1, NtruEes401Ep1, NtruEes443Ep1,
+    NtruEes449Ep1, NtruEes541Ep1, NtruEes677Ep1, NtruHps509, NtruHps677, NtruHps821, NtruHrss701,
+    Paillier, Rabin, Rsa, RsaOaep, RsaPss, SchmidtSamoa, Uov, UovParameterSet, UovVariant, X25519,
+    X448,
 };
 use cryptography::{Csprng, CtrDrbgAes256, Sha256};
 
@@ -1255,6 +1256,8 @@ fn main() {
         }
         // ── UOV (NIST additional signatures, round 3) ─────────────────────────
         uov if uov.starts_with("uov_") => uov_ms(uov, &mut rng),
+        // ── HQC (code-based KEM) ──────────────────────────────────────────────
+        hqc if hqc.starts_with("hqc_") => hqc_ms(hqc, &mut rng),
         _ => unknown_operation(&op),
     };
 
@@ -1264,6 +1267,51 @@ fn main() {
 fn unknown_operation(op: &str) -> ! {
     eprintln!("unknown operation: {op}");
     std::process::exit(1);
+}
+
+/// `hqc_<level>_<operation>`: level `1`, `3` or `5`; operation `keygen`,
+/// `encaps` or `decaps`.
+fn hqc_ms(op: &str, rng: &mut CtrDrbgAes256) -> f64 {
+    let fields: Vec<&str> = op.split('_').collect();
+    let ["hqc", level, operation] = fields[..] else {
+        unknown_operation(op)
+    };
+    // Base iteration counts follow the dense products of §3.4, which
+    // Karatsuba makes grow as n^(log2 3): from the ring lengths, HQC-1's cost
+    // about a sixth of HQC-5's and HQC-3's about a half.
+    let (params, scale) = match level {
+        "1" => (HqcParameterSet::Hqc1, 6),
+        "3" => (HqcParameterSet::Hqc3, 2),
+        "5" => (HqcParameterSet::Hqc5, 1),
+        _ => unknown_operation(op),
+    };
+    let n = pk_iters(40 * scale);
+    let t0;
+    match operation {
+        "keygen" => {
+            t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Hqc::keygen(params, rng));
+            }
+        }
+        "encaps" => {
+            let (pk, _) = Hqc::keygen(params, rng);
+            t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Hqc::encaps(&pk, rng));
+            }
+        }
+        "decaps" => {
+            let (pk, sk) = Hqc::keygen(params, rng);
+            let (ct, _) = Hqc::encaps(&pk, rng);
+            t0 = Instant::now();
+            for _ in 0..n {
+                black_box(Hqc::decaps(&sk, &ct));
+            }
+        }
+        _ => unknown_operation(op),
+    }
+    ms_per_op(t0.elapsed(), n)
 }
 
 /// `uov_<set>_<variant>_<operation>`: set `ip`, `is`, `iii` or `v`; variant

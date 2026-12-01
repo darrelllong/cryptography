@@ -132,6 +132,10 @@ Asymmetric post-quantum work:
   `cryptography::vt`: `Uov`, `UovParameterSet`, `UovVariant`, the four
   parameter sets in the classic, pkc and pkc+skc key forms, and in-tree
   F_16/F_256 arithmetic (`keygen`/`sign`/`verify`, `expand`).
+- HQC (Hamming Quasi-Cyclic, specification v5.1) under `cryptography::vt`:
+  `Hqc`, `HqcParameterSet`, typed key/ciphertext containers, the 32-byte
+  seed as decapsulation key, and in-tree F_2[X]/(X^n − 1), Reed-Solomon and
+  Reed-Muller arithmetic (`keygen`/`encaps`/`decaps`).
 
 Documentation:
 
@@ -139,7 +143,7 @@ Documentation:
 - [R-REPORT.md](R-REPORT.md): the symmetric-cipher randomness battery and its calibration on OS-random streams
 - [SYMMETRIC.md](SYMMETRIC.md): symmetric ciphers, modes, hashes, and throughput
 - [ASYMMETRIC.md](ASYMMETRIC.md): public-key primitives, wrappers, serialization, and latency
-- [POSTQUANTUM.md](POSTQUANTUM.md): ML-KEM/ML-DSA/NTRU/UOV APIs, design rationale, and PQ benchmarks
+- [POSTQUANTUM.md](POSTQUANTUM.md): ML-KEM/ML-DSA/NTRU/UOV/HQC APIs, design rationale, and PQ benchmarks
 
 ## HOWTO
 
@@ -804,6 +808,7 @@ family and supporting primitive covered in this repository:
 - Bigint arithmetic kernels (implemented in the sibling [rump](https://github.com/darrelllong/rump) crate): `comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf`, `karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf`
 - Public-key primitives and RSA standards: `cocks-1973-note-on-non-secret-encryption.pdf`, `rsa-1978.pdf`, `elgamal-1985.pdf`, `rabin-1979-digitalized-signatures-and-public-key-functions.pdf`, `paillier-1999.pdf`, `schmidt-samoa.pdf`, `rfc8017-pkcs1-v2_2.pdf`, `sp800-56b-r2.pdf`, `fips186-5.pdf`
 - Post-quantum standards: `fips203-ml-kem.pdf`, `fips204-ml-dsa.pdf`
+- HQC: `hqc-specification-v5.1.pdf`
 - UOV: `uov-round3-specification.pdf`, `kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`, `kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf`, `beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf`
 - Hash standards/papers: `rfc1321-md5.pdf`, `ripemd-160-a-strengthened-version-of-ripemd.pdf`, `fips180-4.pdf`, `fips202.pdf`
 - Modes of operation: `sp800-38a.pdf`, `sp800-38b.pdf`, `sp800-38c.pdf`, `sp800-38d.pdf`, `sp800-38e.pdf`, `sp800-38f.pdf`, `rfc3394-aes-key-wrap.pdf`, `rfc5297-siv.pdf`, `rfc7253-ocb.pdf`, `rfc8452-aes-gcm-siv.pdf`
@@ -1430,6 +1435,21 @@ Boyar-Peralta AES S-box circuit paper is stored at
   month       = aug,
   doi         = {10.6028/NIST.FIPS.204},
   url         = {https://csrc.nist.gov/pubs/fips/204/final},
+}
+
+@misc{hqc-v5.1,
+  author       = {Philippe Gaborit and Carlos Aguilar-Melchor and Nicolas Aragon and
+                  Slim Bettaieb and Lo{\"\i}c Bidoux and Olivier Blazy and
+                  Jean-Christophe Deneuville and Edoardo Persichetti and Gilles Z{\'e}mor and
+                  Jurjen Bos and Arnaud Dion and J{\'e}r{\^o}me Lacan and Jean-Marc Robert and
+                  Pascal V{\'e}ron and Paulo L. Barreto and Santosh Ghosh and Shay Gueron and
+                  Tim G{\"u}neysu and Rafael Misoczki and Jan Richter-Brockmann and
+                  Nicolas Sendrier and Jean-Pierre Tillich and Valentin Vasseur},
+  title        = {Hamming Quasi-Cyclic ({HQC}), Version 5.1},
+  year         = {2026},
+  month        = nov,
+  url          = {https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf},
+  note         = {Local copy: pubs/hqc-specification-v5.1.pdf},
 }
 
 @misc{uov-round3,

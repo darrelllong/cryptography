@@ -25,6 +25,21 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   record, every set and every variant reproduced byte for byte. `pilot_pk`
   measures `uov_<set>_<variant>_<keygen|sign|verify>`, and the sweep scripts
   include them.
+- HQC, the code-based KEM NIST selected for standardization, from its
+  specification v5.1 (2026-11-09): HQC-1, HQC-3 and HQC-5 as
+  `cryptography::vt::{Hqc, HqcParameterSet, HqcPublicKey, HqcPrivateKey,
+  HqcCiphertext, HqcSharedSecret}`, with the 32-byte seed as the
+  decapsulation key. Decapsulation is constant time in the key and the
+  decoded message (claim `hqc-decaps` of `scripts/ct_codegen.sh`, read on all
+  three targets), SampleSupport1's rejections being the documented exception.
+  Conformance: `tests/vectors/hqc_kat.txt` keeps all 300 records of the
+  known-answer files the HQC team publishes with its v5.1.0 release, and
+  `tests/vectors/hqc_rs.txt` samples its Reed-Solomon vectors
+  (`scripts/fetch_hqc_ref.sh`, `scripts/gen_hqc_vectors.sh`); every record of
+  every set is reproduced. `pilot_pk` measures `hqc_<1|3|5>_<keygen|encaps|decaps>`,
+  `fuzz_hqc` exercises it, and the sweep scripts include it.
+- `ct::nonzero_mask_u64`, `ct::lt_mask_u64` and `ct::gf2_inverse_ct`, the
+  last now UOV's and HQC's field inverse.
 
 ### Changed
 - UOV's internals: the field is chosen in one place (`Profile::procedures`,

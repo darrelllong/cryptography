@@ -127,6 +127,7 @@ pub mod edwards_elgamal;
 pub mod elgamal;
 mod ffc_pkix;
 pub mod hpke;
+pub mod hqc;
 mod io;
 pub mod ml_dsa;
 pub mod ml_kem;

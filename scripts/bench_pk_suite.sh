@@ -131,6 +131,17 @@ measure ntruhrss701_keygen
 measure ntruhrss701_encaps
 measure ntruhrss701_decaps
 
+hdr "HQC (code-based KEM)"
+measure hqc_1_keygen
+measure hqc_1_encaps
+measure hqc_1_decaps
+measure hqc_3_keygen
+measure hqc_3_encaps
+measure hqc_3_decaps
+measure hqc_5_keygen
+measure hqc_5_encaps
+measure hqc_5_decaps
+
 hdr "UOV (NIST additional signatures, round 3)"
 measure uov_ip_classic_keygen
 measure uov_ip_classic_sign

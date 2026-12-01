@@ -2,8 +2,8 @@
 
 ## Scope
 
-This document covers the post-quantum implementations in this repo, lattice
-and multivariate:
+This document covers the post-quantum implementations in this repo, lattice,
+multivariate and code-based:
 
 - `MlKem` (`ML-KEM-512/768/1024`) for key encapsulation (FIPS 203)
 - `MlDsa` (`ML-DSA-44/65/87`) for signatures (FIPS 204)
@@ -14,12 +14,14 @@ and multivariate:
 - `Uov` (`uov-Ip`, `uov-Is`, `uov-III`, `uov-V`, each in the classic, pkc and
   pkc+skc variants) for signatures (UOV, Round-3 specification v3.0 of NIST's
   additional signature process)
+- `Hqc` (`HQC-1/3/5`) for key encapsulation (HQC specification v5.1, the
+  code-based KEM NIST selected for standardization in 2025)
 
 The implementations are pure Rust in-tree arithmetic (no C/FFI in production
 paths), each written from its specification: ML-KEM from FIPS 203, ML-DSA from
 FIPS 204, NTRU from the round-3 specification, NTRUEncrypt from EESS #1
-v3.1, and UOV from its Round-3 specification. No reference code is used in the
-crate. Reference implementations serve
+v3.1, UOV from its Round-3 specification, and HQC from its specification
+v5.1. No reference code is used in the crate. Reference implementations serve
 only as black-box oracles for test vectors, driven by original harnesses that
 call their public API: `tests/vectors/ml_kem_ref_kat.txt` and
 `tests/vectors/ml_dsa_ref_kat.txt` come from the pq-crystals reference
@@ -30,7 +32,11 @@ demand into a gitignored `third_party/` directory by
 NTRUEncrypt reference at a pinned commit, and `tests/vectors/uov_r3_kat.txt`
 comes from the UOV Round-3 submission's reference implementation run through
 NIST's KAT harness (`scripts/gen_uov_ref_vectors.sh`, with the package fetched
-by `scripts/fetch_uov_ref.sh`). Known-answer testing also runs
+by `scripts/fetch_uov_ref.sh`). `tests/vectors/hqc_kat.txt` and
+`tests/vectors/hqc_rs.txt` are reduced from the known-answer files the HQC
+team publishes with its v5.1.0 release (`scripts/gen_hqc_vectors.sh`, with
+the repository fetched by `scripts/fetch_hqc_ref.sh`); no HQC code is built.
+Known-answer testing also runs
 against NIST's round-3 NTRU KAT files and a NIST ACVP subset for ML-KEM and
 ML-DSA.
 
@@ -55,6 +61,11 @@ Kipnis, Patarin and Goubin (1999). Its security rests on the hardness of
 inverting a random-looking system of quadratic equations over a small field
 (the MQ problem) and of recovering the subspace on which the public equations
 vanish.
+
+HQC comes from the coding line begun by McEliece (1978): its security rests on
+decoding random quasi-cyclic codes (the QCSD problem), and, unlike McEliece's,
+the code that carries the message is public (concatenated Reed-Muller and
+Reed-Solomon codes), so nothing about it needs hiding.
 
 ## What Is Implemented
 
@@ -98,6 +109,19 @@ vanish.
 - Types:
   - `UovParameterSet`, `UovVariant`, `UovPublicKey`, `UovPrivateKey`,
     `UovSignature`
+
+### HQC (specification v5.1)
+
+- Parameter sets: HQC-1, HQC-3, HQC-5 (Table 8)
+- APIs:
+  - `Hqc::keygen`, `Hqc::keygen_from_seed`; the decapsulation key is the
+    32-byte seed, and `HqcPrivateKey::public_key` derives the encapsulation
+    key from it
+  - `Hqc::encaps`, `Hqc::encaps_with_randomness`
+  - `Hqc::decaps`
+- Types:
+  - `HqcParameterSet`, `HqcPublicKey`, `HqcPrivateKey`, `HqcCiphertext`,
+    `HqcSharedSecret`
 
 ### NTRU (NIST PQC round 3, 2020-10-16 submission)
 
@@ -186,6 +210,8 @@ therefore not used as a yardstick.
   implementation's recorded random octets into `encrypt` through the same
   `Csprng` parameter. UOV has `keygen_from_seed` and `sign_with_salt`, and its
   KAT test drives `keygen` and `sign` through `CtrDrbgAes256` as NTRU's does.
+  HQC has `keygen_from_seed` and `encaps_with_randomness`, and replays the
+  published KAT files through `CtrDrbgAes256` the same way.
 - **`cryptography::vt` namespace**: side-channel characteristics are explicit at
   import sites.
 
@@ -220,6 +246,16 @@ public key as epk ($P^{(1)} \Vert P^{(2)} \Vert P^{(3)}$) or cpk
 tells the two forms of a key apart by length, which differs in every
 parameter set, and the key blob's tag is the parameter set's row in Table 4.
 An esk is accepted only if it equals UOV.ExpandSK of the seed it begins with.
+
+HQC keys and ciphertexts encode as §3.6 and §3.7 of its specification define
+them and §4.2 sizes them: the encapsulation key as
+$\mathrm{seed}_{ek} \Vert s$, the decapsulation key as the 32-byte seed alone,
+and a ciphertext as $u \Vert v \Vert \mathrm{salt}$, each vector in
+$\lceil n/8 \rceil$ little-endian bytes. An encapsulation key whose last byte
+has bits set from $n$ on is refused, since every vector of $R$ is encoded with
+those bits zero (`mask_n`, §3.3); a ciphertext of the right length is always
+accepted and, if encryption would not produce it, decapsulates to the
+implicit-rejection key. The key blob's tag is the security level, 1, 3 or 5.
 
 ## Theory of Operation
 
@@ -315,6 +351,34 @@ sampling). ExpandP is the crate's `Ctr` mode over `Aes128`, computed 4 KiB at
 a time as it is read, so no expansion holds the whole keystream; the optional
 4-round AES of §3.2.2 belongs to no parameter set and is not provided. The
 field is a type parameter of the arithmetic, chosen at run time in one place.
+
+### HQC (specification v5.1)
+
+Vectors live in $R = \mathbb{F}_2[X]/(X^n - 1)$. The decapsulation key's seed
+yields two sparse secrets $x, y$ of weight $\omega$ and a dense public $h$, and
+the encapsulation key is $s = x + h y$ with the seed of $h$.
+
+1. `encaps` draws a message $m$ and a salt, hashes them with $H(ek)$ to the
+   shared key $K$ and a seed $\theta$, and from $\theta$ draws sparse
+   $r_1, r_2, e$; the ciphertext is $u = r_1 + h r_2$ and
+   $v = C(m) + s r_2 + e$ (truncated to the code's length), with $C$ the
+   concatenated code.
+2. `decaps` computes $v - u y = C(m) + x r_2 - r_1 y + e$, a codeword plus a
+   low-weight error, decodes it (Reed-Muller by Hadamard transform, then
+   Reed-Solomon by Berlekamp's algorithm), and re-encrypts: if the
+   re-encryption reproduces the ciphertext the key is $K$, otherwise the
+   implicit-rejection key $\bar K = J(H(ek) \Vert \sigma \Vert c)$.
+
+**Implementation notes.** Every product in HQC has a public dense factor and a
+secret sparse one; they are multiplied as dense polynomials, as §3.4 directs,
+by Karatsuba over 64-bit words whose carry-less products read a table of the
+secret word's multiples at indices taken from the public word. The fixed-weight
+vectors are written by scanning every word, the de-duplication of
+SampleSupport2 is a select, and both decoders run as fixed sequences of masked
+operations: Berlekamp's secret-offset update becomes a polynomial shifted every
+step. SampleSupport1's rejections, made while deriving $x$ and $y$ from the
+key, are the one data-dependent loop, and depend on the key alone. Reductions
+modulo $n$ use a reciprocal (Granlund and Montgomery) rather than a division.
 
 ### NTRU (NIST PQC round 3)
 
@@ -531,6 +595,29 @@ assert_eq!(sk_round, csk);
 assert!(Uov::verify(&pk_round, b"release manifest", &sig_round));
 ```
 
+### HQC encapsulate/decapsulate + wire roundtrip
+
+```rust
+use cryptography::vt::{Hqc, HqcCiphertext, HqcParameterSet, HqcPrivateKey, HqcPublicKey};
+use cryptography::CtrDrbgAes256;
+
+let mut rng = CtrDrbgAes256::new(&[0x44u8; 48]);
+let params = HqcParameterSet::Hqc1;
+let (pk, sk) = Hqc::keygen(params, &mut rng);
+
+let (ct, sender_key) = Hqc::encaps(&pk, &mut rng);
+let receiver_key = Hqc::decaps(&sk, &ct).expect("same parameter set");
+assert_eq!(sender_key, receiver_key);
+
+// The decapsulation key is a 32-byte seed; the encapsulation key follows from it.
+let sk_round = HqcPrivateKey::from_wire_bytes(params, &sk.to_wire_bytes()).expect("dk");
+assert_eq!(sk_round.public_key(), pk);
+let pk_round = HqcPublicKey::from_key_blob(&pk.to_key_blob()).expect("ek");
+let ct_round = HqcCiphertext::from_wire_bytes(params, &ct.to_wire_bytes()).expect("c");
+assert_eq!(Hqc::decaps(&sk_round, &ct_round), Some(receiver_key));
+assert_eq!(pk_round, pk);
+```
+
 ### NTRU end-to-end + wire roundtrip
 
 ```rust
@@ -635,6 +722,16 @@ bytes in every set.
 | uov-Is | NIST 1 | 16 | 412 160 | 348 704 | 66 576 | 96 |
 | uov-III | NIST 3 | 256 | 1 347 912 | 1 167 440 | 189 232 | 209 |
 | uov-V | NIST 5 | 256 | 3 232 320 | 2 801 024 | 446 992 | 275 |
+
+### HQC: Security vs. Cost
+
+**Key, ciphertext and shared-key sizes (bytes; Table 9 of the HQC specification).**
+
+| Parameter | Security | n | Encapsulation key | Decapsulation key | Ciphertext | Shared key |
+|---|:---:|---:|---:|---:|---:|---:|
+| HQC-1 | NIST 1 | 17 669 | 2 241 | 32 | 4 433 | 32 |
+| HQC-3 | NIST 3 | 35 851 | 4 514 | 32 | 8 978 | 32 |
+| HQC-5 | NIST 5 | 57 637 | 7 237 | 32 | 14 421 | 32 |
 
 ### NTRU: Security vs. Cost
 
@@ -819,6 +916,26 @@ classic's, and pkc+skc verify is pkc's, so they are not listed.
 | uov_v_pkcskc_keygen | 31.68 | 0.07439 | 50 |
 | uov_v_pkcskc_sign | 9.652 | 0.07898 | 50 |
 
+### HQC (specification v5.1)
+
+HQC is not yet in a full sweep. These rows are from `baase`, the published
+sweep's Cortex-X925 host, idle and pinned to CPU 9 (`taskset -c 9`), on
+2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0, driven by the same
+`measure` invocation as `scripts/bench_pk_suite.sh` with `PILOT_PRESET=normal
+PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`.
+
+| Operation | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
+|---|---|---|---|
+| hqc_1_keygen | 0.1697 | 0.00104 | 50 |
+| hqc_1_encaps | 0.3632 | 0.002349 | 50 |
+| hqc_1_decaps | 0.7094 | 0.003063 | 50 |
+| hqc_3_keygen | 0.5197 | 0.004255 | 50 |
+| hqc_3_encaps | 1.084 | 0.02689 | 50 |
+| hqc_3_decaps | 2.015 | 0.00806 | 50 |
+| hqc_5_keygen | 1.213 | 0.006871 | 55 |
+| hqc_5_encaps | 2.489 | 0.01794 | 50 |
+| hqc_5_decaps | 4.727 | 0.01781 | 64 |
+
 ### NTRU (NIST PQC round 3)
 
 | Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
@@ -924,6 +1041,21 @@ classic's, and pkc+skc verify is pkc's, so they are not listed.
   Rader-style decomposition would close more of the gap; the AVX2 reference
   C avoids the question by going to assembly.
 
+- `HQC` costs grow with the ring length as Karatsuba predicts: $n$ rises
+  from 17 669 to 57 637, so the dense products of §3.4 should cost
+  $(57\,637/17\,669)^{\log_2 3} = 6.5$ times as much at HQC-5 as at HQC-1,
+  and keygen, encaps and decaps measure 7.1×, 6.9× and 6.7× on the
+  Cortex-X925 (3.1× predicted at HQC-3, 2.8–3.1× measured). Decapsulation
+  costs 1.9× encapsulation at every level because the decapsulation key is
+  the 32-byte seed, as v5.1 makes it by default: each decapsulation derives
+  $x$, $y$ and $s = x + h y$ again before it decrypts and re-encrypts, the
+  overhead the specification's changelog says caching expanded keys
+  mitigates. Against ML-KEM on the same host HQC is 25× slower to encapsulate
+  at the first level (0.3632 ms against ML-KEM-512's 0.01423 ms) and 150×
+  slower to decapsulate at the fifth (4.727 ms against ML-KEM-1024's
+  0.03145 ms): ML-KEM's ring stays at degree 256 with an NTT, while HQC's
+  grows with the security level and has none.
+
 Timing baselines for the pq-crystals reference C, which the fetch scripts
 download into the gitignored `third_party/` directory (it is not vendored), are
 available through:
@@ -990,6 +1122,22 @@ integration.
   $\mathbb{F}_{256}$), word-wise against scalar products, the elimination on
   random and singular systems, refusal of altered signatures and of an esk
   that is not its seed's expansion, and every wire and blob round trip.
+- HQC reproduces every record of the known-answer files the HQC team
+  publishes with its v5.1.0 release, for all three parameter sets:
+  `tests/vectors/hqc_kat.txt` keeps the 300 records with the encapsulation key
+  and the ciphertext as SHA-256 digests, and `reference_kat` replays the first
+  record of each set in a debug build and all 300 in a release build (key
+  generation and encapsulation from the KAT DRBG, decapsulation of the
+  result). `tests/vectors/hqc_rs.txt` keeps five of the team's Reed-Solomon
+  samples from each of eight scenarios per set, including words beyond the
+  correction capacity, and pins the encoding, the syndromes, the
+  error-locator polynomial, the error positions and the decoded message. Unit
+  tests check the sizes, Table 4's masks and rejection thresholds, the
+  printed generator polynomials and Reed-Muller matrix, the reduction modulo
+  n over every candidate, the ring product against its definition, Reed-Muller
+  decoding up to half the distance, and implicit rejection (the key is
+  $J(H(ek) \Vert \sigma \Vert c)$ for a ciphertext altered in u, v, the salt,
+  or u's bits from n on).
 - NTRUEncrypt parameter sets are checked against
   `tests/vectors/ntru_ees_sves3_reference.txt` by tests generated by the
   `define_ees_set!` macro in `ntru_ees_core.rs`. The reference implementation's
@@ -1061,6 +1209,18 @@ in [README.md](README.md).
   Bo-Yuan Peng, Cheng-Jhih Shih and Bo-Yin Yang, "Oil and Vinegar: Modern
   Parameters and Implementations," *IACR TCHES* 2023(3), pp. 321–365.
   DOI: [10.46586/tches.v2023.i3.321-365](https://doi.org/10.46586/tches.v2023.i3.321-365)
+- Philippe Gaborit, Carlos Aguilar-Melchor, Nicolas Aragon, Slim Bettaieb,
+  Loïc Bidoux, Olivier Blazy, Jean-Christophe Deneuville, Edoardo Persichetti,
+  Gilles Zémor, Jurjen Bos, Arnaud Dion, Jérôme Lacan, Jean-Marc Robert, Pascal
+  Véron, Paulo L. Barreto, Santosh Ghosh, Shay Gueron, Tim Güneysu, Rafael
+  Misoczki, Jan Richter-Brockmann, Nicolas Sendrier, Jean-Pierre Tillich and
+  Valentin Vasseur, *Hamming Quasi-Cyclic (HQC)*, version 5.1, 2026-11-09 (<https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf>, local
+  copy: `pubs/hqc-specification-v5.1.pdf`). This crate's HQC is written from
+  that specification and validates against the HQC team's published
+  known-answer files.
+- Torbjörn Granlund and Peter L. Montgomery, "Division by invariant integers
+  using multiplication," *PLDI '94*, pp. 61–72, 1994 (the reciprocal that
+  reduces SampleSupport1's candidates).
 - K. E. Batcher, "Sorting networks and their applications", *AFIPS Spring
   Joint Computer Conference*, 1968, pp. 307–314 (the constant-time sort in
   `Fixed_Type`).
@@ -1086,7 +1246,8 @@ in [README.md](README.md).
   benchmark baseline, never as a source for this crate's code. It is fetched on
   demand into a gitignored `third_party/` directory by
   `scripts/fetch_mlkem_refs.sh`, `scripts/fetch_mldsa_refs.sh` and
-  `scripts/fetch_uov_ref.sh` (the UOV package, checked against its SHA-256),
-  and into a
+  `scripts/fetch_uov_ref.sh` (the UOV package, checked against its SHA-256)
+  and `scripts/fetch_hqc_ref.sh` (the HQC repository at its v5.1.0 commit, of
+  which only the known-answer files are read), and into a
   scratch build by `scripts/ees_ref_vectors/generate.sh` (Security Innovation's
   NTRUEncrypt at a pinned commit). None of it is vendored in the repository.

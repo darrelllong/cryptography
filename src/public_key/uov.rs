@@ -73,7 +73,7 @@
 
 use core::fmt;
 
-use crate::ct::{boxed_secret, eq_mask_u64, gf2_mul_ct, gf2_mul_x_ct, SecretVec};
+use crate::ct::{boxed_secret, eq_mask_u64, gf2_inverse_ct, gf2_mul_ct, gf2_mul_x_ct, SecretVec};
 use crate::hash::sha3::Shake256;
 use crate::hash::Xof;
 use crate::modes::Ctr;
@@ -314,15 +314,9 @@ fn mul<F: Field>(a: u8, b: u8) -> u8 {
     gf2_mul_ct(a, b, F::BITS as u32, F::REDUCTION)
 }
 
-/// a^(q−2): the inverse of a nonzero a, and 0 for 0. The exponent chain
-/// e ← 2e + 2 from e = 2 reaches 2^BITS − 2 after BITS − 2 steps.
+/// a^(q−2): the inverse of a nonzero a, and 0 for 0.
 fn inverse<F: Field>(a: u8) -> u8 {
-    let square = mul::<F>(a, a);
-    let mut power = square;
-    for _ in 2..F::BITS {
-        power = mul::<F>(mul::<F>(power, power), square);
-    }
-    power
+    gf2_inverse_ct(a, F::BITS as u32, F::REDUCTION)
 }
 
 /// A field element c prepared as a multiplier: c·x^i for each i < BITS,
