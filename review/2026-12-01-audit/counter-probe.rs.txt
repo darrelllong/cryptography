@@ -1,0 +1,26 @@
+const INCREMENT_WORD_BYTES: usize = 8;
+#[no_mangle]
+pub fn increment_be(counter: &mut [u8]) {
+    let mut carry = true;
+    let mut words = counter.rchunks_exact_mut(INCREMENT_WORD_BYTES);
+    for word in &mut words {
+        let value = u64::from_be_bytes((&*word).try_into().expect("an 8-byte chunk"));
+        let (sum, overflow) = value.overflowing_add(u64::from(carry));
+        word.copy_from_slice(&sum.to_be_bytes());
+        carry = overflow;
+    }
+    for byte in words.into_remainder().iter_mut().rev() {
+        let (sum, overflow) = byte.overflowing_add(u8::from(carry));
+        *byte = sum;
+        carry = overflow;
+    }
+}
+
+#[no_mangle]
+pub fn increment_4(counter: &mut [u8; 4]) { increment_be(counter) }
+
+#[no_mangle]
+pub fn increment_16(counter: &mut [u8; 16]) { increment_be(counter) }
+
+#[no_mangle]
+pub fn increment_55(counter: &mut [u8; 55]) { increment_be(counter) }

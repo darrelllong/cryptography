@@ -1,0 +1,29 @@
+$ git rev-parse HEAD
+7cc47e4fa1f5f39b438a377068ed50ed034693fe
+
+$ git -C /Users/darrell/rump rev-parse HEAD
+87a6e46b12d6cd2202c71340bb601133cbbd264e
+
+$ git -C /Users/darrell/entropy rev-parse HEAD
+a69b2a637e63f7bb8cab958e9989a1016b22688b
+
+$ git -C /Users/darrell/factoring-fix rev-parse HEAD
+3d11e8e4dda4cc5abc3c10cbf6efcb92cebe52af
+
+$ rustc -Vv
+rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: aarch64-apple-darwin
+release: 1.100.1
+LLVM version: 23.1.6
+
+$ cargo -V
+cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)
+
+$ rustup run nightly rustc -V
+rustc 1.100.0-nightly (574ff7d98 2026-09-14)
+
+$ /opt/homebrew/opt/openssl@3/bin/openssl version
+OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)

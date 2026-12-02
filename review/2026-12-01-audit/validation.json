@@ -1,0 +1,134 @@
+{
+  "final-release": {
+    "exit_code": 0,
+    "passed": 1699,
+    "failed": 0,
+    "ignored": 25
+  },
+  "debug": {
+    "exit_code": 0,
+    "passed": 1698,
+    "failed": 0,
+    "ignored": 25
+  },
+  "final-clippy": {
+    "exit_code": 0
+  },
+  "final-rustdoc": {
+    "exit_code": 0
+  },
+  "final-msrv": {
+    "exit_code": 0
+  },
+  "final-fmt": {
+    "exit_code": 0
+  },
+  "final-doc-links": {
+    "exit_code": 0
+  },
+  "full-public_key__hqc": {
+    "exit_code": 0,
+    "passed": 12,
+    "failed": 0,
+    "ignored": 0
+  },
+  "final-uov": {
+    "exit_code": 0,
+    "passed": 11,
+    "failed": 0,
+    "ignored": 0
+  },
+  "full-ntru": {
+    "exit_code": 0,
+    "passed": 204,
+    "failed": 0,
+    "ignored": 0
+  },
+  "rfc7748-1m": {
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "ignored": 0
+  },
+  "increment-tests": {
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "ignored": 0
+  },
+  "increment-debug": {
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-selected_fields_exclude_uninitialized_padding": {
+    "exit_code": 0,
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-unwiped_control_retains_its_bytes": {
+    "exit_code": 0,
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-state_is_zero_after_drop": {
+    "exit_code": 0,
+    "passed": 3,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-drop_leaves_no_secret_bytes_in_the_key": {
+    "exit_code": 0,
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-wiped_on_drop": {
+    "exit_code": 0,
+    "passed": 6,
+    "failed": 0,
+    "ignored": 0
+  },
+  "miri-integration": {
+    "exit_code": 0,
+    "passed": 21,
+    "failed": 0,
+    "ignored": 0
+  },
+  "fast-arm": {
+    "exit_code": 0,
+    "passed": 11,
+    "failed": 0,
+    "ignored": 0
+  },
+  "bench-build": {
+    "exit_code": 0
+  },
+  "fuzz-build": {
+    "exit_code": 0
+  },
+  "factoring": {
+    "exit_code": 0,
+    "passed": 707,
+    "failed": 0,
+    "ignored": 0
+  },
+  "ct-aarch64-apple-darwin": {
+    "exit_code": 0
+  },
+  "ct-aarch64-unknown-linux-gnu": {
+    "exit_code": 0
+  },
+  "ct-x86_64-unknown-linux-gnu": {
+    "exit_code": 0
+  },
+  "factoring-debug-interrupted": {
+    "status": "stopped",
+    "exit_code": 101,
+    "passed_before_interruption": 705,
+    "reason": "Two exhaustive tests still running; full release suite rerun and passed."
+  }
+}
