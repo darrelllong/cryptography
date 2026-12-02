@@ -84,7 +84,7 @@ cast128-ct-decrypt 3 24
 des-ct-new 1 5
 des-ct-encrypt 0 4
 des-ct-decrypt 0 4
-grasshopper-ct-new 0 1
+grasshopper-ct-new 0 2
 grasshopper-ct-encrypt 0 1
 grasshopper-ct-decrypt 0 1
 magma-ct-new 0 0
@@ -102,13 +102,13 @@ seed-ct-decrypt 0 0
 sm4-ct-new 0 1
 sm4-ct-encrypt 0 0
 sm4-ct-decrypt 0 0
-twofish128-ct-new 8 2
+twofish128-ct-new 8 4
 twofish128-ct-encrypt 8 1
 twofish128-ct-decrypt 8 1
-twofish192-ct-new 8 2
+twofish192-ct-new 8 4
 twofish192-ct-encrypt 8 1
 twofish192-ct-decrypt 8 1
-twofish256-ct-new 8 2
+twofish256-ct-new 8 4
 twofish256-ct-encrypt 8 1
 twofish256-ct-decrypt 8 1
 serpent128-new 0 1

@@ -95,7 +95,7 @@ cast128-ct-decrypt 3 0
 des-ct-new 1 1
 des-ct-encrypt 0 0
 des-ct-decrypt 0 0
-grasshopper-ct-new 0 1
+grasshopper-ct-new 0 2
 grasshopper-ct-encrypt 0 1
 grasshopper-ct-decrypt 0 1
 magma-ct-new 0 0
