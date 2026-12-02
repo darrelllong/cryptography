@@ -9,6 +9,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-11-30
+
 ### Added
 - UOV, the Unbalanced Oil and Vinegar signature scheme, from its NIST
   additional-signatures Round-3 specification (v3.0, 2026-08-30): the four
@@ -44,6 +46,9 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   last now UOV's and HQC's field inverse.
 
 ### Changed
+- The README now reflects the implemented algorithms, timing limitations,
+  build features, verification commands, and benchmark records. BibTeX
+  references and the local paper inventory moved to `BIBLIOGRAPHY.md`.
 - UOV's internals: the field is chosen in one place (`Profile::procedures`,
   a trait instantiated once per field) rather than in four `match`es; the
   products of key generation are `t_matrices` and `s_matrices`, where one

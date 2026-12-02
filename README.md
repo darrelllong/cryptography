@@ -1,151 +1,149 @@
 # cryptography
 
-Safe, portable Rust implementations of classical and modern ciphers written
-directly from the published specifications.
+Rust implementations of block and stream ciphers, authenticated encryption,
+hashes, deterministic random generators, classical public-key schemes, and
+post-quantum KEMs and signatures, written from their published specifications.
+The Cargo package is `cryptography-rs`; the Rust library is `cryptography`.
 
-Project-wide implementation rules for the **root crate**:
+The root crate has one dependency: [rust-mp](https://github.com/darrelllong/rump),
+the `rump` multiprecision library. It uses no C or FFI in production paths.
+Default builds use portable Rust, with an audited volatile-write helper for
+secret wiping. The optional `arm-sha3` feature adds runtime-detected aarch64
+FEAT_SHA3 Keccak instructions, with a portable fallback. Separate crates under
+[`fast/`](fast/) contain additional architecture-specific experiments.
 
-- safe, idiomatic Rust on every public API boundary
-- no C/FFI escape hatches
-- as few dependencies as practical
-- one optional aarch64 fast path: SHA-3 dispatches to the FEAT_SHA3 keccak
-  intrinsic when the CPU advertises it (`src/hash/sha3.rs`), and falls back
-  to the pure-Rust permutation otherwise
+[Build](#building) · [Examples](#howto) · [Verification](#how-to-verify-correctness) ·
+[Benchmarks](#how-to-benchmark) · [Bibliography](BIBLIOGRAPHY.md)
 
-Optional sibling crates under `fast/` (Apple-Silicon AES/GHASH/SHA-256, x86
-PCLMULQDQ GHASH) provide architecture-specific kernels behind explicit
-`is_supported()` capability checks.  They are out of the root crate's
-"no architecture intrinsics" perimeter and are tested separately.
+## Implemented
 
-That policy applies to the symmetric, hash, CSPRNG, and public-key layers
-of the root crate alike. The goal is to keep the code readable, portable,
-and auditable in one language, and to add a dependency only when it clearly
-buys real interoperability or maintenance value.
+### Symmetric ciphers and authenticated encryption
 
-Security note:
+- Block ciphers: AES, DES/Triple-DES, CAST-128/CAST5, Camellia, Serpent,
+  Twofish, SEED, SIMON, SPECK, PRESENT, Magma, Grasshopper/Kuznyechik, and SM4.
+  SIMON and SPECK each cover all ten published variants.
+- Stream ciphers: ChaCha20, XChaCha20, Salsa20, Rabbit, SNOW 3G, and ZUC-128.
+- Modes: ECB, CBC, CFB, CFB8, OFB, CTR, XTS, and AES Key Wrap.
+- Authenticated encryption: CCM, GCM, EAX, OCB3, SIV, AES-GCM-SIV, and
+  ChaCha20-Poly1305. Standalone authenticators include CMAC, GMAC, and Poly1305.
+- Table-driven cipher families have explicit `Ct` alternatives. Serpent's
+  `Ct` names alias the same bitsliced implementation. See
+  [timing properties](#timing-and-secret-handling) below.
 
-- Public-key operations are variable-time **by policy** — writing
-  constant-time public-key code at the bigint level is a research-grade
-  effort and out of scope for this crate. Two equivalent paths reach the
-  same types: `cryptography::vt::Ecdsa` (flat re-export, kept as a hint
-  that the surface is variable-time) and `cryptography::public_key::ecdsa`
-  (the natural module tree). Pick whichever reads better in your code; the
-  `vt` name labels the surface, it does not gate it.
-  X25519 and X448 are exceptions and use the constant-time RFC 7748 ladder,
-  and so is Ed25519 *signing*, whose scalar multiplication and arithmetic
-  modulo `L` are fixed-width and mask-driven: in a Schnorr signature the value
-  that must not leak is the per-signature nonce, since partial knowledge of
-  many nonces recovers the key. Ed25519 verification, and every other
-  public-key operation, remains variable-time.
-- Constant-time symmetric implementations are explicitly suffixed `Ct`
-  (e.g. `Aes128Ct`, `Sm4Ct`, `Zuc128Ct`); the bare-named types
-  (`Aes128`, `Sm4`, `Zuc128`) are reference table-driven implementations
-  and are **not** constant-time. "Constant-time" here is a source-level
-  discipline (no branch or memory index depends on a secret); the code a
-  compiler emits for a given target is not certified, and no timing
-  measurement of complete operations backs the label. AEAD wrappers `Gcm`, `Gmac`, `GcmVt`, and
-  `GmacVt` make the choice explicit per construction.
-- This crate intentionally does **not** provide an OS entropy source.
-  `CtrDrbgAes256` (T-table AES) and `CtrDrbgAes256Ct` (constant-time AES)
-  are deterministic once seeded. All key generation, randomized
-  padding, and nonce-dependent operations inherit seed quality from caller-
-  supplied external entropy. Obtain entropy from OS APIs (`getentropy`,
-  `SecRandomCopyBytes`, `getrandom`, or platform equivalent), and do not invent
-  your own entropy source.
+### Hashes, MACs, and deterministic generators
 
-## Related: entropy
+- Hashes: MD5 and RIPEMD-160 for legacy compatibility; SHA-1; SHA-224,
+  SHA-256, SHA-384, SHA-512, SHA-512/224, SHA-512/256; and
+  SHA3-224/256/384/512.
+- Extendable-output functions: SHAKE128 and SHAKE256.
+- HMAC and HKDF, generic over the crate's fixed-output hashes.
+- SP 800-90A generators: `CtrDrbgAes256` / `CtrDrbgAes256Ct` (AES-256,
+  no derivation function), `HashDrbg` (SHA-256), and `HmacDrbg` (HMAC-SHA-256).
+- `FastKeyErasure`: a ChaCha20 generator that replaces its key at each refill
+  and wipes output bytes as they are served.
 
-The [`entropy`](https://github.com/darrelllong/entropy) repository depends on
-this crate and provides everything outside the cryptographic core:
+### Classical public-key cryptography
 
-- Non-cryptographic generators (LCG, MT19937, PCG, xoshiro, SFC, WyRand, …)
-- Stream-cipher RNGs wrapping ciphers from this crate (ChaCha20, Rabbit, ZUC, …)
-- Block-cipher CTR-mode RNGs (AES, Camellia, Twofish, Serpent, SM4, …)
-- Historical/broken generators for comparison (Dual_EC_DRBG, C stdlib variants)
-- Statistical test batteries: NIST SP 800-22, DIEHARD, DIEHARDER
+Public-key types are exported through `cryptography::vt`; most also have public
+modules under `cryptography::public_key`. The namespace labels the timing policy,
+and each operation's documentation states its exceptions.
 
-Implemented families:
+- RSA arithmetic, OAEP encryption, and PSS signatures; DSA and finite-field DH.
+- ECDSA, ECDH, ECIES, and EC-ElGamal on prime and binary Weierstrass curves,
+  including the NIST curves and secp256k1.
+- Ed25519, general twisted-Edwards signatures, DH, and ElGamal.
+- X25519 and X448 key agreement with RFC 7748 wire encodings.
+- RFC 9180 HPKE: X25519/HKDF-SHA256 with AES-128-GCM, AES-256-GCM, or
+  ChaCha20-Poly1305, in base, PSK, auth, and auth-PSK modes.
+- Historical and specialized primitives: Cocks, ElGamal, Rabin, Paillier,
+  and Schmidt-Samoa.
+- Standard key containers where defined, plus explicit crate-defined key
+  blobs, PEM, and XML formats. See [ASYMMETRIC.md](ASYMMETRIC.md).
 
-- DES and Triple-DES
-- AES (`Aes128/192/256`) plus software constant-time variants (`Aes*Ct`)
-- CAST-128 / CAST5 plus `Cast128Ct`
-- Camellia (`Camellia128/192/256`) plus software constant-time variants
-- Serpent (`Serpent128/192/256`); the `Ct` names are aliases of the same
-  types (the bitsliced round function is constant-time by construction)
-- Twofish (`Twofish128/192/256`) plus software constant-time variants
-- SEED plus `SeedCt`
-- SIMON (all 10 published variants)
-- SPECK (all 10 published variants)
-- PRESENT (`Present80` / `Present128`) plus software constant-time variants
-- Magma plus `MagmaCt`
-- Grasshopper plus `GrasshopperCt`
-- SM4 / SMS4 plus `Sm4Ct`
-- ChaCha20 and XChaCha20
-- Poly1305 (one-time authenticator)
-- ChaCha20-Poly1305 (RFC 8439 AEAD)
-- EAX, OCB3, SIV, and AES-GCM-SIV AEADs
-- Salsa20
-- Rabbit
-- SNOW 3G plus `Snow3gCt`
-- ZUC-128 plus `Zuc128Ct`
+### Post-quantum cryptography
 
-Supporting primitives:
+All of these implementations perform their arithmetic in Rust in this crate.
+Reference implementations and published vectors are used for conformance tests.
 
-- MD5 (`Md5`) for legacy compatibility
-- RIPEMD-160 (`Ripemd160`) for legacy compatibility
-- SHA-3 (`Sha3_224/256/384/512`)
-- SHAKE (`Shake128`, `Shake256`)
-- HMAC (`Hmac<H>`) and HKDF (`Hkdf<H>`)
-- Generic block-cipher modes: `Ecb`, `Cbc`, `Cfb`, `Cfb8`, `Ofb`, `Ctr`,
-  `Cmac`, `Ccm`, `Gcm`, `GcmVt`, `Gmac`, `GmacVt`, `Xts`, `AesKeyWrap`,
-  `Eax`, `Ocb`, `Siv`, `Aes128GcmSiv`, `Aes256GcmSiv`
-- SP 800-90A Rev. 1: `CtrDrbg<C>` as `CtrDrbgAes256` and `CtrDrbgAes256Ct`
+| Family | Implemented parameter sets | Operations |
+|---|---|---|
+| ML-KEM, FIPS 203 | 512, 768, 1024 | Key generation, encapsulation, decapsulation |
+| ML-DSA, FIPS 204 | 44, 65, 87 | Key generation, signing, verification, contexts |
+| NTRU, PQC round 3 | HPS-2048-509, HPS-2048-677, HPS-4096-821, HRSS-701 | Key generation, encapsulation, decapsulation |
+| NTRUEncrypt, SVES-3 | Nine EES parameter sets | Key generation, encryption, decryption |
+| UOV, round-3 specification v3.0 | uov-Ip, uov-Is, uov-III, uov-V; classic, pkc, pkc+skc forms | Key generation, signing, verification, key expansion |
+| HQC, specification v5.1 | HQC-1, HQC-3, HQC-5 | Key generation, encapsulation, decapsulation; 32-byte private-key seed |
 
-RFC 7748 constant-time ECDH (under `cryptography::vt`):
+[POSTQUANTUM.md](POSTQUANTUM.md) gives the APIs, wire formats, provenance,
+parameter sizes, and benchmarks. The current HQC implementation reproduces all
+300 published KAT records, 120 Reed-Solomon records, and 32 independently
+generated rejection cases. Its [review](review/2026-11-30-hqc-clarity/README.md)
+and [benchmark record](bench/hqc-2026-11-30/README.md) describe the tested code
+and measurement conditions.
 
-- `X25519` — Curve25519 ECDH, 32-byte scalar / u-coordinate / shared secret.
-- `X448` — Curve448 ECDH, 56-byte scalar / u-coordinate / shared secret.
+## Timing and secret handling
 
-Both are constant-time in the secret scalar (mask-driven `cswap`, fixed-radix
-limbs, no data-dependent branches or table lookups), and both are validated
-against the full RFC 7748 §5.2 KAT set including the 1 000 000-iteration
-vectors.
+Timing properties belong to particular operations and implementations:
 
-Message encryption (under `cryptography::vt`):
+| Surface | Timing scope |
+|---|---|
+| Table-driven symmetric types such as `Aes128`, `Sm4`, and `Zuc128` | Variable-time; use their `Ct` alternatives when secret-dependent table access is unacceptable. |
+| `Ct` cipher implementations | Written without secret-dependent branches or memory indices; selected emitted-code claims are checked by `scripts/ct_codegen.sh`. |
+| `Gcm` / `Gmac` | Masked GHASH; the block cipher supplied by the caller must also meet the desired timing policy. `GcmVt` / `GmacVt` use variable-time GHASH. |
+| X25519, X448 | Fixed-width RFC 7748 ladders with masked swaps. |
+| Ed25519 key generation and signing | Fixed-width comb and scalar arithmetic; verification and general Edwards APIs have separate, variable-time paths. |
+| ML-KEM and round-3 NTRU KEMs | Masked secret arithmetic and implicit rejection; the code-generation checks cover ML-KEM and NTRU-HPS-509 decapsulation. |
+| UOV signing | Masked field arithmetic and elimination; a singular system causes a retry with a new vinegar vector, as specified. |
+| HQC decapsulation | Arithmetic, decoding, comparison, and key selection are masked, but regenerating the private vectors uses key-dependent rejection sampling. **The complete operation is variable-time in the key.** |
+| ML-DSA signing | Includes the specification's data-dependent rejection sampling; no blanket constant-time claim. |
+| Big-integer public-key operations | Variable-time, including RSA, DSA, finite-field DH, and the general Weierstrass and Edwards operations. |
 
-- `Hpke` — RFC 9180 hybrid public key encryption over
-  `DHKEM(X25519, HKDF-SHA256)` with HKDF-SHA256 and AES-128-GCM, AES-256-GCM
-  or ChaCha20-Poly1305, in all four modes: base, PSK, auth and auth-PSK. A
-  context seals, opens and exports; `Hpke::seal` and `Hpke::open` are the
-  single-shot pair. This is the crate's authenticated construction for
-  messages; the raw schemes above encrypt group elements and say so.
+The assembly reviews cover Apple ARM, Linux ARM, and Linux x86-64 on the
+recorded compilers. Branch counts are change detectors, not proofs: every changed
+branch condition and memory access still needs review. Input-class timing
+experiments for selected operations are recorded in
+[`scripts/ct_timing/RESULTS.md`](scripts/ct_timing/RESULTS.md); they do not certify
+other operations, inputs, compilers, or machines. HQC's sampler exception is
+documented even though its code-generation check passes.
 
-Asymmetric post-quantum work:
+The crate has no operating-system entropy source. Its generators are deterministic;
+callers supply external entropy for seeding, key generation, randomized padding,
+salts, and nonces. Scheme-specific requirements also apply to deterministic
+entry points: HQC's `encaps_with_randomness` takes a fresh secret random message,
+not application plaintext.
 
-- ML-KEM (Kyber) under `cryptography::vt`:
-  `MlKem`, `MlKemParameterSet`, typed key/ciphertext containers, strict
-  encoding validation, and in-tree arithmetic (`keygen`/`encaps`/`decaps`).
-- ML-DSA (Dilithium) under `cryptography::vt`:
-  `MlDsa`, `MlDsaParameterSet`, typed key/signature containers, strict
-  encoding validation, and in-tree arithmetic (`keygen`/`sign`/`verify`).
-- UOV (Unbalanced Oil and Vinegar, NIST additional signatures round 3) under
-  `cryptography::vt`: `Uov`, `UovParameterSet`, `UovVariant`, the four
-  parameter sets in the classic, pkc and pkc+skc key forms, and in-tree
-  F_16/F_256 arithmetic (`keygen`/`sign`/`verify`, `expand`).
-- HQC (Hamming Quasi-Cyclic, specification v5.1) under `cryptography::vt`:
-  `Hqc`, `HqcParameterSet`, typed key/ciphertext containers, the 32-byte
-  seed as decapsulation key, and in-tree F_2[X]/(X^n − 1), Reed-Solomon and
-  Reed-Muller arithmetic (`keygen`/`encaps`/`decaps`).
+Secrets owned by the crate are scrubbed on drop or after use with volatile writes.
+The `wipe` feature is enabled on rump; Cargo feature unification therefore enables
+limb wiping for other rump users in the same dependency graph. Caller-owned seeds
+and serialized private-key copies remain the caller's responsibility. Wiping is
+best effort and does not cover every copy, register, or swap page.
 
-Documentation:
+## Documentation
 
-- [ANALYSIS.md](ANALYSIS.md): top-level overview, coverage, and experiment notes
-- [R-REPORT.md](R-REPORT.md): the symmetric-cipher randomness battery and its calibration on OS-random streams
-- [SYMMETRIC.md](SYMMETRIC.md): symmetric ciphers, modes, hashes, and throughput
-- [ASYMMETRIC.md](ASYMMETRIC.md): public-key primitives, wrappers, serialization, and latency
-- [POSTQUANTUM.md](POSTQUANTUM.md): ML-KEM/ML-DSA/NTRU/UOV/HQC APIs, design rationale, and PQ benchmarks
+| Document | Contents |
+|---|---|
+| [MANUAL.md](MANUAL.md) | API usage and worked examples |
+| [SPECIFICATIONS.md](SPECIFICATIONS.md) | Specifications, known-answer sources, and malformed-input tests |
+| [SYMMETRIC.md](SYMMETRIC.md) | Ciphers, modes, hashes, generators, and throughput |
+| [ASYMMETRIC.md](ASYMMETRIC.md) | Classical public-key schemes and serialization |
+| [POSTQUANTUM.md](POSTQUANTUM.md) | ML-KEM, ML-DSA, NTRU, UOV, HQC, and their benchmarks |
+| [BENCHMARKING.md](BENCHMARKING.md) | Pilot measurement conventions and archived runs |
+| [ANALYSIS.md](ANALYSIS.md) | Coverage, implementation choices, and experiment notes |
+| [R-REPORT.md](R-REPORT.md) | Symmetric-cipher randomness experiments and calibration |
+| [AUDIT.md](AUDIT.md) | Implementation provenance and clean-room rewrites |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and current changes |
+| [BIBLIOGRAPHY.md](BIBLIOGRAPHY.md) | BibTeX references and local paper inventory |
+
+The sibling [`entropy`](https://github.com/darrelllong/entropy) repository uses
+this crate for cipher-based generators and adds non-cryptographic generators,
+OS entropy access, and NIST SP 800-22, DIEHARD, and DIEHARDER statistical batteries.
+
 
 ## HOWTO
+
+The fixed keys, seeds, nonces, and small public-key examples below are test
+fixtures. Applications must supply fresh entropy and use the parameter sizes
+and nonce rules required by their protocol.
 
 ### Keys, IVs, nonces, and counters
 
@@ -273,7 +271,8 @@ The mode layer implements:
 - SP 800-38A: ECB, CBC, CFB (full-block), CFB8, OFB, CTR
 - SP 800-38B: CMAC
 - SP 800-38C: CCM
-- SP 800-38D: GCM, GMAC (`Gcm`/`Gmac` constant-time, `GcmVt`/`GmacVt` variable-time)
+- SP 800-38D: GCM, GMAC (`Gcm`/`Gmac` use masked GHASH;
+  `GcmVt`/`GmacVt` use variable-time GHASH)
 - SP 800-38E: XTS (for 128-bit block ciphers)
 - SP 800-38F / RFC 3394: AES Key Wrap (`AesKeyWrap`, no padding)
 - RFC 5297: SIV
@@ -322,11 +321,9 @@ The crate root exports:
 SHA-1 / SHA-2 / SHA-3 expose fixed-output hashes, and SHAKE exposes
 extendable-output functions:
 
-For keyed integrity, do not treat raw MD5, RIPEMD-160, SHA-1 or SHA-2 digests
-as MACs. Those Merkle-Damgard hashes have the usual length-extension caveat
-(a digest of a secret-prefixed message extends to a digest of a longer one
-without the secret); use `Hmac<H>` instead, or prefer SHA-3 / SHAKE when
-sponge-based hashing is a better fit.
+For keyed integrity, use a MAC such as `Hmac<H>`. A raw digest is not a MAC;
+in particular, a secret-prefixed Merkle-Damgard hash can allow length extension.
+SHAKE provides variable-length hash output, not a standalone authentication API.
 
 ```rust
 use cryptography::{Digest, Hmac, Sha256, Sha3_256, Shake128};
@@ -357,7 +354,8 @@ drbg.fill_bytes(&mut out);
 
 ### Fast vs `Ct` variants
 
-For AES, CAST-128, DES, Twofish, Magma, Grasshopper, SM4, SNOW 3G, and ZUC,
+For AES, Camellia, CAST-128, DES/Triple-DES, Twofish, SEED, PRESENT,
+Magma, Grasshopper, SM4, SNOW 3G, and ZUC,
 the default type is the fast software implementation and the `Ct` type is the
 separate constant-time software path.
 
@@ -371,7 +369,10 @@ Use the `Ct` path when:
 - you need a software-only constant-time implementation
 - you are willing to pay the throughput penalty documented in `ANALYSIS.md`
 
-The `Ct` types are distinct on purpose; the API makes the tradeoff explicit.
+These `Ct` types are distinct from their table-driven counterparts. Serpent
+is an exception: its `Ct` names alias the same bitsliced implementation.
+Construction names alone do not establish a timing guarantee; see the
+[operation-specific policy](#timing-and-secret-handling).
 
 ### Memory wiping
 
@@ -399,9 +400,8 @@ features, so any build that includes this crate wipes every rump value.
 
 ## Building
 
-The multiprecision dependency, `rust-mp` (library `rump`), is taken from a
-sibling checkout until its 0.3 release is on crates.io, so clone both side by
-side:
+Rust **1.87 or newer** is required. The manifest currently uses `rust-mp` 0.4.0
+from `../rump`, so keep the two checkouts side by side:
 
 ```text
 git clone https://github.com/darrelllong/cryptography
@@ -410,96 +410,125 @@ cd cryptography
 cargo build
 ```
 
-This crate tracks the latest rump: CI checks out rump's `main`, so keep
-`../rump` on `main` as well.
+CI checks out rump's `main`; keep the sibling checkout current when updating
+this repository. Use `cryptography` in Rust imports even though the package is
+named `cryptography-rs`.
 
-`SPECIFICATIONS.md` lists, for every algorithm, the document it is written
-from, where its known answers come from, and which tests refuse malformed
-input.
+There are no default features. Optional features are:
+
+| Feature | Effect |
+|---|---|
+| `arm-sha3` | Runtime-detected aarch64 FEAT_SHA3 Keccak, with the portable path retained as fallback |
+| `ct_profile` | Instrumentation and exported measurements for constant-time ANF helper costs |
+
+```text
+cargo build --release --features arm-sha3
+cargo doc --no-deps
+```
+
+The experimental crates under `fast/`, fuzz targets under `fuzz/`, and comparative
+benchmarks under `benchmarks/` have separate manifests and dependencies.
 
 ## How To Verify Correctness
 
-Run the full suite:
+Run the ordinary suite, then the release suite with both optional features:
 
 ```text
 cargo test
+cargo test --release --all-features
 ```
 
-Run one family:
+Tests live both beside their implementations and in [`tests/`](tests/).
+They include known-answer vectors, fast/`Ct` equivalence, standard wire formats,
+malformed inputs, secret wiping, and OpenSSL interoperability. Release builds
+replay larger PQ vector sets than the default debug tests. Some expensive
+checks, including the RFC 7748 million-iteration vectors, are explicitly ignored.
+
+Run selected families, including their ignored full-vector replays:
 
 ```text
-cargo test aes::tests
-cargo test cast128::tests
-cargo test camellia::tests
-cargo test des::tests
-cargo test grasshopper::tests
-cargo test magma::tests
-cargo test present::tests
-cargo test serpent::tests
-cargo test seed::tests
-cargo test chacha20::tests
-cargo test simon::tests
-cargo test sm4::tests
-cargo test speck::tests
-cargo test twofish::tests
-cargo test salsa20::tests
-cargo test snow3g::tests
-cargo test zuc::tests
-cargo test public_key::
+cargo test --release --lib public_key::hqc -- --include-ignored
+cargo test --release --lib public_key::uov -- --include-ignored
+cargo test --release --lib ntru -- --include-ignored
+cargo test --release --lib rfc7748_section5_2_iter_1m -- --ignored
 ```
 
-Coverage is in-module, not in separate test scripts. Each cipher family ships
-its own known-answer vectors and fast-vs-`Ct` equivalence tests where both
-paths exist.
+`CRYPTOGRAPHY_OPENSSL_REQUIRED=1 cargo test` makes unavailable OpenSSL
+cross-checks fail instead of skip; use an OpenSSL 3 installation with the
+algorithms/providers the tests require. CI runs those checks on Linux and macOS.
 
-The public-key tests cover raw arithmetic vectors, wrapper round-trips, RSA
-OAEP/PSS behavior, DSA signing and verification, key serialization, and
-OpenSSL interoperability checks where real standards exist.
-
-The generic mode layer is covered in-module too:
+README and manual Rust examples are doctests:
 
 ```text
-cargo test modes::tests
+cargo test --doc
+cargo fmt --all -- --check
+cargo clippy --all-features --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 ```
+
+Inspect emitted code for the recorded timing claims:
+
+```text
+bash scripts/ct_codegen.sh
+bash scripts/ct_codegen.sh x86_64-unknown-linux-gnu
+bash scripts/ct_codegen.sh aarch64-unknown-linux-gnu
+```
+
+Install the Rust standard library for a cross target before requesting it.
+The script extracts fresh assembly, follows claim-specific callees, and flags
+unclassified branch counts above the reviewed budgets. Passing a budget does
+not prove constant time; the [timing policy](#timing-and-secret-handling) and
+per-operation exceptions still apply. The separate
+[`scripts/ct_timing`](scripts/ct_timing/) harness records statistical experiments,
+and [`fuzz/`](fuzz/) contains the fuzz targets.
+
+[SPECIFICATIONS.md](SPECIFICATIONS.md) records vector sources and negative-test
+coverage. [AUDIT.md](AUDIT.md) and [`review/`](review/) preserve provenance and
+review evidence.
 
 ## How To Benchmark
 
-All publication-facing benchmarks use [pilot-bench](https://github.com/darrelllong/pilot-bench).
-
-Build the Pilot workload binaries:
-
-```text
-cargo build --release --bin pilot_cipher --bin pilot_pk
-```
-
-Run symmetric throughput:
+Publication-facing measurements use [Pilot](https://github.com/darrelllong/pilot-bench).
+Build all three workloads:
 
 ```text
+cargo build --release --bin pilot_cipher --bin pilot_hash --bin pilot_pk
 bash scripts/bench_all.sh
-```
-
-Run public-key latency:
-
-```text
+bash scripts/bench_all_hash.sh
 bash scripts/bench_all_pk_full.sh
 ```
 
-Optional tuning knobs:
+The public-key sweep includes ML-KEM, ML-DSA, NTRU, UOV, and HQC. To run one
+HQC operation directly:
 
 ```text
-PILOT_PRESET=quick|normal|strict
-PILOT_CIPHER_BYTES=262144   # bytes per pilot_cipher invocation
-PILOT_PK_ITERS_PERCENT=25   # scales per-invocation loop counts in pilot_pk
+~/pilot-bench/build/cli/bench run_program --preset quick \
+  --pi "hqc_1_decaps,ms/op,0,0,1" \
+  -- ./target/release/pilot_pk hqc_1_decaps
 ```
 
-Pilot controls repetition and stop criteria from observed variance, so slow
-operations (for example `sm4` / `sm4ct`) no longer rely on hand-picked loop
-counts.
+The sweep scripts accept these settings:
+
+| Variable | Purpose / default |
+|---|---|
+| `PILOT_BENCH_CLI` | Pilot executable; defaults to `~/pilot-bench/build/cli/bench` |
+| `PILOT_PRESET` | `quick` by default; also accepts `normal` or `strict` |
+| `PILOT_SESSION_LIMIT` | Per-case limit, 600 seconds by default |
+| `PILOT_CONFIDENCE_LEVEL` | Optional override for the preset's confidence level |
+| `PILOT_CIPHER_BYTES`, `PILOT_HASH_BYTES` | Bytes per workload invocation; 262144 by default |
+| `PILOT_PK_ITERS_PERCENT` | Public-key batch scaling; 25 by default in the sweep scripts |
+
+Tables report the mean and **full confidence-interval width**, not a half-width.
+Pilot chooses repetitions and stopping points from the measurements.
+[BENCHMARKING.md](BENCHMARKING.md) explains the conventions; the
+[HQC run of November 30, 2026](bench/hqc-2026-11-30/README.md) preserves the
+reviewed source revision, host, settings, and raw results.
 
 ## Public-Key How To
 
-The variable-time public-key module is intentionally explicit under
-`cryptography::vt` and exposes three layers:
+The `cryptography::vt` namespace exposes arithmetic, typed operations, and
+serialization. Timing properties are documented [above](#timing-and-secret-handling);
+not every scheme has every wrapper:
 
 - core arithmetic primitives: `Rsa`, `Dsa`, `Cocks`, `ElGamal`, `Rabin`, `Paillier`, `SchmidtSamoa`
 - shared arithmetic support (re-exported from [rump](https://github.com/darrelllong/rump)): `BigUint`, `BigInt`, `MontgomeryContext`
@@ -507,9 +536,9 @@ The variable-time public-key module is intentionally explicit under
   - `RsaOaep<H>` and `RsaPss<H>` for standards-based RSA encryption/signatures
   - standard key externalization via SPKI and PKCS #8 in DER or PEM for RSA, EC (ECDSA, ECDH, ECIES), DSA, DH, X25519, X448, Ed25519, ML-KEM and ML-DSA, plus PKCS #1 for RSA and SEC 1 for EC
   - crate-defined DER/PEM/XML key externalization for the non-RSA schemes, including `Dsa`, which stays their default
-  - byte-to-byte encrypt/decrypt helpers for all implemented encryption-capable schemes
-  - byte-to-byte sign/verify helpers for signature-capable schemes (`Dsa`, `RsaPss<H>`)
-  - built-in key generation for all implemented public-key schemes
+  - byte-oriented message wrappers where the scheme supports them; KEMs return
+    shared secrets and key-agreement APIs return shared values
+  - signature APIs and built-in key generation, with scheme-specific parameters
   - Paillier helper operations: ciphertext addition and rerandomization
 
 Generate an RSA key pair from a CSPRNG:
@@ -705,9 +734,8 @@ let plaintext = private.decrypt_bytes(&ciphertext).expect("valid ciphertext");
 assert_eq!(plaintext, b"hi");
 ```
 
-The other schemes follow the same pattern: the arithmetic primitive stays
-available, and the usable layer exposes byte-to-byte helpers. `Paillier` also
-keeps its homomorphic operations visible:
+The arithmetic primitives remain available alongside their wrappers.
+`Paillier` exposes its homomorphic operations directly:
 
 ```rust
 use cryptography::vt::{BigUint, Paillier};
@@ -745,14 +773,11 @@ let plaintext = private.decrypt_bytes(&ciphertext).expect("valid ciphertext");
 assert_eq!(plaintext, b"\x2A");
 ```
 
-The same byte-oriented APIs work directly on file contents: read the file into
-a byte buffer, call `encrypt_bytes` / `decrypt_bytes`, and write the returned
-buffer back out. `RSA` is the only encryption scheme here with RFC/NIST
-message formatting; the other public-key encryption schemes use explicit
-crate-defined wrappers and serialization, which is documented in
-[ASYMMETRIC.md](ASYMMETRIC.md). `DSA` and `ECDSA` already follow their
-published signature standards directly rather than adding a second padding
-layer on top.
+Byte serialization does not turn a raw public-key primitive into authenticated
+message encryption. RSA-OAEP has a key-size-dependent message bound, while
+Paillier and ElGamal retain their algebraic message spaces. `Hpke` provides
+RFC 9180 authenticated-encryption contexts and single-shot `seal` / `open` APIs;
+[ASYMMETRIC.md](ASYMMETRIC.md) documents its suites and the other wrappers.
 
 To run one public-key operation directly under Pilot:
 
@@ -762,17 +787,47 @@ To run one public-key operation directly under Pilot:
   -- ./target/release/pilot_pk rsa_sign_2048
 ```
 
-Production note:
-- The standards-backed RSA wrappers (`OAEP`, `PSS`, and standard key
-  formats) are the intended path for modern use in this crate.
-- The historical schemes and the exposed raw primitives are included as
-  specialized primitives. Treat them as specialized tools, not as the
-  default choice for new deployments.
+### HQC key encapsulation
+
+A KEM establishes a shared secret; it does not encrypt application plaintext.
+HQC's decapsulation uses implicit rejection: `Some` is not an authentication
+result. A protocol must use the derived key in its authenticated construction.
+
+```rust
+use cryptography::vt::{Hqc, HqcParameterSet};
+use cryptography::CtrDrbgAes256Ct;
+
+let mut rng = CtrDrbgAes256Ct::new(&[0x42; 48]); // test seed only
+let (public, private) = Hqc::keygen(HqcParameterSet::Hqc1, &mut rng);
+let (ciphertext, sender_secret) = Hqc::encaps(&public, &mut rng);
+let receiver_secret = Hqc::decaps(&private, &ciphertext).expect("same parameter set");
+assert_eq!(sender_secret, receiver_secret);
+```
+
+### UOV signatures
+
+All three key forms represent the same scheme; the compact forms trade stored
+key material for expansion work. Compressed-key verification streams public
+coefficients instead of constructing the whole expanded public key.
+
+```rust
+use cryptography::vt::{Uov, UovParameterSet, UovVariant};
+use cryptography::CtrDrbgAes256Ct;
+
+let mut rng = CtrDrbgAes256Ct::new(&[0x43; 48]); // test seed only
+let (public, private) = Uov::keygen(UovParameterSet::UovIs, UovVariant::PkcSkc, &mut rng);
+let signature = Uov::sign(&private, b"message", &mut rng).expect("invertible system");
+assert!(Uov::verify(&public, b"message", &signature));
+```
+
+[POSTQUANTUM.md](POSTQUANTUM.md) covers the other parameter sets and the
+ML-KEM, ML-DSA, and NTRU APIs.
 
 ## Design Notes
 
-- The core ciphers, hashes, modes, CSPRNG, and public-key arithmetic are
-  written in safe, portable Rust without architecture intrinsics.
+- The default library uses portable Rust. Shared helpers cover small binary
+  fields, hash buffering, curve arithmetic, wire encodings, and stream buffering;
+  scheme-specific reductions and numerical specializations remain explicit.
 - Two narrow, deliberate exceptions to the "no `unsafe`" rule:
   - `crate::ct::zeroize_slice` uses `ptr::write_volatile` so the compiler
     cannot elide key-clearing writes.
@@ -784,726 +839,18 @@ Production note:
 - Optional alternative kernels (Apple Silicon and x86 "go-fast") live under
   `fast/` outside the main library tree.
 - No heap allocation inside block encrypt/decrypt paths.
-- Benchmark and test coverage are tracked in [ANALYSIS.md](ANALYSIS.md).
+- Specifications and tests are mapped in [SPECIFICATIONS.md](SPECIFICATIONS.md);
+  measurement conventions are in [BENCHMARKING.md](BENCHMARKING.md).
 - Reference PDFs used during implementation live in `pubs/`.
 
 ## Local PDFs
 
-The `pubs/` directory carries one or more local PDFs for every cipher
-family and supporting primitive covered in this repository:
-
-- AES: `fips197.pdf`, `boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf`
-- CAST-128 / CAST5: `rfc2144-cast128.pdf`
-- Camellia: `camellia-specification.pdf`
-- DES / 3DES: `fips46-3.pdf`, `nist-sp-800-67r2.pdf`
-- PRESENT: `present-ches2007.pdf`
-- Serpent: `serpent.pdf`
-- Twofish: `twofish-paper.pdf`
-- SEED: `rfc4009-seed-algorithm.pdf`, `rfc4196-seed-ipsec.pdf`
-- SHA-1 / SHA-2: `fips180-4.pdf`
-- SHA-3 / SHAKE: `fips202.pdf`
-- HMAC: `fips198-1.pdf`
-- DRBGs: `sp800-90a-r1.pdf`
-- Entropy engineering and failure analysis: `hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf`
-- Bigint arithmetic kernels (implemented in the sibling [rump](https://github.com/darrelllong/rump) crate): `comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf`, `karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf`
-- Public-key primitives and RSA standards: `cocks-1973-note-on-non-secret-encryption.pdf`, `rsa-1978.pdf`, `elgamal-1985.pdf`, `rabin-1979-digitalized-signatures-and-public-key-functions.pdf`, `paillier-1999.pdf`, `schmidt-samoa.pdf`, `rfc8017-pkcs1-v2_2.pdf`, `sp800-56b-r2.pdf`, `fips186-5.pdf`
-- Post-quantum standards: `fips203-ml-kem.pdf`, `fips204-ml-dsa.pdf`
-- HQC: `hqc-specification-v5.1.pdf`
-- UOV: `uov-round3-specification.pdf`, `kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf`, `kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf`, `beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf`
-- Hash standards/papers: `rfc1321-md5.pdf`, `ripemd-160-a-strengthened-version-of-ripemd.pdf`, `fips180-4.pdf`, `fips202.pdf`
-- Modes of operation: `sp800-38a.pdf`, `sp800-38b.pdf`, `sp800-38c.pdf`, `sp800-38d.pdf`, `sp800-38e.pdf`, `sp800-38f.pdf`, `rfc3394-aes-key-wrap.pdf`, `rfc5297-siv.pdf`, `rfc7253-ocb.pdf`, `rfc8452-aes-gcm-siv.pdf`
-- SIMON / SPECK: `simon_speck_2013.pdf`
-- Grasshopper: `rfc7801-kuznyechik.pdf`
-- Magma: `rfc8891-magma.pdf`
-- SM4: `sm4-linear-cryptanalysis-2024.pdf` (the official GM/T host is not reachable from this sandbox, so the checked-in local PDF is a public SM4-family paper)
-- ChaCha20 / XChaCha20: `chacha-20080128.pdf`, `rfc8439-chacha20-poly1305.pdf`, `draft-irtf-cfrg-xchacha-03.pdf`
-- Salsa20: `salsafamily-20071225.pdf`
-- Rabbit: `rfc4503-rabbit.pdf`
-- SNOW 3G: `ts-135216-snow3g.pdf`
-- ZUC-128: `ts-135222-zuc.pdf`
+The local paper inventory is in [BIBLIOGRAPHY.md](BIBLIOGRAPHY.md#local-copies);
+the files are under [`pubs/`](pubs/).
 
 ## References
 
-Local copies of implementation-specific papers live in `pubs/`. The
-Boyar-Peralta AES S-box circuit paper is stored at
-`pubs/boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf`.
-
-```bibtex
-@misc{simon-speck-2013,
-  author       = {Ray Beaulieu and Douglas Shors and Jason Smith and
-                  Stefan Treatman-Clark and Bryan Weeks and Louis Wingers},
-  title        = {The {SIMON} and {SPECK} Families of Lightweight Block Ciphers},
-  howpublished = {{IACR} Cryptology ePrint Archive, Report 2013/404},
-  year         = {2013},
-  url          = {https://eprint.iacr.org/2013/404},
-}
-
-@techreport{fips197,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Advanced Encryption Standard ({AES})},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 197},
-  year        = {2001},
-  month       = nov,
-  url         = {https://csrc.nist.gov/publications/detail/fips/197/final},
-}
-
-@techreport{fips202,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {{SHA}-3 Standard: Permutation-Based Hash and Extendable-Output Functions},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 202},
-  year        = {2015},
-  month       = aug,
-  url         = {https://csrc.nist.gov/pubs/fips/202/final},
-}
-
-@techreport{fips180-4,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Secure Hash Standard ({SHS})},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 180-4},
-  year        = {2015},
-  month       = aug,
-  url         = {https://csrc.nist.gov/pubs/fips/180-4/upd1/final},
-}
-
-@techreport{rfc1321,
-  author      = {R. Rivest},
-  title       = {The {MD5} Message-Digest Algorithm},
-  type        = {{RFC}},
-  number      = {1321},
-  institution = {IETF},
-  year        = {1992},
-  month       = apr,
-  doi         = {10.17487/RFC1321},
-  url         = {https://www.rfc-editor.org/rfc/rfc1321},
-  note        = {Local copy: pubs/rfc1321-md5.pdf},
-}
-
-@inproceedings{dobbertin-bosselaers-preneel-1996-ripemd160,
-  author    = {Hans Dobbertin and Antoon Bosselaers and Bart Preneel},
-  title     = {{RIPEMD}-160: A Strengthened Version of {RIPEMD}},
-  booktitle = {Fast Software Encryption},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {1039},
-  pages     = {71--82},
-  year      = {1996},
-  publisher = {Springer},
-  doi       = {10.1007/3-540-60865-6_46},
-  url       = {https://link.springer.com/chapter/10.1007/3-540-60865-6_46},
-  note      = {Local copy: pubs/ripemd-160-a-strengthened-version-of-ripemd.pdf},
-}
-
-@techreport{fips198-1,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {The Keyed-Hash Message Authentication Code ({HMAC})},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 198-1},
-  year        = {2008},
-  month       = jul,
-  url         = {https://csrc.nist.gov/pubs/fips/198-1/final},
-}
-
-@techreport{fips186-5,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Digital Signature Standard ({DSS})},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 186-5},
-  year        = {2023},
-  month       = feb,
-  url         = {https://csrc.nist.gov/pubs/fips/186-5/final},
-}
-
-@misc{sp800-90a-r1,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Random Number Generation Using Deterministic Random Bit Generators},
-  howpublished = {Special Publication 800-90A Revision 1},
-  year         = {2015},
-  month        = jun,
-  url          = {https://csrc.nist.gov/pubs/sp/800/90/a/r1/final},
-}
-
-@phdthesis{hughes-2022-badrandom,
-  author = {James P. Hughes},
-  title  = {{BADRANDOM: The Effect and Mitigations for Low Entropy Random Numbers in TLS}},
-  school = {University of California, Santa Cruz},
-  year   = {2022},
-  month  = feb,
-  note   = {Local copy: pubs/hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf},
-}
-
-@misc{sp800-56b-r2,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Pair-Wise Key-Establishment Using Integer Factorization Cryptography},
-  howpublished = {Special Publication 800-56B Revision 2},
-  year         = {2019},
-  month        = mar,
-  url          = {https://csrc.nist.gov/pubs/sp/800/56/b/r2/final},
-}
-
-@article{cocks-1973,
-  author  = {Clifford Cocks},
-  title   = {A Note on Non-Secret Encryption},
-  journal = {{CESG} Research Memorandum},
-  year    = {1973},
-}
-
-@article{rsa-1978,
-  author  = {Ronald L. Rivest and Adi Shamir and Leonard Adleman},
-  title   = {A Method for Obtaining Digital Signatures and Public-Key Cryptosystems},
-  journal = {Communications of the ACM},
-  volume  = {21},
-  number  = {2},
-  pages   = {120--126},
-  year    = {1978},
-  doi     = {10.1145/359340.359342},
-}
-
-@misc{rfc8017,
-  author       = {K. Moriarty and B. Kaliski and J. Jonsson and A. Rusch},
-  title        = {{PKCS} \#1: RSA Cryptography Specifications Version 2.2},
-  howpublished = {RFC 8017},
-  year         = {2016},
-  month        = nov,
-  doi          = {10.17487/RFC8017},
-  url          = {https://www.rfc-editor.org/rfc/rfc8017},
-}
-
-@article{elgamal-1985,
-  author  = {Taher ElGamal},
-  title   = {A Public Key Cryptosystem and a Signature Scheme Based on Discrete Logarithms},
-  journal = {{IEEE} Transactions on Information Theory},
-  volume  = {31},
-  number  = {4},
-  pages   = {469--472},
-  year    = {1985},
-  doi     = {10.1109/TIT.1985.1057074},
-}
-
-@article{rabin-1979,
-  author  = {Michael O. Rabin},
-  title   = {Digitalized Signatures and Public-Key Functions as Intractable as Factorization},
-  journal = {MIT Laboratory for Computer Science Technical Report},
-  number  = {MIT/LCS/TR-212},
-  year    = {1979},
-}
-
-@inproceedings{paillier-1999,
-  author    = {Pascal Paillier},
-  title     = {Public-Key Cryptosystems Based on Composite Degree Residuosity Classes},
-  booktitle = {Advances in Cryptology --- EUROCRYPT '99},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {1592},
-  pages     = {223--238},
-  year      = {1999},
-  publisher = {Springer},
-  doi       = {10.1007/3-540-48910-X_16},
-}
-
-@inproceedings{schmidt-samoa-2005,
-  author    = {Katja Schmidt-Samoa},
-  title     = {A New Rabin-Type Trapdoor Permutation Equivalent to Factoring},
-  booktitle = {Electronic Notes in Theoretical Computer Science},
-  volume    = {157},
-  pages     = {79--94},
-  year      = {2006},
-  publisher = {Elsevier},
-  doi       = {10.1016/j.entcs.2005.11.052},
-}
-
-@article{comba-1990,
-  author  = {Paul G. Comba},
-  title   = {Exponentiation Cryptosystems on the {IBM} {PC}},
-  journal = {{IBM} Systems Journal},
-  volume  = {29},
-  number  = {4},
-  pages   = {526--538},
-  year    = {1990},
-}
-
-@article{karatsuba-ofman-1963,
-  author  = {Anatolii A. Karatsuba and Yuri Ofman},
-  title   = {Multiplication of Multidigit Numbers on Automata},
-  journal = {Soviet Physics Doklady},
-  volume  = {7},
-  pages   = {595--596},
-  year    = {1963},
-  note    = {English translation of Doklady Akademii Nauk SSSR 145(2):293--294 (1962)},
-}
-
-@misc{sp800-38a,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: Methods and Techniques},
-  howpublished = {Special Publication 800-38A},
-  year         = {2001},
-  month        = dec,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/a/final},
-}
-
-@misc{sp800-38b,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: The {CMAC} Mode for Authentication},
-  howpublished = {Special Publication 800-38B},
-  year         = {2005},
-  month        = may,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/b/final},
-}
-
-@misc{sp800-38c,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: The {CCM} Mode for Authentication and Confidentiality},
-  howpublished = {Special Publication 800-38C},
-  year         = {2004},
-  month        = may,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/c/final},
-  note         = {Local copy: pubs/sp800-38c.pdf},
-}
-
-@misc{sp800-38d,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode ({GCM}) and {GMAC}},
-  howpublished = {Special Publication 800-38D},
-  year         = {2007},
-  month        = nov,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/d/final},
-}
-
-@misc{sp800-38e,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: The {XTS}-{AES} Mode for Confidentiality on Storage Devices},
-  howpublished = {Special Publication 800-38E},
-  year         = {2010},
-  month        = jan,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/e/final},
-}
-
-@misc{sp800-38f,
-  author       = {{National Institute of Standards and Technology}},
-  title        = {Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping},
-  howpublished = {Special Publication 800-38F},
-  year         = {2012},
-  month        = dec,
-  url          = {https://csrc.nist.gov/pubs/sp/800/38/f/final},
-}
-
-@techreport{rfc3394,
-  author      = {J. Schaad and R. Housley},
-  title       = {Advanced Encryption Standard ({AES}) Key Wrap Algorithm},
-  type        = {{RFC}},
-  number      = {3394},
-  institution = {IETF},
-  year        = {2002},
-  month       = sep,
-  doi         = {10.17487/RFC3394},
-  url         = {https://www.rfc-editor.org/rfc/rfc3394},
-  note        = {Local copy: pubs/rfc3394-aes-key-wrap.pdf},
-}
-
-@techreport{rfc5297,
-  author      = {P. Rogaway and T. Shrimpton},
-  title       = {Synthetic Initialization Vector ({SIV}) Authenticated Encryption Using the Advanced Encryption Standard ({AES})},
-  type        = {{RFC}},
-  number      = {5297},
-  institution = {IETF},
-  year        = {2008},
-  month       = oct,
-  doi         = {10.17487/RFC5297},
-  url         = {https://www.rfc-editor.org/rfc/rfc5297},
-  note        = {Local copy: pubs/rfc5297-siv.pdf},
-}
-
-@techreport{rfc7253,
-  author      = {T. Krovetz and P. Rogaway},
-  title       = {The {OCB} Authenticated-Encryption Algorithm},
-  type        = {{RFC}},
-  number      = {7253},
-  institution = {IETF},
-  year        = {2014},
-  month       = may,
-  doi         = {10.17487/RFC7253},
-  url         = {https://www.rfc-editor.org/rfc/rfc7253},
-  note        = {Local copy: pubs/rfc7253-ocb.pdf},
-}
-
-@techreport{rfc8452,
-  author      = {S. Gueron and A. Langley and Y. Lindell},
-  title       = {{AES}-{GCM}-{SIV}: Nonce Misuse-Resistant Authenticated Encryption},
-  type        = {{RFC}},
-  number      = {8452},
-  institution = {IETF},
-  year        = {2019},
-  month       = apr,
-  url         = {https://www.rfc-editor.org/rfc/rfc8452},
-}
-
-@misc{boyar-peralta-2011,
-  author       = {Joan Boyar and Ren{\'e} Peralta},
-  title        = {A depth-16 circuit for the {AES} {S}-box},
-  howpublished = {{IACR} Cryptology ePrint Archive, Report 2011/332},
-  year         = {2011},
-  url          = {https://eprint.iacr.org/2011/332},
-}
-
-@techreport{fips46-3,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Data Encryption Standard ({DES})},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 46-3},
-  year        = {1999},
-  month       = oct,
-  url         = {https://csrc.nist.gov/publications/detail/fips/46/3/archive/1999-10-25},
-}
-
-@techreport{rfc2144,
-  author      = {C. Adams},
-  title       = {The CAST-128 Encryption Algorithm},
-  type        = {{RFC}},
-  number      = {2144},
-  institution = {IETF},
-  year        = {1997},
-  month       = may,
-  url         = {https://www.rfc-editor.org/rfc/rfc2144},
-}
-
-@inproceedings{anderson-biham-knudsen-1998-serpent,
-  author    = {Ross Anderson and Eli Biham and Lars Knudsen},
-  title     = {Serpent: A Proposal for the Advanced Encryption Standard},
-  booktitle = {Fast Software Encryption --- FSE 1998},
-  editor    = {Alfred J. Menezes},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {1372},
-  pages     = {222--238},
-  publisher = {Springer},
-  year      = {1998},
-  doi       = {10.1007/3-540-69710-1_15},
-  url       = {https://www.cl.cam.ac.uk/archive/rja14/Papers/serpent.pdf},
-}
-
-@misc{twofish-1998,
-  author       = {Bruce Schneier and John Kelsey and Doug Whiting and
-                  David Wagner and Chris Hall and Niels Ferguson},
-  title        = {Twofish: A 128-Bit Block Cipher},
-  howpublished = {AES submission / design paper},
-  year         = {1998},
-  url          = {https://www.schneier.com/wp-content/uploads/2016/02/paper-twofish-paper.pdf},
-}
-
-@misc{camellia-spec,
-  author       = {Kazumaro Aoki and Takeshi Ichikawa and Masayuki Kanda and
-                  Mitsuru Matsui and Shiho Moriai and Junko Nakajima and
-                  Toshio Tokita},
-  title        = {Specification of Camellia, a 128-bit Block Cipher},
-  howpublished = {CRYPTREC submission / algorithm specification},
-  year         = {2001},
-  url          = {https://www.cryptrec.go.jp/en/cryptrec_03_spec_cypherlist_files/PDF/06_01espec.pdf},
-}
-
-@techreport{rfc3713,
-  author      = {Mitsuru Matsui and Junko Nakajima and Shiho Moriai},
-  title       = {A Description of the Camellia Encryption Algorithm},
-  type        = {{RFC}},
-  number      = {3713},
-  institution = {IETF},
-  year        = {2004},
-  month       = apr,
-  url         = {https://www.rfc-editor.org/rfc/rfc3713},
-}
-
-@techreport{rfc4312,
-  author      = {K. Seo and S. Kent},
-  title       = {Camellia Encryption Algorithm Use with IPsec},
-  type        = {{RFC}},
-  number      = {4312},
-  institution = {IETF},
-  year        = {2005},
-  month       = dec,
-  url         = {https://www.rfc-editor.org/rfc/rfc4312},
-}
-
-@techreport{rfc4009,
-  author      = {Jongwook Park and Sungjae Lee and Jeeyeon Kim and Jaeil Lee},
-  title       = {The {SEED} Encryption Algorithm},
-  type        = {{RFC}},
-  number      = {4009},
-  institution = {IETF},
-  year        = {2005},
-  month       = feb,
-  url         = {https://www.rfc-editor.org/rfc/rfc4009},
-}
-
-@techreport{rfc4196,
-  author      = {Hyangjin Lee and Jaeho Yoon and Seoklae Lee and Jaeil Lee},
-  title       = {The {SEED} Cipher Algorithm and Its Use with {IPsec}},
-  type        = {{RFC}},
-  number      = {4196},
-  institution = {IETF},
-  year        = {2005},
-  month       = oct,
-  url         = {https://www.rfc-editor.org/rfc/rfc4196},
-}
-
-@techreport{sp800-67r2,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Recommendation for the Triple Data Encryption Algorithm
-                 ({TDEA}) Block Cipher},
-  institution = {National Institute of Standards and Technology},
-  type        = {{NIST Special Publication}},
-  number      = {800-67 Revision 2},
-  year        = {2017},
-  month       = nov,
-  url         = {https://csrc.nist.gov/publications/detail/sp/800-67/rev-2/final},
-}
-
-@book{daemen-rijmen-2002,
-  author    = {Joan Daemen and Vincent Rijmen},
-  title     = {The Design of {Rijndael}: {AES} --- The Advanced Encryption Standard},
-  publisher = {Springer},
-  year      = {2002},
-  isbn      = {978-3-540-42580-9},
-}
-
-@techreport{rfc7801,
-  author      = {V. Dolmatov},
-  title       = {GOST R 34.12-2015: Block Cipher ``Grasshopper''},
-  type        = {{RFC}},
-  number      = {7801},
-  institution = {IETF},
-  year        = {2016},
-  month       = mar,
-  url         = {https://www.rfc-editor.org/rfc/rfc7801},
-}
-
-@techreport{rfc8891,
-  author      = {V. Dolmatov and A. Degtyarev},
-  title       = {GOST R 34.12-2015: Block Cipher ``Magma''},
-  type        = {{RFC}},
-  number      = {8891},
-  institution = {IETF},
-  year        = {2020},
-  month       = sep,
-  url         = {https://www.rfc-editor.org/rfc/rfc8891},
-}
-
-@inproceedings{bogdanov-2007-present,
-  author    = {Andrey Bogdanov and Lars R. Knudsen and Gregor Leander and
-               Christof Paar and Axel Poschmann and Matthew J. B. Robshaw and
-               Yannick Seurin and Charlotte Vikkelsoe},
-  title     = {{PRESENT}: An Ultra-Lightweight Block Cipher},
-  booktitle = {Cryptographic Hardware and Embedded Systems --- {CHES} 2007},
-  year      = {2007},
-  pages     = {450--466},
-  publisher = {Springer},
-  url       = {https://crypto.orange-labs.fr/papers/ches2007-450.pdf},
-}
-
-@techreport{gm-t-0002-2012,
-  author      = {{State Cryptography Administration of the People's Republic of China}},
-  title       = {{SM4} Block Cipher Algorithm},
-  institution = {{State Cryptography Administration of the People's Republic of China}},
-  type        = {{GM/T}},
-  number      = {0002-2012},
-  year        = {2012},
-  month       = mar,
-  url         = {https://www.gmbz.org.cn/upload/2025-01-23/1737625646289030731.pdf},
-  note        = {English translation of the Chinese standard},
-}
-
-@article{liu-2024-sm4-linear,
-  author  = {Qi Liu and others},
-  title   = {Linear Cryptanalysis of {SM4} based on Correlation of Binary Masks},
-  journal = {Highlights in Science, Engineering and Technology},
-  volume  = {83},
-  pages   = {17--22},
-  year    = {2024},
-  url     = {https://zenodo.org/records/10867006/files/_3_219_17-22_Liu.pdf?download=1},
-}
-
-@techreport{etsi-sage-zuc-v16,
-  author      = {{ETSI SAGE}},
-  title       = {Specification of the 3GPP Confidentiality and Integrity Algorithms
-                 128-{EEA3} \& 128-{EIA3}; Document 2: {ZUC} Specification},
-  institution = {{European Telecommunications Standards Institute}},
-  type        = {Specification},
-  version     = {1.6},
-  year        = {2011},
-  note        = {Referenced by 3GPP TS 35.222 / ETSI TS 135 222},
-  url         = {https://www.etsi.org/deliver/etsi_ts/135200_135299/135222/16.00.00_60/ts_135222v160000p.pdf},
-}
-
-@incollection{salsafamily-2007,
-  author    = {Daniel J. Bernstein},
-  title     = {The {Salsa20} family of stream ciphers},
-  booktitle = {New Stream Cipher Designs},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {4986},
-  pages     = {84--97},
-  publisher = {Springer},
-  year      = {2008},
-  note      = {Author's specification PDF dated 2007-12-25},
-  url       = {https://cr.yp.to/snuffle/salsafamily-20071225.pdf},
-}
-
-@techreport{rfc4503,
-  author      = {M. Boesgaard and M. Vesterager and T. Pedersen and J. Christiansen},
-  title       = {The {Rabbit} Cipher Algorithm},
-  type        = {{RFC}},
-  number      = {4503},
-  institution = {IETF},
-  year        = {2006},
-  month       = may,
-  url         = {https://www.rfc-editor.org/rfc/rfc4503},
-}
-
-@misc{chacha-2008,
-  author       = {Daniel J. Bernstein},
-  title        = {ChaCha, a variant of Salsa20},
-  howpublished = {Author's specification paper},
-  year         = {2008},
-  month        = jan,
-  url          = {https://cr.yp.to/chacha/chacha-20080128.pdf},
-}
-
-@techreport{rfc8439,
-  author      = {Y. Nir and A. Langley},
-  title       = {ChaCha20 and Poly1305 for {IETF} Protocols},
-  type        = {{RFC}},
-  number      = {8439},
-  institution = {IETF},
-  year        = {2018},
-  month       = jun,
-  url         = {https://www.rfc-editor.org/rfc/rfc8439},
-}
-
-@misc{draft-irtf-cfrg-xchacha-03,
-  author       = {A. Langley and Y. Nir},
-  title        = {{XChaCha}: eXtended-nonce ChaCha and {AEAD}\_XChaCha20\_Poly1305},
-  howpublished = {Internet-Draft, draft-irtf-cfrg-xchacha-03},
-  year         = {2020},
-  month        = jan,
-  url          = {https://www.ietf.org/archive/id/draft-irtf-cfrg-xchacha-03.txt},
-  note         = {Local PDF copy in `pubs/` generated from the IETF draft text},
-}
-
-@inproceedings{ajtai-1996,
-  author    = {Mikl{\'o}s Ajtai},
-  title     = {Generating Hard Instances of Lattice Problems (Extended Abstract)},
-  booktitle = {Proceedings of the Twenty-Eighth Annual ACM Symposium on Theory of Computing},
-  series    = {STOC '96},
-  pages     = {99--108},
-  year      = {1996},
-  publisher = {Association for Computing Machinery},
-  doi       = {10.1145/237814.237838},
-}
-
-@inproceedings{ajtai-dwork-1997,
-  author    = {Mikl{\'o}s Ajtai and Cynthia Dwork},
-  title     = {A Public-Key Cryptosystem with Worst-Case/Average-Case Equivalence},
-  booktitle = {Proceedings of the Twenty-Ninth Annual ACM Symposium on Theory of Computing},
-  series    = {STOC '97},
-  pages     = {284--293},
-  year      = {1997},
-  publisher = {Association for Computing Machinery},
-  doi       = {10.1145/258533.258604},
-}
-
-@techreport{fips203,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Module-Lattice-Based Key-Encapsulation Mechanism Standard},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 203},
-  year        = {2024},
-  month       = aug,
-  doi         = {10.6028/NIST.FIPS.203},
-  url         = {https://csrc.nist.gov/pubs/fips/203/final},
-}
-
-@techreport{fips204,
-  author      = {{National Institute of Standards and Technology}},
-  title       = {Module-Lattice-Based Digital Signature Standard},
-  institution = {National Institute of Standards and Technology},
-  type        = {{Federal Information Processing Standard}},
-  number      = {FIPS PUB 204},
-  year        = {2024},
-  month       = aug,
-  doi         = {10.6028/NIST.FIPS.204},
-  url         = {https://csrc.nist.gov/pubs/fips/204/final},
-}
-
-@misc{hqc-v5.1,
-  author       = {Philippe Gaborit and Carlos Aguilar-Melchor and Nicolas Aragon and
-                  Slim Bettaieb and Lo{\"\i}c Bidoux and Olivier Blazy and
-                  Jean-Christophe Deneuville and Edoardo Persichetti and Gilles Z{\'e}mor and
-                  Jurjen Bos and Arnaud Dion and J{\'e}r{\^o}me Lacan and Jean-Marc Robert and
-                  Pascal V{\'e}ron and Paulo L. Barreto and Santosh Ghosh and Shay Gueron and
-                  Tim G{\"u}neysu and Rafael Misoczki and Jan Richter-Brockmann and
-                  Nicolas Sendrier and Jean-Pierre Tillich and Valentin Vasseur},
-  title        = {Hamming Quasi-Cyclic ({HQC}), Version 5.1},
-  year         = {2026},
-  month        = nov,
-  url          = {https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf},
-  note         = {Local copy: pubs/hqc-specification-v5.1.pdf},
-}
-
-@misc{uov-round3,
-  author       = {Ward Beullens and Ming-Shing Chen and Jintai Ding and Boru Gong and
-                  Matthias J. Kannwischer and Jacques Patarin and Bo-Yuan Peng and
-                  Dieter Schmidt and Cheng-Jhih Shih and Chengdong Tao and Bo-Yin Yang},
-  title        = {{UOV}: Unbalanced Oil and Vinegar. Algorithm Specifications and
-                  Supporting Documentation, Version 3.0},
-  howpublished = {NIST Post-Quantum Cryptography: Additional Digital Signature Schemes, Round 3},
-  year         = {2026},
-  month        = aug,
-  url          = {https://csrc.nist.gov/csrc/media/Projects/pqc-dig-sig/documents/UOV-R3.zip},
-  note         = {Local copy: pubs/uov-round3-specification.pdf},
-}
-
-@inproceedings{kipnis-patarin-goubin-1999,
-  author    = {Aviad Kipnis and Jacques Patarin and Louis Goubin},
-  title     = {Unbalanced Oil and Vinegar Signature Schemes},
-  booktitle = {Advances in Cryptology -- {EUROCRYPT} '99},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {1592},
-  pages     = {206--222},
-  publisher = {Springer},
-  year      = {1999},
-  doi       = {10.1007/3-540-48910-X_15},
-  note      = {Local copy: pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf},
-}
-
-@inproceedings{kipnis-shamir-1998,
-  author    = {Aviad Kipnis and Adi Shamir},
-  title     = {Cryptanalysis of the Oil and Vinegar Signature Scheme},
-  booktitle = {Advances in Cryptology -- {CRYPTO} '98},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {1462},
-  pages     = {257--266},
-  publisher = {Springer},
-  year      = {1998},
-  doi       = {10.1007/BFb0055733},
-  note      = {Local copy: pubs/kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf},
-}
-
-@inproceedings{beullens-2021,
-  author    = {Ward Beullens},
-  title     = {Improved Cryptanalysis of {UOV} and {Rainbow}},
-  booktitle = {Advances in Cryptology -- {EUROCRYPT} 2021},
-  series    = {Lecture Notes in Computer Science},
-  volume    = {12696},
-  pages     = {348--373},
-  publisher = {Springer},
-  year      = {2021},
-  doi       = {10.1007/978-3-030-77870-5_13},
-  note      = {Local copy: pubs/beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf},
-}
-```
+See [BIBLIOGRAPHY.md](BIBLIOGRAPHY.md#bibtex) for the BibTeX references.
 
 <p align="center">
   <img src="assets/ship_of_fools.png" width="50%" alt="Ship of Fools">
