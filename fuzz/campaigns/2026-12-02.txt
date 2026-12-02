@@ -1,0 +1,63 @@
+Fuzz campaign, 2026-12-02
+
+Host: dennard, two AMD EPYC 7452 (128 hardware threads), Ubuntu 24.04.5, otherwise idle.
+Toolchain: rustc 1.100.0-nightly (215a8af4b 2026-09-15), cargo-fuzz 0.13.2, libFuzzer with AddressSanitizer.
+Each target ran on one core at nice 10 for 3,600 s (-max_total_time), from the seeds in fuzz/seeds/<target> where they exist and an empty corpus otherwise.
+Binaries: cryptography 833856a with rump 87a6e46, default features.
+
+Why this campaign: release 0.9.0. fuzz_hqc and fuzz_uov had run in no recorded campaign, fuzz_hpke and fuzz_rsa_pkcs1 changed with the RFC 9180 suites and PKCS #1 v1.5, and the Ct ciphers, Edwards ElGamal, DSA and the X25519 and X448 ladders changed under their targets. All 51 targets ran.
+
+No target stopped: 51 targets, 3601 to 3602 s each, no crash artifact. scripts/fuzz_regressions.sh at the same commit: the 3 saved inputs (fuzz_ec_elgamal 1, fuzz_elgamal 2) ran clean.
+
+target executions seconds cov ft corpus
+fuzz_aead_decrypt 6591042 3601 1954 4784 501/212Kb
+fuzz_aes 152647788 3601 639 639 7/134b
+fuzz_camellia 158728418 3601 418 421 7/134b
+fuzz_cast128 15682533 3601 1145 1145 2/25b
+fuzz_chacha20 84720153 3601 310 530 38/24Kb
+fuzz_cocks 152333993 3601 620 905 38/5749b
+fuzz_counter_reuse 50684939 3601 677 2172 144/79Kb
+fuzz_cprng 141866 3601 287 734 43/2670b
+fuzz_des 56665217 3601 221 248 13/243b
+fuzz_dh 345571 3601 829 2788 260/53Kb
+fuzz_dsa 244621 3601 1240 3062 294/69Kb
+fuzz_ecdh 34439 3602 1445 4583 522/50Kb
+fuzz_ecdsa 49662 3601 1674 5872 499/36Kb
+fuzz_ec_elgamal 41251 3601 1288 3775 293/15765b
+fuzz_ecies 372141 3601 2597 5979 329/108Kb
+fuzz_ed25519 65959 3601 1562 2526 172/7605b
+fuzz_eddsa 66154 3601 946 2705 190/13631b
+fuzz_edwards_dh 51137 3601 1441 3306 221/23Kb
+fuzz_edwards_elgamal 46654 3601 1105 2923 219/11587b
+fuzz_elgamal 563719 3601 788 2738 322/50Kb
+fuzz_explicit_curve 86671 3601 2078 5437 418/7558b
+fuzz_grasshopper 18545661 3601 720 720 2/49b
+fuzz_hash 4389327 3601 1267 2679 137/108Kb
+fuzz_hpke 6898 3602 3951 8478 358/25Kb
+fuzz_hqc 53433 3601 1111 1573 24/1594b
+fuzz_key_pair 44856 3601 4335 7934 372/41Kb
+fuzz_mac 31869300 3601 1015 1863 129/57Kb
+fuzz_magma 183485134 3601 257 257 2/41b
+fuzz_ml_dsa 123591 3601 1315 2767 187/14474b
+fuzz_ml_kem 350475 3601 1059 1554 51/4961b
+fuzz_modes 20970719 3601 919 2796 135/52Kb
+fuzz_ntru 440247 3601 9576 14524 673/39Kb
+fuzz_paillier 100284497 3601 620 1244 45/979b
+fuzz_pkix_parse 2296506 3601 9414 23768 2232/343Kb
+fuzz_pk_parse 1616538 3601 4503 11743 762/97Kb
+fuzz_present 60592989 3601 166 170 7/110b
+fuzz_rabbit 116056501 3601 167 483 28/10923b
+fuzz_rabin 1806427 3601 1224 1682 80/574b
+fuzz_rsa_pkcs1 335316 3601 2182 3383 127/22Kb
+fuzz_salsa20 131156740 3601 218 390 32/17Kb
+fuzz_schmidt_samoa 159858849 3601 566 781 40/5858b
+fuzz_seed 93698003 3601 420 420 2/33b
+fuzz_serpent 165473324 3601 273 273 8/174b
+fuzz_simon 457150205 3601 364 366 24/363b
+fuzz_sm4 168296865 3601 141 141 2/33b
+fuzz_snow3g 20204827 3601 195 504 27/5799b
+fuzz_speck 412479137 3601 366 389 24/363b
+fuzz_twofish 9698783 3601 626 635 7/134b
+fuzz_uov 9835 3601 1675 2784 60/2841b
+fuzz_x25519 594633 3601 190 190 7/542b
+fuzz_zuc 22796304 3601 223 567 29/6594b

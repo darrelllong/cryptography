@@ -42,6 +42,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 - `scripts/ct_timing/repeat.sh` runs the timing battery as separate processes
   and keeps every run with the host, the revisions and the binary's SHA-256.
   `scripts/ct_timing/runs/2026-12-02/` holds the December runs.
+- `fuzz/campaigns/2026-12-02.txt`: all 51 fuzz targets, one hour each at
+  `833856a`, with no crash, and the saved regression inputs replayed clean.
 
 ### Changed
 - **Breaking.** HPKE's API follows the ciphersuite: `Hpke::new(kem, kdf,
