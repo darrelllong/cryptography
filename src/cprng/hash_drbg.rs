@@ -16,7 +16,7 @@
 //! prediction resistance unless the caller reseeds with fresh entropy.
 
 use super::{DrbgError, MAX_REQUEST_BYTES, MIN_ENTROPY_BYTES, MIN_NONCE_BYTES, RESEED_INTERVAL};
-use crate::ct::zeroize_slice;
+use crate::ct::{increment_be, zeroize_slice};
 use crate::hash::Digest;
 use crate::{Csprng, Sha256};
 
@@ -100,18 +100,6 @@ fn add_mod_seedlen(acc: &mut [u8; SEEDLEN], addends: &[&[u8]]) {
             }
         }
         acc[SEEDLEN - 1 - column] = sum as u8;
-        carry = sum >> 8;
-    }
-}
-
-/// `V = (V + 1) mod 2^seedlen`, the step Hashgen takes between blocks
-/// (§10.1.1.4 step 3). Every column is visited whatever the carry does, so
-/// the time this takes says nothing about `V`.
-fn increment_mod_seedlen(acc: &mut [u8; SEEDLEN]) {
-    let mut carry = 1u16;
-    for byte in acc.iter_mut().rev() {
-        let sum = u16::from(*byte) + carry;
-        *byte = sum as u8;
         carry = sum >> 8;
     }
 }
@@ -203,13 +191,13 @@ impl HashDrbg {
             let mut block = sha256(&[&data]);
             chunk.copy_from_slice(&block[..chunk.len()]);
             zeroize_slice(block.as_mut_slice());
-            increment_mod_seedlen(&mut data);
+            // Hashgen step 4.3 (§10.1.1.4): data = (data + 1) mod 2^seedlen.
+            increment_be(&mut data);
         }
         zeroize_slice(data.as_mut_slice());
         let mut h = sha256(&[&[UPDATE_PREFIX], &self.v]);
         let counter = self.reseed_counter.to_be_bytes();
-        let c = self.c;
-        add_mod_seedlen(&mut self.v, &[&h, &c, &counter]);
+        add_mod_seedlen(&mut self.v, &[&h, &self.c, &counter]);
         zeroize_slice(h.as_mut_slice());
         self.reseed_counter += 1;
         Ok(())

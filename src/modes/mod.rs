@@ -23,6 +23,7 @@
 //! one block cipher implementation can be dropped into several standardized
 //! operating modes without duplicating the mode logic in every cipher module.
 
+use crate::ct::{increment_be, zeroize_value};
 use crate::BlockCipher;
 use ghash::{HashSubkey, SubkeyTable, VariableTimeSubkey};
 
@@ -55,28 +56,6 @@ fn assert_block_multiple<C: BlockCipher>(buf: &[u8]) {
 fn xor_in_place(dst: &mut [u8], src: &[u8]) {
     for (d, s) in dst.iter_mut().zip(src.iter()) {
         *d ^= *s;
-    }
-}
-
-/// Wipe a single `u128` local the same way a slice is wiped: GHASH keeps the
-/// hash subkey `H` and the counter blocks as scalars, and those are key
-/// material just as much as a round-key array is.
-#[inline]
-fn wipe_u128(value: &mut u128) {
-    crate::ct::zeroize_slice(core::slice::from_mut(value));
-}
-
-#[inline]
-fn increment_be(counter: &mut [u8]) {
-    // CTR-style modes treat the IV/counter block as a single big-endian
-    // integer so incrementing from the tail matches the NIST block-mode
-    // specifications.
-    for b in counter.iter_mut().rev() {
-        let (next, carry) = b.overflowing_add(1);
-        *b = next;
-        if !carry {
-            break;
-        }
     }
 }
 
@@ -170,20 +149,12 @@ fn xor_block16_in_place(dst: &mut [u8; BLOCK_128_BYTES], src: &[u8; BLOCK_128_BY
     }
 }
 
+/// `inc_32` of SP 800-38D §6.2: the rightmost 32 bits of the block count up
+/// modulo 2^32 and the other 96 stay. SIV's CTR advances the same field
+/// (RFC 5297 §2.5).
 #[inline]
 fn increment_be32(counter: &mut [u8; BLOCK_128_BYTES]) {
-    // GCM's fast path reserves the low 32 bits of the pre-counter block as the
-    // incremented invocation field, so only the final four bytes advance here.
-    for b in counter[BLOCK_128_BYTES - GCM_COUNTER_FIELD_BYTES..]
-        .iter_mut()
-        .rev()
-    {
-        let (next, carry) = b.overflowing_add(1);
-        *b = next;
-        if !carry {
-            break;
-        }
-    }
+    increment_be(&mut counter[BLOCK_128_BYTES - GCM_COUNTER_FIELD_BYTES..]);
 }
 
 /// Bytes of the pre-counter block that GCM advances: the 32-bit invocation
@@ -375,8 +346,8 @@ fn gcm_tag<C: BlockCipher, K: HashSubkey>(
     let mut mask_block = counter_keystream(cipher, j0);
     let mut tag_mask = u128::from_be_bytes(mask_block);
     let tag = (s ^ tag_mask).to_be_bytes();
-    wipe_u128(&mut s);
-    wipe_u128(&mut tag_mask);
+    zeroize_value(&mut s);
+    zeroize_value(&mut tag_mask);
     crate::ct::zeroize_slice(mask_block.as_mut_slice());
     tag
 }
@@ -386,7 +357,7 @@ fn gcm_tag<C: BlockCipher, K: HashSubkey>(
 fn gcm_hash_key<C: BlockCipher, K: HashSubkey>(cipher: &C) -> K {
     let mut h = gcm_hash_subkey(cipher);
     let key = K::new(h);
-    wipe_u128(&mut h);
+    zeroize_value(&mut h);
     key
 }
 
@@ -991,7 +962,9 @@ impl<C: BlockCipher> Ofb<C> {
     }
 }
 
-/// Counter (CTR) mode with a big-endian incrementing counter block.
+/// Counter (CTR) mode: the counter block is one big-endian integer, advanced
+/// by one per block modulo 2^b (SP 800-38A Appendix B.1, the standard
+/// incrementing function over the whole block).
 pub struct Ctr<C> {
     cipher: C,
 }

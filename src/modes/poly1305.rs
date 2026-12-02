@@ -63,6 +63,8 @@
 
 use core::hint::black_box;
 
+use crate::ct::zeroize_value;
+
 /// §2.5.1 `clamp(r): r &= 0x0ffffffc0ffffffc0ffffffc0fffffff`.
 const R_CLAMP: u128 = 0x0fff_fffc_0fff_fffc_0fff_fffc_0fff_ffff;
 
@@ -75,18 +77,6 @@ const BLOCK_BYTES: usize = 16;
 
 /// One-time key length, in bytes: `r ‖ s`, one block each (§2.5).
 const KEY_BYTES: usize = 2 * BLOCK_BYTES;
-
-/// Wipe one `u64` that held key-derived data.
-#[inline]
-fn wipe_u64(word: &mut u64) {
-    crate::ct::zeroize_slice(core::slice::from_mut(word));
-}
-
-/// Wipe one `u128` that held key-derived data.
-#[inline]
-fn wipe_u128(word: &mut u128) {
-    crate::ct::zeroize_slice(core::slice::from_mut(word));
-}
 
 /// One Poly1305 computation in progress: the clamped multiplier and the
 /// partially reduced accumulator. Both are key-derived and wiped on drop.
@@ -110,9 +100,9 @@ impl TagState {
             multiplier: [r_lo, r_hi, r_hi + (r_hi >> 2)],
             accumulator: [0; 3],
         };
-        wipe_u128(&mut r);
-        wipe_u64(&mut r_lo);
-        wipe_u64(&mut r_hi);
+        zeroize_value(&mut r);
+        zeroize_value(&mut r_lo);
+        zeroize_value(&mut r_hi);
         state
     }
 
@@ -155,7 +145,7 @@ impl TagState {
         let mut s = u128::from_le_bytes(*s_bytes);
         let tag = reduced.wrapping_add(s).to_le_bytes();
         for word in [&mut low, &mut low_minus_p, &mut reduced, &mut s] {
-            wipe_u128(word);
+            zeroize_value(word);
         }
         tag
     }

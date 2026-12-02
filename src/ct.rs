@@ -4,33 +4,35 @@
 //! memory-access patterns that could leak information through timing or cache
 //! side-channels.  The key primitives are:
 //!
-//! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`, `eq_mask_u64`) —
-//!   branch-free equality test that returns an all-ones word on match,
+//! - **Equality masks** (`eq_mask_u8`, `eq_mask_u32`, `eq_mask_u64`): a
+//!   branch-free equality test that returns an all-ones word on match and
 //!   all-zeros otherwise.
-//! - **Order and zero masks** (`nonzero_mask_u64`, `lt_mask_u64`) — the same
+//! - **Order and zero masks** (`nonzero_mask_u64`, `lt_mask_u64`): the same
 //!   all-ones or all-zeros answer for `x ≠ 0` and `a < b`.
-//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`)
-//!   — multiplication and inversion in GF(2^k) for k ≤ 8 with barriers on
+//! - **Counter increment** (`increment_be`): add one to a big-endian counter,
+//!   visiting every byte whatever the carry does.
+//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`):
+//!   multiplication and inversion in GF(2^k) for k ≤ 8 with barriers on
 //!   secret masks. Const variants share the arithmetic for table generation
 //!   and multiplication by public constants.
-//! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`) — index into a
+//! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`): index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
-//! - **Slice comparison** (`constant_time_eq_mask`) — accumulate differences
+//! - **Slice comparison** (`constant_time_eq_mask`): accumulate differences
 //!   without short-circuiting; `black_box` and a compiler fence discourage the
 //!   optimizer from reintroducing an early exit, and the emitted code is what
 //!   settles the question (see the function's documentation).
 //! - **Mask-driven selection** (`select_u8`, `select_u32`, `select_u64`,
-//!   `select_usize`) — choose between two values under an all-ones or
+//!   `select_usize`): choose between two values under an all-ones or
 //!   all-zeros mask, with a barrier that keeps the optimizer from turning the
 //!   arithmetic back into a branch or a choice of address.
-//! - **Zeroization** (`zeroize_slice`) — volatile zero writes over primitive
-//!   integers, active in every build of this crate, and the containers built
-//!   on it (`SecretVec`, `boxed_secret`).
-//! - **ANF S-box evaluation** — converts an S-box to Algebraic Normal Form at
-//!   compile time, then evaluates it via subset-sum inner products so that every
-//!   input produces exactly the same sequence of operations (no branches, no
-//!   secret-dependent loads).
+//! - **Zeroization** (`zeroize_slice`, `zeroize_value`): volatile zero writes
+//!   over primitive integers, active in every build of this crate, and the
+//!   containers built on them (`SecretVec`, `boxed_secret`).
+//! - **ANF S-box evaluation**: an S-box is converted to Algebraic Normal Form
+//!   at compile time and evaluated through subset-sum inner products, so that
+//!   every input produces exactly the same sequence of operations (no
+//!   branches, no secret-dependent loads).
 
 use core::hint::black_box;
 use core::ptr;
@@ -144,6 +146,8 @@ pub fn ct_profile_measure_helper_costs(iterations: u64) -> CtAnfHelperCostsNs {
     }
     let per_call = |elapsed: std::time::Duration| elapsed.as_secs_f64() * 1e9 / iterations as f64;
 
+    // Each loop steps its input so that successive calls differ; the starting
+    // values, the rotation and the increments are arbitrary.
     let mut input = 0u8;
     let t_subset = Instant::now();
     for _ in 0..iterations {
@@ -187,37 +191,30 @@ pub fn ct_profile_measure_helper_costs(iterations: u64) -> CtAnfHelperCostsNs {
 // Equality masks
 // ---------------------------------------------------------------------------
 
-/// Returns `0xFFFF_FFFF` if `a == b`, `0x0000_0000` otherwise — no branches.
+/// Returns `0xFFFF_FFFF` if `a == b` and `0x0000_0000` otherwise, without a
+/// branch.
 ///
-/// Widening to `u16` before subtracting 1 lets the borrow propagate into
-/// bit 8, which would be masked away in an 8-bit subtraction.  Result: bit 8
-/// of `(x-1)` is 1 iff `x == 0`.  `wrapping_sub` then splatting that bit
-/// to all 32 positions gives the mask.
+/// With `x = a ^ b` widened to `u16`, `x − 1` borrows into the high byte
+/// exactly when `x == 0`, so bit 8 of `x − 1` is the equality bit, and
+/// negating it spreads it over all 32 positions.
 #[inline]
 fn eq_mask_u32(a: u8, b: u8) -> u32 {
-    // Branch-free equality mask:
-    // - x == 0  => (x - 1) has top byte 0xff, so ((x - 1) >> 8) & 1 == 1
-    // - x != 0  => top byte is 0x00, so the bit is 0
-    // Then expand 0/1 to 0x0000_0000/0xffff_ffff with two's-complement wrap.
     let x = u16::from(a ^ b);
     let is_zero = u32::from((x.wrapping_sub(1) >> 8) & 1);
     0u32.wrapping_sub(is_zero)
 }
 
-/// Returns `0xFF` if `a == b`, `0x00` otherwise — no branches.
-///
-/// Same trick as [`eq_mask_u32`] but produces an 8-bit mask.
+/// Returns `0xFF` if `a == b` and `0x00` otherwise, by the arithmetic of
+/// [`eq_mask_u32`].
 #[inline]
 fn eq_mask_u8(a: u8, b: u8) -> u8 {
-    // Same arithmetic trick as `eq_mask_u32`, reduced to an 8-bit all-ones/all-zero mask.
     let x = u16::from(a ^ b);
     let is_zero = ((x.wrapping_sub(1) >> 8) & 1) as u8;
     0u8.wrapping_sub(is_zero)
 }
 
-/// Returns `u64::MAX` if `a == b`, `0` otherwise — no branches.
-///
-/// Same trick as [`eq_mask_u32`], widened to 64 bits.
+/// Returns `u64::MAX` if `a == b` and `0` otherwise, by the arithmetic of
+/// [`eq_mask_u32`].
 #[inline]
 pub(crate) fn eq_mask_u64(a: u8, b: u8) -> u64 {
     let x = u16::from(a ^ b);
@@ -225,20 +222,42 @@ pub(crate) fn eq_mask_u64(a: u8, b: u8) -> u64 {
     0u64.wrapping_sub(is_zero)
 }
 
-/// Returns `u64::MAX` if `x != 0`, `0` otherwise — no branches: the top bit
-/// of `x | −x` is set exactly when `x` is nonzero. The mask passes through
-/// `black_box`, so that a select it drives stays a select.
+/// Returns `u64::MAX` if `x != 0` and `0` otherwise, without a branch: the
+/// top bit of `x | −x` is set exactly when `x` is nonzero. The mask passes
+/// through `black_box`, so that a select it drives stays a select.
 #[inline]
 pub(crate) fn nonzero_mask_u64(x: u64) -> u64 {
     black_box(((x | x.wrapping_neg()) >> (u64::BITS - 1)).wrapping_neg())
 }
 
-/// Returns `u64::MAX` if `a < b`, `0` otherwise — no branches: the borrow out
-/// of `a − b`, widened. Through `black_box`, as [`nonzero_mask_u64`] is.
+/// Returns `u64::MAX` if `a < b` and `0` otherwise, without a branch: the
+/// borrow out of `a − b`, widened. Through `black_box`, as
+/// [`nonzero_mask_u64`] is.
 #[inline]
 pub(crate) fn lt_mask_u64(a: u64, b: u64) -> u64 {
     let (_, borrow) = a.overflowing_sub(b);
     black_box(u64::from(borrow).wrapping_neg())
+}
+
+// ---------------------------------------------------------------------------
+// Counter increment
+// ---------------------------------------------------------------------------
+
+/// `counter = (counter + 1) mod 2^(8·len)` for a big-endian counter of any
+/// length.
+///
+/// Every byte is visited whatever the carry does, so the time this takes
+/// says nothing about the counter: a `CTR_DRBG`'s `V` and a `Hash_DRBG`'s
+/// Hashgen input are secret state, and so is a GCM pre-counter block that
+/// came from GHASH.
+#[inline]
+pub(crate) fn increment_be(counter: &mut [u8]) {
+    let mut carry = 1u16;
+    for byte in counter.iter_mut().rev() {
+        let sum = u16::from(*byte) + carry;
+        *byte = sum as u8;
+        carry = sum >> 8;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +402,13 @@ pub fn zeroize_slice<T: Zeroable>(slice: &mut [T]) {
     compiler_fence(Ordering::SeqCst);
 }
 
+/// Overwrite one value with zero: [`zeroize_slice`] for a scalar or an array
+/// that is not part of a slice.
+#[inline]
+pub(crate) fn zeroize_value<T: Zeroable>(value: &mut T) {
+    zeroize_slice(core::slice::from_mut(value));
+}
+
 /// A heap buffer of secret values, scrubbed by [`zeroize_slice`] when
 /// dropped and, past the kept length, when truncated.
 #[derive(Clone)]
@@ -438,7 +464,7 @@ pub(crate) fn boxed_secret<const N: usize>(secret: &[u8; N]) -> Box<[u8; N]> {
 // Full-table-scan lookups (cache-timing safe)
 // ---------------------------------------------------------------------------
 
-/// Reads `table[idx]` by scanning every entry — constant-time for 256-entry tables.
+/// Reads `table[idx]` by scanning every entry of a 256-entry table.
 ///
 /// A direct index leaks `idx` through the data cache: the cache-line touched
 /// is determined by `idx`, and timing reveals it.  Scanning all 256 entries
@@ -454,7 +480,7 @@ pub(crate) fn ct_lookup_u32(table: &[u32; 256], idx: u8) -> u32 {
     out
 }
 
-/// Reads `table[idx]` by scanning all 16 entries — constant-time for nibble tables.
+/// Reads `table[idx]` by scanning all 16 entries of a nibble table.
 ///
 /// Same principle as [`ct_lookup_u32`] but for 16-entry nibble tables; the
 /// Twofish constant-time q-box evaluation is its caller.
@@ -511,7 +537,7 @@ define_select!(select_usize, usize);
 /// Returns `0xFF` if `a == b` (byte-by-byte), `0x00` otherwise.
 ///
 /// Standard `==` can short-circuit on the first differing byte, leaking the
-/// mismatch position through timing — critical in MAC verification. Here
+/// mismatch position through timing, which a MAC verification must not. Here
 /// every byte pair is OR-accumulated and the single reduction happens after
 /// the loop, so the only data-dependent control flow is on the lengths, which
 /// are public.
@@ -557,7 +583,7 @@ pub(crate) fn constant_time_eq_mask(a: &[u8], b: &[u8]) -> u8 {
 //
 // ANF (Algebraic Normal Form): every Boolean function has a unique
 // representation as a multilinear polynomial over GF(2).  Evaluating it
-// requires only AND and XOR over fixed coefficients — no table lookup, no
+// requires only AND and XOR over fixed coefficients: no table lookup and no
 // secret-dependent memory access.  Coefficients are computed from the truth
 // table via the Möbius transform.
 
@@ -661,25 +687,20 @@ pub(crate) const fn build_nibble_sbox_anf(table: &[u8; 16]) -> [u16; 4] {
 
 /// Build the 256-bit subset-indicator mask for an 8-bit input `x`.
 ///
-/// Bit `i` of the result is `1` iff `(i & x) == i` — i.e., `i` is a subset
-/// of `x`'s bits.  ANF evaluation sums coefficients over exactly those indices,
-/// so `parity(mask & coefficients)` gives each output bit.
+/// Bit `i` of the result is `1` iff `(i & x) == i`, that is, iff `i` is a
+/// subset of `x`'s bits. Index `i` stands for the monomial that multiplies
+/// the input bits `x_j` for which bit `j` of `i` is set, and that monomial is
+/// 1 exactly on those inputs, so ANF evaluation sums coefficients over
+/// exactly those indices and `parity(mask & coefficients)` gives each output
+/// bit.
 ///
 /// Built by iterative doubling without branches: start with bit 0 set (empty
 /// subset).  For each bit `k` of `x`, OR the mask with itself shifted by `2^k`,
-/// gated by an arithmetic all-ones/all-zeros mask derived from bit `k`.
-/// Same sequence of operations for every input — no secret-dependent branches.
+/// gated by an arithmetic all-ones/all-zeros mask derived from bit `k`. The
+/// sequence of operations is the same for every input.
 #[inline]
 pub(crate) fn subset_mask8(x: u8) -> (u128, u128) {
     profile::bump_subset_mask8();
-    // Build the "active monomial" mask for ANF evaluation.
-    //
-    // Index i (0..255) represents monomial `prod_j x_j^{i_j}` where i_j is bit j
-    // of i. The monomial is active iff every selected variable bit in i is 1 in
-    // the input x, i.e., iff (i & x) == i.
-    //
-    // We start from monomial 1 (index 0) and conditionally OR shifted copies for
-    // each input bit using all-ones/all-zero masks instead of branches.
     let mut lo = 1u128;
     let mut hi = 0u128;
 
@@ -732,8 +753,7 @@ pub(crate) fn subset_mask8(x: u8) -> (u128, u128) {
     lo |= add_lo & mask6;
     hi |= add_hi & mask6;
 
-    // Bit 7 of x: shift by 2^7 = 128 — crosses the lo/hi boundary.
-    // Shifted lo lands entirely in hi (shift == 128, so new_lo = 0, new_hi = lo).
+    // Bit 7 of x: shift by 2^7 = 128, which moves all of lo into hi.
     let mask7 = 0u128.wrapping_sub(u128::from((x >> 7) & 1));
     hi |= lo & mask7;
 
@@ -755,7 +775,7 @@ pub(crate) fn parity128(x: u128) -> u8 {
     ((lo.count_ones() ^ hi.count_ones()) & 1) as u8
 }
 
-/// Evaluate an 8-bit S-box in ANF representation — constant time.
+/// Evaluate an 8-bit S-box from its ANF coefficients, in constant time.
 ///
 /// Each of the 8 output bits is computed as:
 ///
@@ -810,21 +830,23 @@ pub(crate) fn subset_mask4(x: u8) -> u16 {
     mask
 }
 
+/// The parities of the sixteen nibbles as a truth table: bit `n` of
+/// `0110_1001_1001_0110` is the parity of `n`.
+const NIBBLE_PARITY: u16 = 0x6996;
+
 /// XOR-parity of all 16 bits of `x` (`popcount(x) mod 2`).
 ///
-/// Folds down to a nibble then uses the `0x6996` packed truth table, same
-/// technique as [`parity128`].
+/// Folds the word down to one nibble and reads that nibble's parity from
+/// [`NIBBLE_PARITY`].
 #[inline]
 pub(crate) fn parity16(mut x: u16) -> u8 {
-    // Fold to one nibble, then use the classic parity lookup constant:
-    // 0x6996 = binary 0110_1001_1001_0110 where bit n is parity(n).
     x ^= x >> 8;
     x ^= x >> 4;
     x &= 0x0f;
-    ((0x6996u16 >> x) & 1) as u8
+    ((NIBBLE_PARITY >> x) & 1) as u8
 }
 
-/// Evaluate a 4-bit S-box in ANF representation — constant time.
+/// Evaluate a 4-bit S-box from its ANF coefficients, in constant time.
 ///
 /// Each output bit is `parity(subset_indicator(input) & coeffs[bit])` over
 /// GF(2).  Same principle as [`eval_byte_sbox`] but with 16-bit words.
@@ -906,7 +928,7 @@ mod tests {
     /// can mask a bug in the Möbius transform or subset-mask logic.
     #[test]
     fn byte_sbox_anf_matches_direct_lookup_all_inputs() {
-        // AES SubBytes S-box — a well-known non-linear bijection.
+        // The AES SubBytes S-box (FIPS 197 §5.1.1), a non-linear bijection.
         #[rustfmt::skip]
         const AES_SBOX: [u8; 256] = [
             0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -1036,10 +1058,34 @@ mod tests {
         assert_eq!(words, [0; 3]);
         assert_eq!(signed, [0; 4]);
         assert_eq!(blocks, [[0; 16]; 3]);
+
+        let mut word = u128::MAX;
+        let mut block = [0xa5u8; 16];
+        zeroize_value(&mut word);
+        zeroize_value(&mut block);
+        assert_eq!((word, block), (0, [0; 16]));
     }
 
-    /// Same exhaustive check for the 4-bit ANF path using a known non-trivial
-    /// nibble S-box (the PRESENT cipher S-box).
+    /// `increment_be` is addition of one modulo 2^(8·len): against integer
+    /// arithmetic on every two-byte counter, and at the carries that run the
+    /// length of a 16-byte block and off its end.
+    #[test]
+    fn increment_be_adds_one_modulo_the_counter_width() {
+        for value in 0..=u16::MAX {
+            let mut counter = value.to_be_bytes();
+            increment_be(&mut counter);
+            assert_eq!(u16::from_be_bytes(counter), value.wrapping_add(1));
+        }
+        for value in [0, 0xff, u128::from(u64::MAX), u128::MAX - 1, u128::MAX] {
+            let mut counter = value.to_be_bytes();
+            increment_be(&mut counter);
+            assert_eq!(u128::from_be_bytes(counter), value.wrapping_add(1));
+        }
+        increment_be(&mut []);
+    }
+
+    /// The exhaustive check of `byte_sbox_anf_matches_direct_lookup_all_inputs`
+    /// for the 4-bit ANF path, on the PRESENT S-box.
     #[test]
     fn nibble_sbox_anf_matches_direct_lookup_all_inputs() {
         const PRESENT_SBOX: [u8; 16] = [

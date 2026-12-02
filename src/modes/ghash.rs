@@ -57,6 +57,8 @@
 
 use core::hint::black_box;
 
+use crate::ct::zeroize_value;
+
 /// `R = 11100001 || 0^120` (SP 800-38D §6.3): `u^128` reduced modulo
 /// `u^128 + u^7 + u^2 + u + 1`, in the block layout.
 const R: u128 = 0xE1 << 120;
@@ -110,7 +112,7 @@ impl HashSubkey for SubkeyTable {
             *entry = [(v >> 64) as u64, v as u64];
             v = times_u(v);
         }
-        super::wipe_u128(&mut v);
+        zeroize_value(&mut v);
         table
     }
 
@@ -173,7 +175,7 @@ impl HashSubkey for VariableTimeSubkey {
 
 impl Drop for VariableTimeSubkey {
     fn drop(&mut self) {
-        super::wipe_u128(&mut self.h);
+        zeroize_value(&mut self.h);
     }
 }
 
@@ -186,7 +188,7 @@ impl Drop for VariableTimeSubkey {
 pub(super) fn polyval(h: &[u8; BLOCK_BYTES], input: &[u8]) -> [u8; BLOCK_BYTES] {
     let mut ghash_key = times_u(u128::from_le_bytes(*h));
     let table = SubkeyTable::new(ghash_key);
-    super::wipe_u128(&mut ghash_key);
+    zeroize_value(&mut ghash_key);
     let mut acc = 0u128;
     let mut element = [0u8; BLOCK_BYTES];
     for chunk in input.chunks(BLOCK_BYTES) {
@@ -195,7 +197,7 @@ pub(super) fn polyval(h: &[u8; BLOCK_BYTES], input: &[u8]) -> [u8; BLOCK_BYTES] 
         acc = table.multiply(acc ^ u128::from_le_bytes(element));
     }
     let out = acc.to_le_bytes();
-    super::wipe_u128(&mut acc);
+    zeroize_value(&mut acc);
     crate::ct::zeroize_slice(element.as_mut_slice());
     out
 }

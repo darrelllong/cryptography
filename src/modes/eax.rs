@@ -3,7 +3,8 @@
 //! EAX combines CMAC and CTR for nonce-based authenticated encryption over
 //! 128-bit block ciphers.
 
-use super::{increment_be, xor_in_place, Cmac};
+use super::{xor_in_place, Cmac};
+use crate::ct::increment_be;
 use crate::BlockCipher;
 
 /// Block length of the 128-bit block ciphers EAX uses here, in bytes.
@@ -22,6 +23,8 @@ fn eax_omac<C: BlockCipher>(cmac: &Cmac<C>, domain: u8, data: &[u8]) -> [u8; BLO
 
 /// CTR over `data` from `initial_counter` (the OMAC of the nonce), counting
 /// over the whole block. The keystream and counter blocks are wiped after.
+/// `N` is key-derived and never published, so the increment visits every
+/// byte whatever the carry does.
 fn ctr_apply<C: BlockCipher>(cipher: &C, initial_counter: &[u8; BLOCK_BYTES], data: &mut [u8]) {
     let mut counter = *initial_counter;
     let mut stream = [0u8; BLOCK_BYTES];

@@ -49,7 +49,7 @@
 //! further output.
 
 use crate::ciphers::aes::encrypt_only::{Aes256CtEncryptor, Aes256Encryptor};
-use crate::ct::zeroize_slice;
+use crate::ct::{increment_be, zeroize_slice};
 use crate::{Aes256, Aes256Ct, Csprng};
 
 /// `keylen` in bytes (SP 800-90A Rev. 1 Table 3, AES-256).
@@ -62,18 +62,6 @@ const SEED_LEN: usize = KEY_LEN + BLOCK_LEN;
 const MAX_REQUEST_BYTES: usize = 1 << 16;
 /// `reseed_interval`, in `generate` requests.
 const RESEED_INTERVAL: u64 = 1 << 48;
-
-/// `V = (V + 1) mod 2^outlen` (§ 10.2.1.2 step 2.1, § 10.2.1.5.1 step 4.1).
-#[inline]
-fn increment_be(counter: &mut [u8; BLOCK_LEN]) {
-    for b in counter.iter_mut().rev() {
-        let (next, carry) = b.overflowing_add(1);
-        *b = next;
-        if !carry {
-            break;
-        }
-    }
-}
 
 mod private {
     use super::{BLOCK_LEN, KEY_LEN};
@@ -277,7 +265,8 @@ impl<C: CtrDrbgCipher> CtrDrbg<C> {
             self.update(&padded); // 2.2
         }
 
-        // Steps 3-5: V+1, Block_Encrypt, take the leftmost requested bytes.
+        // Steps 3-5: V = (V + 1) mod 2^outlen (step 4.1), Block_Encrypt, take
+        // the leftmost requested bytes.
         let mut offset = 0usize;
         while offset < out.len() {
             increment_be(&mut self.v);
@@ -309,6 +298,7 @@ impl<C: CtrDrbgCipher> CtrDrbg<C> {
     fn update(&mut self, provided_data: &[u8; SEED_LEN]) {
         let mut temp = [0u8; SEED_LEN];
         for chunk in temp.chunks_exact_mut(BLOCK_LEN) {
+            // Step 2.1: V = (V + 1) mod 2^outlen.
             increment_be(&mut self.v);
             chunk.copy_from_slice(&C::encrypt(&self.key, &self.v));
         }
