@@ -1652,124 +1652,32 @@ assert!(Hqc::decaps(&sk3, &ct).is_none());
 
 ## Parameter Comparison
 
-### ML-KEM: Security vs. Cost
-
-**Key and ciphertext sizes (bytes; FIPS 203 §7)**
-
-| Parameter | Security | Public Key | Private Key | Ciphertext | Shared Secret |
-|---|:---:|---:|---:|---:|---:|
-| ML-KEM-512  | NIST 1 |   800 | 1 632 |   768 | 32 |
-| ML-KEM-768  | NIST 3 | 1 184 | 2 400 | 1 088 | 32 |
-| ML-KEM-1024 | NIST 5 | 1 568 | 3 168 | 1 568 | 32 |
-
-**Operations per second across parameter sets and hosts.** Each axis is one
-operation (keygen, encaps, decaps) of one parameter set, and the outer ring is
-faster. The interval widths are in the benchmark tables below.
+Each chart plots operations per second on a logarithmic radial axis: one axis
+for each operation of each parameter set, the outer ring faster. The interval
+widths are in the [benchmark tables](#benchmarks).
 
 ![ML-KEM operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-mlkem-radar.svg)
 
-### ML-DSA: Security vs. Cost
-
-**Key and signature sizes (bytes; FIPS 204 Table 2)**
-
-| Parameter | Security | Public Key | Private Key | Signature |
-|---|:---:|---:|---:|---:|
-| ML-DSA-44 | NIST 2 | 1 312 | 2 560 | 2 420 |
-| ML-DSA-65 | NIST 3 | 1 952 | 4 032 | 3 309 |
-| ML-DSA-87 | NIST 5 | 2 592 | 4 896 | 4 627 |
-
-**Operations per second across parameter sets and hosts.** Each axis is one
-operation (keygen, sign, verify) of one parameter set, and the outer ring is
-faster. The interval widths are in the benchmark tables below.
-
 ![ML-DSA operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-mldsa-radar.svg)
 
-### UOV: Security vs. Cost
-
-**Key and signature sizes (bytes; Table 4 of the UOV Round-3 specification).**
-pkc stores (cpk, esk), classic (epk, esk) and pkc+skc (cpk, csk); csk is 32
-bytes in every set.
-
-| Parameter | Security | q | epk | esk | cpk | Signature |
-|---|:---:|---:|---:|---:|---:|---:|
-| uov-Ip | NIST 1 | 256 | 321 300 | 278 087 | 46 591 | 135 |
-| uov-Is | NIST 1 | 16 | 412 160 | 348 704 | 66 576 | 96 |
-| uov-III | NIST 3 | 256 | 1 347 912 | 1 167 440 | 189 232 | 209 |
-| uov-V | NIST 5 | 256 | 3 232 320 | 2 801 024 | 446 992 | 275 |
-
-### HQC: Security vs. Cost
-
-**Key, ciphertext and shared-key sizes (bytes; Table 9 of the HQC specification).**
-
-| Parameter | Security | n | Encapsulation key | Decapsulation key | Ciphertext | Shared key |
-|---|:---:|---:|---:|---:|---:|---:|
-| HQC-1 | NIST 1 | 17 669 | 2 241 | 32 | 4 433 | 32 |
-| HQC-3 | NIST 3 | 35 851 | 4 514 | 32 | 8 978 | 32 |
-| HQC-5 | NIST 5 | 57 637 | 7 237 | 32 | 14 421 | 32 |
-
-### NTRU: Security vs. Cost
-
-**Key and ciphertext sizes (bytes; round-3 submission Table 2.1)**
-
-| Parameter | Security | Public Key | Private Key | Ciphertext | Shared Secret |
-|---|:---:|---:|---:|---:|---:|
-| NtruHps509  | NIST 1 |   699 |   935 |   699 | 32 |
-| NtruHrss701 | NIST 1 | 1 138 | 1 450 | 1 138 | 32 |
-| NtruHps677  | NIST 3 |   930 | 1 234 |   930 | 32 |
-| NtruHps821  | NIST 5 | 1 230 | 1 590 | 1 230 | 32 |
-
-**Operations per second across parameter sets and hosts.** Each axis is one
-operation (keygen, encaps, decaps) of one parameter set, and the outer ring is
-faster. The interval widths are in the benchmark tables below.
-
 ![NTRU operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-ntru-radar.svg)
-
-### NTRUEncrypt (IEEE 1363.1): Security vs. Cost
-
-**Key, ciphertext, and message sizes (bytes; key blobs and ciphertexts in the
-reference implementation's wire format, message limits from the parameter
-tables)**
-
-| Parameter | Security | Public Key | Private Key | Ciphertext | Max Message |
-|---|:---:|---:|---:|---:|---:|
-| EES401EP1  | 112-bit |   557 |   638 |   552 |  60 |
-| EES443EP1  | 128-bit |   615 |   665 |   610 |  49 |
-| EES449EP1  | 128-bit |   623 |   713 |   618 |  67 |
-| EES541EP1  | 112-bit |   749 |   858 |   744 |  86 |
-| EES677EP1  | 192-bit |   936 | 1 072 |   931 | 101 |
-| EES1087EP1 | 192-bit | 1 500 | 1 674 | 1 495 | 178 |
-| EES1087EP2 | 256-bit | 1 500 | 1 718 | 1 495 | 170 |
-| EES1171EP1 | 256-bit | 1 616 | 1 851 | 1 611 | 186 |
-| EES1499EP1 | 256-bit | 2 067 | 2 285 | 2 062 | 247 |
-
-Public and private keys are the reference implementation's key blobs. Each
-starts with a tag, the OID length and the three-octet parameter-set OID,
-followed by $h$ packed at 11 bits per coefficient (`⌈11N/8⌉` octets, which is
-also the ciphertext length). A private key appends $F$ in whichever packing is
-shorter. Six of the dense sets use five trits per octet (`⌈N/5⌉` octets).
-`EES1087EP1`, `EES1499EP1` and the product-form `EES443EP1` use index lists at
-`⌈log₂ N⌉` bits per index. The public key is kept because SVES-3 decryption
-re-encrypts to validate the ciphertext. The message limit is
-$\lfloor \lfloor N/2 \rfloor \cdot 3/8 \rfloor - 1 - db/8$, the
-`maxMsgLenBytes` of each parameter table. `EES443EP1` uses $db = 256$ bits, as
-its reference definition does, so its limit is 49.
 
 ### Cross-scheme comparison at NIST Level 3 / 192-bit security
 
 | Metric | ML-KEM-768 | ML-DSA-65 | NTRU-HPS-677 | NTRUEncrypt EES677EP1 |
 |---|---:|---:|---:|---:|
 | Function | KEM | Signature | KEM | PKE |
-| Quoted security | NIST 3 | NIST 3 | NIST 3 | 192-bit |
+| Security | category 3 | category 3 | category 3 (local models) | 192-bit |
 | Public key (bytes) | 1 184 | 1 952 | 930 | 936 |
-| Private key (bytes) | 2 400 | 4 000 | 1 234 | 1 072 |
+| Private key (bytes) | 2 400 | 4 032 | 1 234 | 1 072 |
 | Payload (bytes) | 1 088 CT + 32 SS | 3 309 sig | 930 CT + 32 SS | 931 CT (≤ 101 B msg) |
 | Keygen, Ryzen AI Max+ 395 (ms/op) | 0.114 | 0.09245 | 0.9807 | 0.5739 |
 | Primary op, Ryzen AI Max+ 395 (ms/op) | 0.02275 encaps | 0.3438 sign | 0.05681 encaps | 0.1087 encrypt |
 | Secondary op, Ryzen AI Max+ 395 (ms/op) | 0.02958 decaps | 0.03177 verify | 0.07383 decaps | 0.2123 decrypt |
 
 The timings are the Ryzen AI Max+ 395 column of the 2026-12-01 sweep; their
-interval widths are in the per-scheme tables below. Three things are visible
-at this level:
+interval widths are in the benchmark tables. Three things are visible at this
+level:
 
 - ML-DSA signing costs 15.1× ML-KEM encapsulation, because of the
   rejection-sampling loop. ML-DSA verification costs 1.07× ML-KEM decapsulation
