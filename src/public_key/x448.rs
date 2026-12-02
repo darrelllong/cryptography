@@ -220,7 +220,8 @@ fn fe_pow2k(a: &Fe, k: u32) -> Fe {
     t
 }
 
-/// Multiply by the Montgomery-ladder constant `(A + 2)/4 = 39081`.
+/// Multiply by the Montgomery-ladder constant `(A - 2)/4 = 39081`
+/// (RFC 7748 §5).
 fn fe_mul_a24(a: &Fe) -> Fe {
     const A24: u128 = 39_081;
     let mut t = [0u128; 15];

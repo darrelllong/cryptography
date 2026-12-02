@@ -64,7 +64,7 @@ const CLAMP_LOW_MASK: u8 = 0xf8;
 const CLAMP_HIGH_MASK: u8 = 0x7f;
 const CLAMP_HIGH_SET: u8 = 0x40;
 
-/// Multiply by the Montgomery-ladder constant `(A + 2)/4 = 121665`
+/// Multiply by the Montgomery-ladder constant `(A - 2)/4 = 121665`
 /// (RFC 7748 §5).
 #[inline]
 fn fe_mul_a24(a: &Fe) -> Fe {

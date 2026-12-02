@@ -273,7 +273,6 @@ every conditional branch. Its claims table has four entries in this family:
 `scripts/ct_budgets/` records the branch counts a reading accounted for on
 `aarch64-apple-darwin`, `aarch64-unknown-linux-gnu` and
 `x86_64-unknown-linux-gnu`, and the script fails when a build produces more.
-The claim is a reading of the emitted branches on those targets, not a proof.
 
 The source makes the same statement for code that shares those paths and is
 not a separate entry in the table: `scalar_mult_base`, `generate` and
