@@ -359,7 +359,7 @@ fn fe_to_bytes(a: &Fe) -> [u8; X448_LEN] {
 }
 
 /// RFC 7748 §5 `decodeScalar448`: clamp the 56-byte scalar in place.
-fn clamp_scalar(scalar: &mut [u8; X448_LEN]) {
+pub(super) fn clamp_scalar(scalar: &mut [u8; X448_LEN]) {
     scalar[0] &= CLAMP_LOW_MASK;
     scalar[X448_LEN - 1] |= CLAMP_HIGH_SET;
 }

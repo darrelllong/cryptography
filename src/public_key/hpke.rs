@@ -1,16 +1,37 @@
-//! Hybrid Public Key Encryption (RFC 9180) over DHKEM(X25519, HKDF-SHA256).
+//! Hybrid Public Key Encryption (RFC 9180, `pubs/rfc9180.txt`).
 //!
-//! HPKE is the authenticated construction the raw schemes in this crate are
-//! not: [`ElGamal`](crate::public_key::elgamal) and its relatives encrypt a
-//! group element and say so, while this encrypts a message under a recipient's
-//! public key, with associated data, a key schedule that binds the context,
-//! and a documented refusal when authentication fails.
+//! HPKE encrypts messages to a recipient's public key, with associated data.
+//! A key encapsulation mechanism (KEM) gives the two sides a shared secret
+//! and the sender an encapsulation `enc` of it, a key derivation function
+//! (KDF) runs the key schedule that binds the mode, the PSK identifier and
+//! the `info` string, and an AEAD seals each message under a nonce taken from
+//! a sequence number.
 //!
-//! What is implemented here is one cipher suite family: the KEM of §7.1.2,
-//! `DHKEM(X25519, HKDF-SHA256)` (`kem_id` 0x0020), the KDF `HKDF-SHA256`
-//! (`kdf_id` 0x0001), and the AEADs of §7.3 (`AES-128-GCM`, `AES-256-GCM` and
-//! `ChaCha20Poly1305`), in all four modes of §5.1: base, PSK, auth and
-//! auth-PSK. The P-256 and P-521 KEMs of Appendix A.3 onwards are not here.
+//! # What is implemented
+//!
+//! Every identifier RFC 9180 §7 registers, in every combination:
+//!
+//! | Table | Identifier | Algorithm |
+//! |---|---|---|
+//! | 2, KEM | 0x0010 | DHKEM(P-256, HKDF-SHA256) |
+//! | | 0x0011 | DHKEM(P-384, HKDF-SHA384) |
+//! | | 0x0012 | DHKEM(P-521, HKDF-SHA512) |
+//! | | 0x0020 | DHKEM(X25519, HKDF-SHA256) |
+//! | | 0x0021 | DHKEM(X448, HKDF-SHA512) |
+//! | 3, KDF | 0x0001 | HKDF-SHA256 |
+//! | | 0x0002 | HKDF-SHA384 |
+//! | | 0x0003 | HKDF-SHA512 |
+//! | 5, AEAD | 0x0001 | AES-128-GCM |
+//! | | 0x0002 | AES-256-GCM |
+//! | | 0x0003 | ChaCha20Poly1305 |
+//! | | 0xFFFF | Export-only |
+//!
+//! A [`Hpke`] is a ciphersuite: one [`HpkeKem`], one [`HpkeKdf`] and one
+//! [`HpkeAead`]. Its functions are the setup functions of §5.1, in the four
+//! modes of Table 1 ([`HpkeMode`]), and the single-shot functions of §6.
+//! [`HpkeContext`] is the context of §5.2 and §5.3. [`HpkePublicKey`] and
+//! [`HpkePrivateKey`] are the keys of a KEM, in the byte forms of §7.1.1 and
+//! §7.1.2.
 //!
 //! # What it promises
 //!
@@ -23,298 +44,1078 @@
 //!
 //! Auth mode additionally requires the sender's private key and binds the
 //! sender's public key into the shared secret, so opening proves the message
-//! came from the holder of that key. PSK mode mixes a pre-shared key into the
-//! schedule. Neither hides the sender's or recipient's identity, and none of
-//! the modes hides the message length.
+//! came from the holder of that key or of the recipient's (§9.1.1). PSK mode
+//! mixes a pre-shared key into the schedule. Neither hides the sender's or
+//! recipient's identity, and none of the modes hides the message length.
+//!
+//! # Validation of keys
+//!
+//! §7.1.4 is applied where a key enters and where an agreement leaves. A
+//! P-256, P-384 or P-521 public key, an encapsulated key included, is the
+//! uncompressed SEC 1 point of exactly `Npk` octets and passes the crate's
+//! public-key validation (SEC 1 §3.2.2.1): the partial validation of SP
+//! 800-56A Rev. 3 §5.6.2.3.4 that §7.1.4 names (not the point at infinity,
+//! coordinates in range, on the curve) and the check `n·Q = ∞`, which on
+//! these curves of cofactor 1 refuses nothing more. An agreement that is the
+//! point at infinity is refused. An X25519 or X448 public key is any `Npk`
+//! octets, as RFC 7748 §5 defines the functions, and an agreement that is the
+//! all-zero value (RFC 7748 §6.1, §6.2) is refused, which refuses every key
+//! of small order.
+//!
+//! # Timing
+//!
+//! The X25519 and X448 KEMs compute every public key and every agreement on
+//! the Montgomery ladders of [`x25519`] and [`x448`], the code
+//! `scripts/ct_codegen.sh` reads. The P-256, P-384 and P-521 KEMs compute
+//! theirs with the scalar multiplication of [`ec`](crate::public_key::ec),
+//! which is variable-time: its running time and memory access depend on the
+//! scalar, here a private key or the ephemeral key of an encapsulation.
 //!
 //! # Tests
 //!
-//! Every value of RFC 9180's Appendix A.1 and A.2 is in
-//! `tests/vectors/hpke_rfc9180.txt`: both AEADs, all four modes, the key
-//! derivation of §7.1.3, the encapsulated shared secret, the key schedule's
-//! context string, secret, key, base nonce and exporter secret, the nonces
-//! of the first two records, those records' ciphertexts and the three
-//! exported values. `AES-256-GCM` is in neither appendix and is checked
-//! against the AEAD itself. The module's own tests read the file for the
-//! values below the public API; `tests/kat_rfc9180_hpke.rs` reads it through
-//! the API, and adds the refusals: a changed encapsulation, info string,
-//! associated data or ciphertext, a low-order encapsulation, and the wrong
-//! key on either side.
+//! `tests/vectors/rfc9180_test_vectors.txt` holds the 128 vectors of the file
+//! RFC 9180 cites as \[TestVectors\]: KEMs 0x0010, 0x0012, 0x0020 and 0x0021,
+//! KDFs 0x0001 and 0x0003, the four AEAD identifiers and the four modes. The
+//! module's tests replay the values below the public API: `DeriveKeyPair`,
+//! `Encap` and `Decap`, the key schedule, and the nonce and ciphertext at
+//! each sequence number the file keeps. `tests/kat_rfc9180_hpke.rs` replays
+//! every vector through the public API and holds the refusals.
+//!
+//! RFC 9180 publishes no known answers for DHKEM(P-384, HKDF-SHA384)
+//! (0x0011) or for HKDF-SHA384 (0x0002): its vector file has none and its
+//! Appendix A prints none. Those two are checked by round trips in all four
+//! modes with every AEAD, by the sizes of Tables 2 and 3, and by
+//! decapsulation refusing an encapsulated key that is malformed or off the
+//! curve. What they are built from has known answers of its own: P-384
+//! agreement in `tests/kat_rfc5903_ecdh.rs` and HMAC-SHA-384 in
+//! `tests/kat_hmac_cmac.rs`.
 
 use crate::ct::zeroize_slice;
 use crate::hash::hkdf::Hkdf;
-use crate::public_key::x25519::{X25519PrivateKey, X25519PublicKey, X25519_LEN};
-use crate::vt::X25519;
-use crate::{Aead, Aes128Ct, Aes256Ct, ChaCha20Poly1305, Csprng, Gcm, Sha256};
+use crate::public_key::ec::{p256, p384, p521, CurveParams};
+use crate::public_key::ecdh::{Ecdh, EcdhPrivateKey, EcdhPublicKey};
+use crate::public_key::x25519::{self, X25519PrivateKey, X25519PublicKey, X25519_LEN};
+use crate::public_key::x448::{self, X448PrivateKey, X448PublicKey, X448_LEN};
+use crate::{Aead, Aes128Ct, Aes256Ct, ChaCha20Poly1305, Csprng, Gcm, Sha256, Sha384, Sha512};
+use rump::BigUint;
 
-/// The KEM, KDF and AEAD identifiers of RFC 9180 §7, as the suite string and
-/// the key schedule spell them.
-const KEM_ID: u16 = 0x0020;
-const KDF_ID: u16 = 0x0001;
-
-/// `Nsecret` for this KEM and `Nh` for this KDF: both a SHA-256 digest
-/// (§7.1, §7.2).
-const SECRET_BYTES: usize = 32;
-const DIGEST_BYTES: usize = 32;
-
-/// The version prefix every labelled derivation carries (§4).
+/// The version label every labeled derivation carries (§4).
 const VERSION: &[u8] = b"HPKE-v1";
 
-/// `Nt`, the tag length: every AEAD of §7.3 offered here produces 16 octets.
+/// `Nsk` of Table 2 for the NIST curves: the octet length of the group
+/// order, which on each of these curves is also that of a field element, the
+/// width of a coordinate in `SerializePublicKey` (SEC 1 §2.3.3, §2.3.5).
+const P256_SCALAR_BYTES: usize = 32;
+const P384_SCALAR_BYTES: usize = 48;
+const P521_SCALAR_BYTES: usize = 66;
+
+/// `Nk` of Table 5.
+const AES_128_GCM_KEY_BYTES: usize = 16;
+const AES_256_GCM_KEY_BYTES: usize = 32;
+const CHACHA20_POLY1305_KEY_BYTES: usize = 32;
+
+/// `Nn` of Table 5, the same for its three AEADs.
+const NONCE_BYTES: usize = 12;
+
+/// `Nt` (§5.2): "Nt = 16 for AEAD algorithms defined in this document".
 const TAG_BYTES: usize = 16;
 
-/// The modes of §5.1 Table 1.
+/// The KDFs of RFC 9180 §7.2, Table 3.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HpkeMode {
-    /// `mode_base`: the recipient's key alone.
-    Base,
-    /// `mode_psk`: a pre-shared key beside it.
-    Psk,
-    /// `mode_auth`: the sender's key beside it.
-    Auth,
-    /// `mode_auth_psk`: both.
-    AuthPsk,
+pub enum HpkeKdf {
+    /// `kdf_id` 0x0001: HKDF-SHA256.
+    HkdfSha256,
+    /// `kdf_id` 0x0002: HKDF-SHA384.
+    HkdfSha384,
+    /// `kdf_id` 0x0003: HKDF-SHA512.
+    HkdfSha512,
 }
 
-impl HpkeMode {
-    const fn id(self) -> u8 {
+impl HpkeKdf {
+    const ALL: [Self; 3] = [Self::HkdfSha256, Self::HkdfSha384, Self::HkdfSha512];
+
+    /// The `kdf_id` of Table 3.
+    #[must_use]
+    pub const fn id(self) -> u16 {
         match self {
-            HpkeMode::Base => 0x00,
-            HpkeMode::Psk => 0x01,
-            HpkeMode::Auth => 0x02,
-            HpkeMode::AuthPsk => 0x03,
+            Self::HkdfSha256 => 0x0001,
+            Self::HkdfSha384 => 0x0002,
+            Self::HkdfSha512 => 0x0003,
         }
     }
 
-    const fn uses_psk(self) -> bool {
-        matches!(self, HpkeMode::Psk | HpkeMode::AuthPsk)
+    /// The KDF Table 3 registers under `id`, or `None` for any other value.
+    #[must_use]
+    pub fn from_id(id: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|kdf| kdf.id() == id)
     }
-}
 
-/// The AEADs of §7.3 that this suite family offers.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HpkeAead {
-    /// `aead_id` 0x0001: AES-128-GCM, 16-byte key.
-    Aes128Gcm,
-    /// `aead_id` 0x0002: AES-256-GCM, 32-byte key.
-    Aes256Gcm,
-    /// `aead_id` 0x0003: ChaCha20-Poly1305, 32-byte key.
-    ChaCha20Poly1305,
-}
-
-impl HpkeAead {
-    const fn id(self) -> u16 {
+    /// `Nh` of Table 3: the length of `Extract`'s output, the digest length
+    /// of the KDF's hash.
+    #[must_use]
+    pub const fn extract_len(self) -> usize {
         match self {
-            HpkeAead::Aes128Gcm => 0x0001,
-            HpkeAead::Aes256Gcm => 0x0002,
-            HpkeAead::ChaCha20Poly1305 => 0x0003,
+            Self::HkdfSha256 => Sha256::OUTPUT_LEN,
+            Self::HkdfSha384 => Sha384::OUTPUT_LEN,
+            Self::HkdfSha512 => Sha512::OUTPUT_LEN,
         }
     }
 
-    /// `Nk`, the key length.
-    const fn key_bytes(self) -> usize {
+    /// `Extract(salt, ikm)` (§4): HKDF-Extract (RFC 5869 §2.2).
+    fn extract(self, salt: &[u8], ikm: &[u8]) -> Vec<u8> {
         match self {
-            HpkeAead::Aes128Gcm => 16,
-            HpkeAead::Aes256Gcm | HpkeAead::ChaCha20Poly1305 => 32,
+            Self::HkdfSha256 => Hkdf::<Sha256>::extract(Some(salt), ikm).prk().to_vec(),
+            Self::HkdfSha384 => Hkdf::<Sha384>::extract(Some(salt), ikm).prk().to_vec(),
+            Self::HkdfSha512 => Hkdf::<Sha512>::extract(Some(salt), ikm).prk().to_vec(),
         }
     }
 
-    /// `Nn`, the nonce length; every AEAD here takes 96 bits.
-    const fn nonce_bytes(self) -> usize {
-        12
-    }
-
-    /// `Seal(key, nonce, aad, pt)` (§5.2): the ciphertext with its tag
-    /// appended. The key is copied into an array filled in place, which the
-    /// cipher's constructor wipes.
-    fn seal(self, key: &[u8], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
-        let data = plaintext.to_vec();
+    /// `Expand(prk, info, L)` (§4): HKDF-Expand (RFC 5869 §2.3) filling `out`,
+    /// whose length is `L`. Returns `false`, with `out` untouched, when `L`
+    /// exceeds `255·Nh` or `prk` is not `Nh` octets.
+    fn expand(self, prk: &[u8], info: &[u8], out: &mut [u8]) -> bool {
         match self {
-            HpkeAead::Aes128Gcm => {
-                let mut k = [0u8; 16];
-                k.copy_from_slice(key);
-                let aead = Gcm::new(Aes128Ct::new_wiping(&mut k));
-                seal_under(&aead, nonce, aad, data)
+            Self::HkdfSha256 => {
+                Hkdf::<Sha256>::from_prk(prk).is_some_and(|hkdf| hkdf.expand(info, out))
             }
-            HpkeAead::Aes256Gcm => {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(key);
-                let aead = Gcm::new(Aes256Ct::new_wiping(&mut k));
-                seal_under(&aead, nonce, aad, data)
+            Self::HkdfSha384 => {
+                Hkdf::<Sha384>::from_prk(prk).is_some_and(|hkdf| hkdf.expand(info, out))
             }
-            HpkeAead::ChaCha20Poly1305 => {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(key);
-                let aead = ChaCha20Poly1305::new_wiping(&mut k);
-                seal_under(&aead, nonce, aad, data)
-            }
-        }
-    }
-
-    /// `Open(key, nonce, aad, ct)` (§5.2): the plaintext, or `None` when the
-    /// ciphertext is shorter than a tag or the tag does not verify.
-    fn open(self, key: &[u8], nonce: &[u8], aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
-        let (body, tag) = ciphertext.split_last_chunk::<TAG_BYTES>()?;
-        let data = body.to_vec();
-        match self {
-            HpkeAead::Aes128Gcm => {
-                let mut k = [0u8; 16];
-                k.copy_from_slice(key);
-                let aead = Gcm::new(Aes128Ct::new_wiping(&mut k));
-                open_under(&aead, nonce, aad, data, tag)
-            }
-            HpkeAead::Aes256Gcm => {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(key);
-                let aead = Gcm::new(Aes256Ct::new_wiping(&mut k));
-                open_under(&aead, nonce, aad, data, tag)
-            }
-            HpkeAead::ChaCha20Poly1305 => {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(key);
-                let aead = ChaCha20Poly1305::new_wiping(&mut k);
-                open_under(&aead, nonce, aad, data, tag)
+            Self::HkdfSha512 => {
+                Hkdf::<Sha512>::from_prk(prk).is_some_and(|hkdf| hkdf.expand(info, out))
             }
         }
     }
 }
 
-/// Encrypt `data` in place under `aead` and append the tag.
-fn seal_under<A: Aead<Tag = [u8; TAG_BYTES]>>(
-    aead: &A,
-    nonce: &[u8],
-    aad: &[u8],
-    mut data: Vec<u8>,
+/// `LabeledExtract(salt, label, ikm)` (§4):
+/// `Extract(salt, concat("HPKE-v1", suite_id, label, ikm))`.
+fn labeled_extract(
+    kdf: HpkeKdf,
+    suite_id: &[u8],
+    salt: &[u8],
+    label: &[u8],
+    ikm: &[u8],
 ) -> Vec<u8> {
-    let tag = aead.encrypt_in_place(nonce, aad, &mut data);
-    data.extend_from_slice(&tag);
-    data
-}
-
-/// Check `tag` and decrypt `data` in place under `aead`. A buffer whose tag
-/// does not verify is wiped.
-fn open_under<A: Aead<Tag = [u8; TAG_BYTES]>>(
-    aead: &A,
-    nonce: &[u8],
-    aad: &[u8],
-    mut data: Vec<u8>,
-    tag: &[u8; TAG_BYTES],
-) -> Option<Vec<u8>> {
-    if aead.decrypt_in_place(nonce, aad, &mut data, tag) {
-        Some(data)
-    } else {
-        zeroize_slice(data.as_mut_slice());
-        None
-    }
-}
-
-/// `concat("HPKE", I2OSP(kem_id, 2), I2OSP(kdf_id, 2), I2OSP(aead_id, 2))`
-/// (§5.1).
-fn suite_id(aead: HpkeAead) -> [u8; 10] {
-    let mut id = [0u8; 10];
-    id[..4].copy_from_slice(b"HPKE");
-    id[4..6].copy_from_slice(&KEM_ID.to_be_bytes());
-    id[6..8].copy_from_slice(&KDF_ID.to_be_bytes());
-    id[8..10].copy_from_slice(&aead.id().to_be_bytes());
-    id
-}
-
-/// `concat("KEM", I2OSP(kem_id, 2))` (§4.1), which the KEM's own derivations
-/// use in place of the full suite string.
-fn kem_suite_id() -> [u8; 5] {
-    let mut id = [0u8; 5];
-    id[..3].copy_from_slice(b"KEM");
-    id[3..5].copy_from_slice(&KEM_ID.to_be_bytes());
-    id
-}
-
-/// `LabeledExtract(salt, label, ikm)` (§4): extract over
-/// `"HPKE-v1" ‖ suite_id ‖ label ‖ ikm`.
-fn labeled_extract(suite: &[u8], salt: &[u8], label: &[u8], ikm: &[u8]) -> Vec<u8> {
-    let mut labeled = Vec::with_capacity(VERSION.len() + suite.len() + label.len() + ikm.len());
-    labeled.extend_from_slice(VERSION);
-    labeled.extend_from_slice(suite);
-    labeled.extend_from_slice(label);
-    labeled.extend_from_slice(ikm);
-    let prk = Hkdf::<Sha256>::extract(Some(salt), &labeled).prk().to_vec();
-    zeroize_slice(labeled.as_mut_slice());
+    let mut labeled_ikm = [VERSION, suite_id, label, ikm].concat();
+    let prk = kdf.extract(salt, &labeled_ikm);
+    zeroize_slice(&mut labeled_ikm);
     prk
 }
 
-/// `LabeledExpand(prk, label, info, L)` (§4): expand over
-/// `I2OSP(L, 2) ‖ "HPKE-v1" ‖ suite_id ‖ label ‖ info`.
+/// `LabeledExpand(prk, label, info, L)` (§4):
+/// `Expand(prk, concat(I2OSP(L, 2), "HPKE-v1", suite_id, label, info), L)`.
 ///
-/// Returns `None` when `L` exceeds what HKDF can produce, or when the length
-/// does not fit the two octets the encoding gives it.
+/// Returns `None` when `L` exceeds `255·Nh`, the most HKDF-Expand produces
+/// (RFC 5869 §2.3); every `L` within that bound fits `I2OSP(L, 2)`.
 fn labeled_expand(
-    suite: &[u8],
+    kdf: HpkeKdf,
+    suite_id: &[u8],
     prk: &[u8],
     label: &[u8],
     info: &[u8],
     len: usize,
 ) -> Option<Vec<u8>> {
-    let width = u16::try_from(len).ok()?;
-    let mut labeled_info =
-        Vec::with_capacity(2 + VERSION.len() + suite.len() + label.len() + info.len());
-    labeled_info.extend_from_slice(&width.to_be_bytes());
-    labeled_info.extend_from_slice(VERSION);
-    labeled_info.extend_from_slice(suite);
-    labeled_info.extend_from_slice(label);
-    labeled_info.extend_from_slice(info);
+    let length = u16::try_from(len).ok()?;
+    let labeled_info = [&length.to_be_bytes()[..], VERSION, suite_id, label, info].concat();
     let mut out = vec![0u8; len];
-    let ok = Hkdf::<Sha256>::from_prk(prk)?.expand(&labeled_info, &mut out);
-    zeroize_slice(labeled_info.as_mut_slice());
-    if ok {
-        Some(out)
-    } else {
-        zeroize_slice(out.as_mut_slice());
-        None
+    kdf.expand(prk, &labeled_info, &mut out).then_some(out)
+}
+
+/// The KEMs of RFC 9180 §7.1, Table 2. Each is the `DHKEM(Group, KDF)` of
+/// §4.1 and has `AuthEncap` and `AuthDecap`, so each serves all four modes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HpkeKem {
+    /// `kem_id` 0x0010: DHKEM(P-256, HKDF-SHA256).
+    P256HkdfSha256,
+    /// `kem_id` 0x0011: DHKEM(P-384, HKDF-SHA384).
+    P384HkdfSha384,
+    /// `kem_id` 0x0012: DHKEM(P-521, HKDF-SHA512).
+    P521HkdfSha512,
+    /// `kem_id` 0x0020: DHKEM(X25519, HKDF-SHA256).
+    X25519HkdfSha256,
+    /// `kem_id` 0x0021: DHKEM(X448, HKDF-SHA512).
+    X448HkdfSha512,
+}
+
+/// The Diffie-Hellman group of a KEM (§4.1).
+enum Group {
+    /// P-256, P-384 or P-521: the curve's constructor, and the `bitmask`
+    /// `DeriveKeyPair` applies to the first octet of a candidate (§7.1.3).
+    Nist {
+        curve: fn() -> CurveParams,
+        bitmask: u8,
+    },
+    X25519,
+    X448,
+}
+
+impl HpkeKem {
+    const ALL: [Self; 5] = [
+        Self::P256HkdfSha256,
+        Self::P384HkdfSha384,
+        Self::P521HkdfSha512,
+        Self::X25519HkdfSha256,
+        Self::X448HkdfSha512,
+    ];
+
+    /// The `kem_id` of Table 2.
+    #[must_use]
+    pub const fn id(self) -> u16 {
+        match self {
+            Self::P256HkdfSha256 => 0x0010,
+            Self::P384HkdfSha384 => 0x0011,
+            Self::P521HkdfSha512 => 0x0012,
+            Self::X25519HkdfSha256 => 0x0020,
+            Self::X448HkdfSha512 => 0x0021,
+        }
+    }
+
+    /// The KEM Table 2 registers under `id`, or `None` for any other value.
+    #[must_use]
+    pub fn from_id(id: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|kem| kem.id() == id)
+    }
+
+    /// The KDF of `DHKEM(Group, KDF)`, which the KEM's own derivations use
+    /// whatever the KDF of the ciphersuite (§4.1).
+    const fn kdf(self) -> HpkeKdf {
+        match self {
+            Self::P256HkdfSha256 | Self::X25519HkdfSha256 => HpkeKdf::HkdfSha256,
+            Self::P384HkdfSha384 => HpkeKdf::HkdfSha384,
+            Self::P521HkdfSha512 | Self::X448HkdfSha512 => HpkeKdf::HkdfSha512,
+        }
+    }
+
+    /// The group, with what §7.1.3 fixes for it: `bitmask` is 0xFF for P-256
+    /// and P-384 and 0x01 for P-521.
+    fn group(self) -> Group {
+        match self {
+            Self::P256HkdfSha256 => Group::Nist {
+                curve: p256,
+                bitmask: 0xff,
+            },
+            Self::P384HkdfSha384 => Group::Nist {
+                curve: p384,
+                bitmask: 0xff,
+            },
+            Self::P521HkdfSha512 => Group::Nist {
+                curve: p521,
+                bitmask: 0x01,
+            },
+            Self::X25519HkdfSha256 => Group::X25519,
+            Self::X448HkdfSha512 => Group::X448,
+        }
+    }
+
+    /// `Nsecret` of Table 2, the length of the KEM shared secret: `Nh` of the
+    /// KEM's KDF (§4.1).
+    #[must_use]
+    pub const fn shared_secret_len(self) -> usize {
+        self.kdf().extract_len()
+    }
+
+    /// `Nenc` of Table 2, the length of an encapsulated key: a serialized
+    /// public key, so `Npk` (§4.1).
+    #[must_use]
+    pub const fn enc_len(self) -> usize {
+        self.public_key_len()
+    }
+
+    /// `Npk` of Table 2, the length of a serialized public key (§7.1.1): the
+    /// octet 04 and two coordinates on a NIST curve (SEC 1 §2.3.3), the
+    /// u-coordinate on X25519 and X448.
+    #[must_use]
+    pub const fn public_key_len(self) -> usize {
+        match self {
+            Self::P256HkdfSha256 | Self::P384HkdfSha384 | Self::P521HkdfSha512 => {
+                1 + 2 * self.private_key_len()
+            }
+            Self::X25519HkdfSha256 | Self::X448HkdfSha512 => self.private_key_len(),
+        }
+    }
+
+    /// `Nsk` of Table 2, the length of a serialized private key (§7.1.2).
+    #[must_use]
+    pub const fn private_key_len(self) -> usize {
+        match self {
+            Self::P256HkdfSha256 => P256_SCALAR_BYTES,
+            Self::P384HkdfSha384 => P384_SCALAR_BYTES,
+            Self::P521HkdfSha512 => P521_SCALAR_BYTES,
+            Self::X25519HkdfSha256 => X25519_LEN,
+            Self::X448HkdfSha512 => X448_LEN,
+        }
+    }
+
+    /// `suite_id = concat("KEM", I2OSP(kem_id, 2))` (§4.1), which the KEM's
+    /// own derivations use in place of the ciphersuite's.
+    fn suite_id(self) -> [u8; 5] {
+        let mut suite_id = [0u8; 5];
+        suite_id[..3].copy_from_slice(b"KEM");
+        suite_id[3..].copy_from_slice(&self.id().to_be_bytes());
+        suite_id
+    }
+
+    /// `GenerateKeyPair()` (§4), computed as `DeriveKeyPair(random(Nsk))`,
+    /// the implementation §4 names. Returns `(skX, pkX)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the `DeriveKeyPairError` of §7.1.3, which takes 256
+    /// candidates in a row outside `[1, order − 1]`: a P-256 candidate is
+    /// outside it with probability below 2⁻³¹, a P-384 or P-521 candidate
+    /// with less, and X25519 and X448 have no such error.
+    #[must_use]
+    pub fn generate_key_pair<R: Csprng>(self, rng: &mut R) -> (HpkePrivateKey, HpkePublicKey) {
+        let mut ikm = vec![0u8; self.private_key_len()];
+        rng.fill_bytes(&mut ikm);
+        let pair = self.derive_key_pair(&ikm);
+        zeroize_slice(&mut ikm);
+        pair.expect("DeriveKeyPair rejects 256 candidates in a row with negligible probability")
+    }
+
+    /// `DeriveKeyPair(ikm)` (§7.1.3): the key pair `ikm` determines, as
+    /// `(skX, pkX)`. The key has the entropy of `ikm`, which §7.1.3 says
+    /// should be at least `Nsk` octets.
+    ///
+    /// Returns `None` on the `DeriveKeyPairError` of §7.1.3; see
+    /// [`Self::generate_key_pair`] for how rare that is.
+    #[must_use]
+    pub fn derive_key_pair(self, ikm: &[u8]) -> Option<(HpkePrivateKey, HpkePublicKey)> {
+        let mut dkp_prk = labeled_extract(self.kdf(), &self.suite_id(), &[], b"dkp_prk", ikm);
+        let key = self.private_key_from(&dkp_prk);
+        zeroize_slice(&mut dkp_prk);
+        let private = HpkePrivateKey::new(self, key?);
+        let public = private.to_public_key();
+        Some((private, public))
+    }
+
+    /// `DeriveKeyPair` (§7.1.3) from `dkp_prk` on: rejection sampling over
+    /// the scalars of a NIST curve, one expansion for X25519 and X448.
+    fn private_key_from(self, dkp_prk: &[u8]) -> Option<PrivateKey> {
+        let expand = |label: &[u8], info: &[u8]| {
+            labeled_expand(
+                self.kdf(),
+                &self.suite_id(),
+                dkp_prk,
+                label,
+                info,
+                self.private_key_len(),
+            )
+        };
+        match self.group() {
+            Group::Nist { curve, bitmask } => {
+                // `counter` runs to 255, the last value `I2OSP(counter, 1)`
+                // encodes; past it §7.1.3 raises DeriveKeyPairError.
+                for counter in 0..=u8::MAX {
+                    let mut bytes = expand(b"candidate", &[counter])?;
+                    bytes[0] &= bitmask;
+                    let sk = BigUint::from_be_bytes(&bytes);
+                    zeroize_slice(&mut bytes);
+                    // The loop of §7.1.3 goes round again while `sk == 0 or
+                    // sk >= order`, which is what `from_secret_scalar` refuses.
+                    if let Some((_, private)) = Ecdh::from_secret_scalar(curve(), &sk) {
+                        return Some(PrivateKey::Nist(Box::new(private)));
+                    }
+                }
+                None
+            }
+            Group::X25519 => {
+                let mut sk = expand(b"sk", &[])?;
+                let sk = sk.as_mut_slice().try_into().ok()?;
+                let key = X25519PrivateKey::from_raw_bytes_wiping(sk);
+                Some(PrivateKey::X25519(key))
+            }
+            Group::X448 => {
+                let mut sk = expand(b"sk", &[])?;
+                let sk = sk.as_mut_slice().try_into().ok()?;
+                let key = X448PrivateKey::from_raw_bytes_wiping(sk);
+                Some(PrivateKey::X448(key))
+            }
+        }
+    }
+
+    /// `Encap(pkR)` or, given the sender's key, `AuthEncap(pkR, skS)` (§4.1),
+    /// with `ephemeral` the key pair `GenerateKeyPair()` returned for this
+    /// KEM. Returns `(shared_secret, enc)`.
+    fn encap(
+        self,
+        ephemeral: &HpkePrivateKey,
+        recipient: &HpkePublicKey,
+        sender: Option<&HpkePrivateKey>,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        let dh = match sender {
+            None => ephemeral.dh(recipient)?,
+            Some(sender) => concatenated_dh((ephemeral, recipient), (sender, recipient))?,
+        };
+        let enc = ephemeral.public.serialize();
+        let sender = sender.map(|sender| &sender.public);
+        let shared_secret = self.extract_and_expand(dh, &enc, recipient, sender)?;
+        Some((shared_secret, enc))
+    }
+
+    /// `Decap(enc, skR)` or, given the sender's key, `AuthDecap(enc, skR,
+    /// pkS)` (§4.1). Returns `shared_secret`.
+    fn decap(
+        self,
+        enc: &[u8],
+        recipient: &HpkePrivateKey,
+        sender: Option<&HpkePublicKey>,
+    ) -> Option<Vec<u8>> {
+        let ephemeral = HpkePublicKey::deserialize(self, enc)?;
+        let dh = match sender {
+            None => recipient.dh(&ephemeral)?,
+            Some(sender) => concatenated_dh((recipient, &ephemeral), (recipient, sender))?,
+        };
+        self.extract_and_expand(dh, enc, &recipient.public, sender)
+    }
+
+    /// `ExtractAndExpand(dh, kem_context)` (§4.1) over
+    /// `kem_context = concat(enc, pkRm)`, or `concat(enc, pkRm, pkSm)` in the
+    /// auth forms. `dh` is wiped.
+    fn extract_and_expand(
+        self,
+        mut dh: Vec<u8>,
+        enc: &[u8],
+        recipient: &HpkePublicKey,
+        sender: Option<&HpkePublicKey>,
+    ) -> Option<Vec<u8>> {
+        let mut kem_context = [enc, recipient.serialize().as_slice()].concat();
+        if let Some(sender) = sender {
+            kem_context.extend_from_slice(&sender.serialize());
+        }
+        let (kdf, suite_id) = (self.kdf(), self.suite_id());
+        let mut eae_prk = labeled_extract(kdf, &suite_id, &[], b"eae_prk", &dh);
+        zeroize_slice(&mut dh);
+        let shared_secret = labeled_expand(
+            kdf,
+            &suite_id,
+            &eae_prk,
+            b"shared_secret",
+            &kem_context,
+            self.shared_secret_len(),
+        );
+        zeroize_slice(&mut eae_prk);
+        shared_secret
     }
 }
 
-/// `ExtractAndExpand(dh, kem_context)` (§4.1).
-fn extract_and_expand(dh: &[u8], kem_context: &[u8]) -> Option<Vec<u8>> {
-    let kem = kem_suite_id();
-    let mut eae_prk = labeled_extract(&kem, &[], b"eae_prk", dh);
-    let shared = labeled_expand(&kem, &eae_prk, b"shared_secret", kem_context, SECRET_BYTES);
-    zeroize_slice(eae_prk.as_mut_slice());
-    shared
+/// `concat(DH(sk1, pk1), DH(sk2, pk2))`, the `dh` of `AuthEncap` and
+/// `AuthDecap` (§4.1). Each agreement is wiped once copied.
+fn concatenated_dh(
+    first: (&HpkePrivateKey, &HpkePublicKey),
+    second: (&HpkePrivateKey, &HpkePublicKey),
+) -> Option<Vec<u8>> {
+    let mut first_dh = first.0.dh(first.1)?;
+    let mut second_dh = second.0.dh(second.1);
+    let dh = second_dh
+        .as_ref()
+        .map(|second_dh| [first_dh.as_slice(), second_dh.as_slice()].concat());
+    zeroize_slice(&mut first_dh);
+    if let Some(second_dh) = &mut second_dh {
+        zeroize_slice(second_dh);
+    }
+    dh
 }
 
-/// `DeriveKeyPair(ikm)` for the X25519 KEM (§7.1.3).
-fn derive_key_pair(ikm: &[u8]) -> Option<(X25519PrivateKey, X25519PublicKey)> {
-    let kem = kem_suite_id();
-    let mut dkp_prk = labeled_extract(&kem, &[], b"dkp_prk", ikm);
-    let mut sk = labeled_expand(&kem, &dkp_prk, b"sk", &[], X25519_LEN)?;
-    zeroize_slice(dkp_prk.as_mut_slice());
-    let mut scalar = [0u8; X25519_LEN];
-    scalar.copy_from_slice(&sk);
-    zeroize_slice(sk.as_mut_slice());
-    let private = X25519PrivateKey::from_raw_bytes_wiping(&mut scalar);
-    let public = private.to_public_key();
-    Some((private, public))
+/// A public key in the form its group computes on.
+#[derive(Clone, Debug)]
+enum PublicKey {
+    /// A validated point of P-256, P-384 or P-521.
+    Nist(Box<EcdhPublicKey>),
+    /// The `Npk` octets as given: for X25519 and X448, `SerializePublicKey`
+    /// and `DeserializePublicKey` are the identity (§7.1.1).
+    X25519([u8; X25519_LEN]),
+    X448([u8; X448_LEN]),
 }
 
-/// One party's view of an established context: the AEAD key, the base nonce
-/// the sequence number is XORed into, the exporter secret, and how many
-/// messages have gone by (§5.2).
+/// A private key in the form its group computes on. Each form wipes its
+/// scalar when dropped: the X25519 and X448 keys in their own `Drop`, the
+/// NIST scalar as a `BigUint`.
+enum PrivateKey {
+    Nist(Box<EcdhPrivateKey>),
+    X25519(X25519PrivateKey),
+    X448(X448PrivateKey),
+}
+
+/// A KEM public key (RFC 9180 §4): `pkR`, `pkS` or `pkE`.
+#[derive(Clone, Debug)]
+pub struct HpkePublicKey {
+    kem: HpkeKem,
+    key: PublicKey,
+}
+
+impl HpkePublicKey {
+    /// `DeserializePublicKey(pkXm)` (§7.1.1) with the validation of §7.1.4.
+    ///
+    /// Returns `None`, the `DeserializeError` and `ValidationError` of §8.2,
+    /// unless `bytes` is `Npk` octets. On a NIST curve they must also be the
+    /// uncompressed form of a point that is on the curve with coordinates in
+    /// range, which excludes the point at infinity and the compressed form,
+    /// neither of which has `Npk` octets. On X25519 and X448 every `Npk`
+    /// octets are a key (RFC 7748 §5); one of small order is refused when an
+    /// agreement with it gives the all-zero value. The octets are kept as
+    /// given, so two encodings of one u-coordinate are two keys: each is its
+    /// own `pkXm` in the `kem_context` of §4.1.
+    #[must_use]
+    pub fn deserialize(kem: HpkeKem, bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != kem.public_key_len() {
+            return None;
+        }
+        let key = match kem.group() {
+            Group::Nist { curve, .. } => {
+                PublicKey::Nist(Box::new(EcdhPublicKey::from_wire_bytes(curve(), bytes)?))
+            }
+            Group::X25519 => PublicKey::X25519(bytes.try_into().ok()?),
+            Group::X448 => PublicKey::X448(bytes.try_into().ok()?),
+        };
+        Some(Self { kem, key })
+    }
+
+    /// `SerializePublicKey(pkX)` (§7.1.1): `Npk` octets, the uncompressed
+    /// SEC 1 point on a NIST curve and the octets the key was made from on
+    /// X25519 and X448.
+    #[must_use]
+    pub fn serialize(&self) -> Vec<u8> {
+        match &self.key {
+            PublicKey::Nist(key) => key.to_wire_bytes(),
+            PublicKey::X25519(u) => u.to_vec(),
+            PublicKey::X448(u) => u.to_vec(),
+        }
+    }
+
+    /// The KEM this key belongs to.
+    #[must_use]
+    pub fn kem(&self) -> HpkeKem {
+        self.kem
+    }
+}
+
+/// A KEM private key (RFC 9180 §4): `skR` or `skS`, held with its public key.
+///
+/// The scalar is wiped when the key is dropped.
+pub struct HpkePrivateKey {
+    key: PrivateKey,
+    public: HpkePublicKey,
+}
+
+impl core::fmt::Debug for HpkePrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("HpkePrivateKey(<redacted>)")
+    }
+}
+
+impl HpkePrivateKey {
+    /// The key around a group's private key, with `pk(skX)` computed once.
+    fn new(kem: HpkeKem, key: PrivateKey) -> Self {
+        let public = match &key {
+            PrivateKey::Nist(key) => PublicKey::Nist(Box::new(key.to_public_key())),
+            PrivateKey::X25519(key) => PublicKey::X25519(key.to_public_key().to_raw_bytes()),
+            PrivateKey::X448(key) => PublicKey::X448(key.to_public_key().to_raw_bytes()),
+        };
+        let public = HpkePublicKey { kem, key: public };
+        Self { key, public }
+    }
+
+    /// `DeserializePrivateKey(skXm)` (§7.1.2).
+    ///
+    /// Returns `None`, the `DeserializeError` of §8.2, unless `bytes` is
+    /// `Nsk` octets. On a NIST curve they are a big-endian integer, which
+    /// must be in `[1, order − 1]`: a field element of the scalar field (SEC
+    /// 1 §2.3.6) that is not zero. On X25519 and X448 the octets are clamped
+    /// as RFC 7748 §5 decodes a scalar, so every `Nsk` octets are a key.
+    #[must_use]
+    pub fn deserialize(kem: HpkeKem, bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != kem.private_key_len() {
+            return None;
+        }
+        let key = match kem.group() {
+            Group::Nist { curve, .. } => {
+                let sk = BigUint::from_be_bytes(bytes);
+                PrivateKey::Nist(Box::new(Ecdh::from_secret_scalar(curve(), &sk)?.1))
+            }
+            Group::X25519 => {
+                let mut sk: [u8; X25519_LEN] = bytes.try_into().ok()?;
+                x25519::clamp_scalar(&mut sk);
+                PrivateKey::X25519(X25519PrivateKey::from_raw_bytes_wiping(&mut sk))
+            }
+            Group::X448 => {
+                let mut sk: [u8; X448_LEN] = bytes.try_into().ok()?;
+                x448::clamp_scalar(&mut sk);
+                PrivateKey::X448(X448PrivateKey::from_raw_bytes_wiping(&mut sk))
+            }
+        };
+        Some(Self::new(kem, key))
+    }
+
+    /// `SerializePrivateKey(skX)` (§7.1.2): `Nsk` octets, the big-endian
+    /// scalar on a NIST curve and the clamped scalar on X25519 and X448.
+    #[must_use]
+    pub fn serialize(&self) -> Vec<u8> {
+        match &self.key {
+            PrivateKey::Nist(key) => key
+                .private_scalar()
+                .to_be_bytes_padded(self.public.kem.private_key_len()),
+            PrivateKey::X25519(key) => {
+                let mut sk = key.to_raw_bytes();
+                x25519::clamp_scalar(&mut sk);
+                let serialized = sk.to_vec();
+                zeroize_slice(&mut sk);
+                serialized
+            }
+            PrivateKey::X448(key) => {
+                let mut sk = key.to_raw_bytes();
+                x448::clamp_scalar(&mut sk);
+                let serialized = sk.to_vec();
+                zeroize_slice(&mut sk);
+                serialized
+            }
+        }
+    }
+
+    /// `pk(skX)` (§3): the public key of this private key.
+    #[must_use]
+    pub fn to_public_key(&self) -> HpkePublicKey {
+        self.public.clone()
+    }
+
+    /// The KEM this key belongs to.
+    #[must_use]
+    pub fn kem(&self) -> HpkeKem {
+        self.public.kem
+    }
+
+    /// `DH(skX, pkY)` (§4.1), `Ndh` octets: the x-coordinate of the shared
+    /// point on a NIST curve, the output of X25519 or X448 otherwise.
+    ///
+    /// Returns `None`, the `ValidationError` of §7.1.4, when the shared point
+    /// is the point at infinity or the output is the all-zero value, and
+    /// when the two keys belong to different KEMs.
+    fn dh(&self, public: &HpkePublicKey) -> Option<Vec<u8>> {
+        match (&self.key, &public.key) {
+            (PrivateKey::Nist(private), PublicKey::Nist(public)) => {
+                private.agree_x_coordinate(public)
+            }
+            (PrivateKey::X25519(private), PublicKey::X25519(u)) => {
+                let mut dh = private.agree(&X25519PublicKey::from_raw_bytes(u))?;
+                let copied = dh.to_vec();
+                zeroize_slice(&mut dh);
+                Some(copied)
+            }
+            (PrivateKey::X448(private), PublicKey::X448(u)) => {
+                let mut dh = private.agree(&X448PublicKey::from_raw_bytes(u))?;
+                let copied = dh.to_vec();
+                zeroize_slice(&mut dh);
+                Some(copied)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The AEADs of RFC 9180 §7.3, Table 5.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HpkeAead {
+    /// `aead_id` 0x0001: AES-128-GCM.
+    Aes128Gcm,
+    /// `aead_id` 0x0002: AES-256-GCM.
+    Aes256Gcm,
+    /// `aead_id` 0x0003: ChaCha20Poly1305.
+    ChaCha20Poly1305,
+    /// `aead_id` 0xFFFF: export-only. A context under it exports secrets
+    /// (§5.3) and neither seals nor opens.
+    ExportOnly,
+}
+
+impl HpkeAead {
+    const ALL: [Self; 4] = [
+        Self::Aes128Gcm,
+        Self::Aes256Gcm,
+        Self::ChaCha20Poly1305,
+        Self::ExportOnly,
+    ];
+
+    /// The `aead_id` of Table 5.
+    #[must_use]
+    pub const fn id(self) -> u16 {
+        match self {
+            Self::Aes128Gcm => 0x0001,
+            Self::Aes256Gcm => 0x0002,
+            Self::ChaCha20Poly1305 => 0x0003,
+            Self::ExportOnly => 0xffff,
+        }
+    }
+
+    /// The AEAD Table 5 registers under `id`, or `None` for any other value.
+    #[must_use]
+    pub fn from_id(id: u16) -> Option<Self> {
+        Self::ALL.into_iter().find(|aead| aead.id() == id)
+    }
+
+    /// `Nk` of Table 5, or `None` for the export-only identifier, which has
+    /// no key.
+    const fn key_len(self) -> Option<usize> {
+        match self {
+            Self::Aes128Gcm => Some(AES_128_GCM_KEY_BYTES),
+            Self::Aes256Gcm => Some(AES_256_GCM_KEY_BYTES),
+            Self::ChaCha20Poly1305 => Some(CHACHA20_POLY1305_KEY_BYTES),
+            Self::ExportOnly => None,
+        }
+    }
+
+    /// The AEAD under `key`, whose length is `Nk`, or `None` for the
+    /// export-only identifier, which has no `Seal` or `Open`. The key is
+    /// copied into an array filled in place, which the cipher's constructor
+    /// wipes.
+    fn keyed(self, key: &[u8]) -> Option<Box<dyn Aead<Tag = [u8; TAG_BYTES]>>> {
+        match self {
+            Self::Aes128Gcm => {
+                let mut k = [0u8; AES_128_GCM_KEY_BYTES];
+                k.copy_from_slice(key);
+                Some(Box::new(Gcm::new(Aes128Ct::new_wiping(&mut k))))
+            }
+            Self::Aes256Gcm => {
+                let mut k = [0u8; AES_256_GCM_KEY_BYTES];
+                k.copy_from_slice(key);
+                Some(Box::new(Gcm::new(Aes256Ct::new_wiping(&mut k))))
+            }
+            Self::ChaCha20Poly1305 => {
+                let mut k = [0u8; CHACHA20_POLY1305_KEY_BYTES];
+                k.copy_from_slice(key);
+                Some(Box::new(ChaCha20Poly1305::new_wiping(&mut k)))
+            }
+            Self::ExportOnly => None,
+        }
+    }
+}
+
+/// A mode of RFC 9180 §5.1, Table 1, with the inputs it adds to the
+/// recipient's key.
+///
+/// `K` is the sender's KEM key as the caller holds it: an [`HpkePrivateKey`],
+/// `skS`, when setting up a sender, and an [`HpkePublicKey`], `pkS`, when
+/// setting up a recipient.
+pub enum HpkeMode<'a, K> {
+    /// `mode_base`, 0x00: the recipient's key alone.
+    Base,
+    /// `mode_psk`, 0x01: a pre-shared key beside it.
+    Psk {
+        /// The pre-shared key, which must not be empty. §5.1.2 requires at
+        /// least 32 octets of entropy.
+        psk: &'a [u8],
+        /// The identifier of the pre-shared key, which must not be empty.
+        psk_id: &'a [u8],
+    },
+    /// `mode_auth`, 0x02: the sender's key beside it.
+    Auth {
+        /// The sender's key.
+        sender: &'a K,
+    },
+    /// `mode_auth_psk`, 0x03: both.
+    AuthPsk {
+        /// The pre-shared key, as in [`Self::Psk`].
+        psk: &'a [u8],
+        /// The identifier of the pre-shared key, as in [`Self::Psk`].
+        psk_id: &'a [u8],
+        /// The sender's key.
+        sender: &'a K,
+    },
+}
+
+impl<K> Clone for HpkeMode<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for HpkeMode<'_, K> {}
+
+impl<'a, K> HpkeMode<'a, K> {
+    /// The mode's value in Table 1.
+    const fn id(self) -> u8 {
+        match self {
+            Self::Base => 0x00,
+            Self::Psk { .. } => 0x01,
+            Self::Auth { .. } => 0x02,
+            Self::AuthPsk { .. } => 0x03,
+        }
+    }
+
+    /// `psk` and `psk_id`: the mode's own, or `default_psk` and
+    /// `default_psk_id`, the empty string (§5.1).
+    const fn psk_inputs(self) -> (&'a [u8], &'a [u8]) {
+        match self {
+            Self::Psk { psk, psk_id } | Self::AuthPsk { psk, psk_id, .. } => (psk, psk_id),
+            Self::Base | Self::Auth { .. } => (&[], &[]),
+        }
+    }
+
+    /// `skS` or `pkS`, in the modes that authenticate the sender's key.
+    const fn sender(self) -> Option<&'a K> {
+        match self {
+            Self::Auth { sender } | Self::AuthPsk { sender, .. } => Some(sender),
+            Self::Base | Self::Psk { .. } => None,
+        }
+    }
+}
+
+/// The `ROLE` of a context (§5.1): `S` seals and `R` opens (§5.2).
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Role {
+    Sender,
+    Recipient,
+}
+
+/// An HPKE ciphersuite (RFC 9180 §4): a KEM, a KDF and an AEAD.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Hpke {
+    kem: HpkeKem,
+    kdf: HpkeKdf,
+    aead: HpkeAead,
+}
+
+impl Hpke {
+    /// The ciphersuite of `kem`, `kdf` and `aead`. Every combination is one.
+    #[must_use]
+    pub const fn new(kem: HpkeKem, kdf: HpkeKdf, aead: HpkeAead) -> Self {
+        Self { kem, kdf, aead }
+    }
+
+    /// The KEM of the ciphersuite.
+    #[must_use]
+    pub const fn kem(self) -> HpkeKem {
+        self.kem
+    }
+
+    /// The KDF of the ciphersuite.
+    #[must_use]
+    pub const fn kdf(self) -> HpkeKdf {
+        self.kdf
+    }
+
+    /// The AEAD of the ciphersuite.
+    #[must_use]
+    pub const fn aead(self) -> HpkeAead {
+        self.aead
+    }
+
+    /// `suite_id = concat("HPKE", I2OSP(kem_id, 2), I2OSP(kdf_id, 2),
+    /// I2OSP(aead_id, 2))` (§5.1).
+    fn suite_id(self) -> [u8; 10] {
+        let mut suite_id = [0u8; 10];
+        suite_id[..4].copy_from_slice(b"HPKE");
+        suite_id[4..6].copy_from_slice(&self.kem.id().to_be_bytes());
+        suite_id[6..8].copy_from_slice(&self.kdf.id().to_be_bytes());
+        suite_id[8..].copy_from_slice(&self.aead.id().to_be_bytes());
+        suite_id
+    }
+
+    /// `KeySchedule<ROLE>(mode, shared_secret, info, psk, psk_id)` (§5.1).
+    fn key_schedule<K>(
+        self,
+        role: Role,
+        mode: HpkeMode<'_, K>,
+        shared_secret: &[u8],
+        info: &[u8],
+    ) -> Option<HpkeContext> {
+        // VerifyPSKInputs (§5.1). A mode without a PSK passes the default,
+        // empty `psk` and `psk_id`, so what is left to refuse is a PSK mode
+        // in which either is empty: "Inconsistent PSK inputs" when one is,
+        // "Missing required PSK input" when both are.
+        let (psk, psk_id) = mode.psk_inputs();
+        let takes_psk = matches!(mode, HpkeMode::Psk { .. } | HpkeMode::AuthPsk { .. });
+        if takes_psk && (psk.is_empty() || psk_id.is_empty()) {
+            return None;
+        }
+
+        let (kdf, suite_id) = (self.kdf, self.suite_id());
+        let psk_id_hash = labeled_extract(kdf, &suite_id, &[], b"psk_id_hash", psk_id);
+        let info_hash = labeled_extract(kdf, &suite_id, &[], b"info_hash", info);
+        let key_schedule_context = [&[mode.id()], psk_id_hash.as_slice(), &info_hash].concat();
+
+        let mut secret = labeled_extract(kdf, &suite_id, shared_secret, b"secret", psk);
+        let expand = |label: &[u8], len: usize| {
+            labeled_expand(kdf, &suite_id, &secret, label, &key_schedule_context, len)
+        };
+        // Under the export-only AEAD there is no key and no base nonce to
+        // compute (§5.3).
+        let (key, base_nonce) = match self.aead.key_len() {
+            Some(key_len) => (expand(b"key", key_len), expand(b"base_nonce", NONCE_BYTES)),
+            None => (Some(Vec::new()), Some(Vec::new())),
+        };
+        let exporter_secret = expand(b"exp", kdf.extract_len());
+        zeroize_slice(&mut secret);
+
+        Some(HpkeContext {
+            suite: self,
+            role,
+            key: key?,
+            base_nonce: base_nonce?,
+            exporter_secret: exporter_secret?,
+            sequence: 0,
+        })
+    }
+
+    /// `SetupBaseS(pkR, info)`, `SetupPSKS(pkR, info, psk, psk_id)`,
+    /// `SetupAuthS(pkR, info, skS)` or `SetupAuthPSKS(pkR, info, psk, psk_id,
+    /// skS)` (§5.1.1 to §5.1.4), as `mode` says: the encapsulated key `enc`
+    /// and a sender's context. The ephemeral key pair is
+    /// `DeriveKeyPair(random(Nsk))` over `Nsk` octets drawn from `rng`.
+    ///
+    /// Returns `None` when the recipient's key or the sender's belongs to
+    /// another KEM than the ciphersuite's, when an agreement fails the
+    /// validation of §7.1.4, and when a PSK mode is given an empty `psk` or
+    /// `psk_id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`HpkeKem::generate_key_pair`] does.
+    #[must_use]
+    pub fn setup_sender<R: Csprng>(
+        self,
+        recipient: &HpkePublicKey,
+        info: &[u8],
+        mode: HpkeMode<'_, HpkePrivateKey>,
+        rng: &mut R,
+    ) -> Option<(Vec<u8>, HpkeContext)> {
+        let (ephemeral, _) = self.kem.generate_key_pair(rng);
+        let (mut shared_secret, enc) = self.kem.encap(&ephemeral, recipient, mode.sender())?;
+        let context = self.key_schedule(Role::Sender, mode, &shared_secret, info);
+        zeroize_slice(&mut shared_secret);
+        Some((enc, context?))
+    }
+
+    /// `SetupBaseR(enc, skR, info)`, `SetupPSKR(enc, skR, info, psk,
+    /// psk_id)`, `SetupAuthR(enc, skR, info, pkS)` or `SetupAuthPSKR(enc,
+    /// skR, info, psk, psk_id, pkS)` (§5.1.1 to §5.1.4), as `mode` says: a
+    /// recipient's context.
+    ///
+    /// Returns `None` when `enc` is not a public key of the ciphersuite's KEM
+    /// ([`HpkePublicKey::deserialize`]), and in the cases
+    /// [`Self::setup_sender`] lists. A wrong key, `info`, PSK or sender key
+    /// is not among them: it gives a context with another key, whose `open`
+    /// returns `None`.
+    #[must_use]
+    pub fn setup_recipient(
+        self,
+        enc: &[u8],
+        recipient: &HpkePrivateKey,
+        info: &[u8],
+        mode: HpkeMode<'_, HpkePublicKey>,
+    ) -> Option<HpkeContext> {
+        let mut shared_secret = self.kem.decap(enc, recipient, mode.sender())?;
+        let context = self.key_schedule(Role::Recipient, mode, &shared_secret, info);
+        zeroize_slice(&mut shared_secret);
+        context
+    }
+
+    /// `Seal<MODE>(pkR, info, aad, pt, ...)` (§6.1): sets up a sender's
+    /// context, seals one message and returns `(enc, ct)`.
+    ///
+    /// Returns `None` as [`Self::setup_sender`] and [`HpkeContext::seal`] do.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`HpkeKem::generate_key_pair`] does.
+    #[must_use]
+    pub fn seal<R: Csprng>(
+        self,
+        recipient: &HpkePublicKey,
+        info: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+        mode: HpkeMode<'_, HpkePrivateKey>,
+        rng: &mut R,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        let (enc, mut context) = self.setup_sender(recipient, info, mode, rng)?;
+        Some((enc, context.seal(aad, plaintext)?))
+    }
+
+    /// `Open<MODE>(enc, skR, info, aad, ct, ...)` (§6.1): sets up a
+    /// recipient's context and opens one message.
+    ///
+    /// Returns `None` as [`Self::setup_recipient`] and [`HpkeContext::open`]
+    /// do.
+    #[must_use]
+    pub fn open(
+        self,
+        enc: &[u8],
+        recipient: &HpkePrivateKey,
+        info: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+        mode: HpkeMode<'_, HpkePublicKey>,
+    ) -> Option<Vec<u8>> {
+        self.setup_recipient(enc, recipient, info, mode)?
+            .open(aad, ciphertext)
+    }
+
+    /// `SendExport<MODE>(pkR, info, exporter_context, L, ...)` (§6.2): sets
+    /// up a sender's context and returns `(enc, exported)`, a secret of
+    /// `len` octets.
+    ///
+    /// Returns `None` as [`Self::setup_sender`] and [`HpkeContext::export`]
+    /// do.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`HpkeKem::generate_key_pair`] does.
+    #[must_use]
+    pub fn send_export<R: Csprng>(
+        self,
+        recipient: &HpkePublicKey,
+        info: &[u8],
+        exporter_context: &[u8],
+        len: usize,
+        mode: HpkeMode<'_, HpkePrivateKey>,
+        rng: &mut R,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        let (enc, context) = self.setup_sender(recipient, info, mode, rng)?;
+        Some((enc, context.export(exporter_context, len)?))
+    }
+
+    /// `ReceiveExport<MODE>(enc, skR, info, exporter_context, L, ...)`
+    /// (§6.2): sets up a recipient's context and returns the secret of `len`
+    /// octets the sender exported.
+    ///
+    /// Returns `None` as [`Self::setup_recipient`] and
+    /// [`HpkeContext::export`] do.
+    #[must_use]
+    pub fn receive_export(
+        self,
+        enc: &[u8],
+        recipient: &HpkePrivateKey,
+        info: &[u8],
+        exporter_context: &[u8],
+        len: usize,
+        mode: HpkeMode<'_, HpkePublicKey>,
+    ) -> Option<Vec<u8>> {
+        self.setup_recipient(enc, recipient, info, mode)?
+            .export(exporter_context, len)
+    }
+}
+
+/// One side's context (RFC 9180 §5.2): the ciphersuite, the role, the AEAD
+/// key, the base nonce the sequence number is XORed into, the exporter
+/// secret, and the sequence number.
 ///
 /// Sealing and opening advance the sequence number, so the two sides must
-/// process messages in the same order.
+/// process messages in the same order. The key, the base nonce and the
+/// exporter secret are wiped when the context is dropped.
 pub struct HpkeContext {
-    aead: HpkeAead,
+    suite: Hpke,
+    role: Role,
     key: Vec<u8>,
     base_nonce: Vec<u8>,
     exporter_secret: Vec<u8>,
     sequence: u64,
-    suite: [u8; 10],
 }
 
 impl Drop for HpkeContext {
     fn drop(&mut self) {
-        zeroize_slice(self.key.as_mut_slice());
-        zeroize_slice(self.base_nonce.as_mut_slice());
-        zeroize_slice(self.exporter_secret.as_mut_slice());
+        zeroize_slice(&mut self.key);
+        zeroize_slice(&mut self.base_nonce);
+        zeroize_slice(&mut self.exporter_secret);
     }
 }
 
@@ -325,58 +1126,85 @@ impl core::fmt::Debug for HpkeContext {
 }
 
 impl HpkeContext {
-    /// `ComputeNonce(seq)` (§5.2): the base nonce XORed with the sequence
-    /// number, big-endian in the nonce's own width.
+    /// `ComputeNonce(seq)` (§5.2): `xor(base_nonce, I2OSP(seq, Nn))`. The
+    /// sequence number is 64 bits wide, shorter than the nonce, as §5.2
+    /// allows, so the octets of `I2OSP(seq, Nn)` above its last eight are
+    /// zero.
     fn nonce(&self) -> Vec<u8> {
         let mut nonce = self.base_nonce.clone();
         let seq = self.sequence.to_be_bytes();
-        let offset = nonce.len() - seq.len();
-        for (byte, seq_byte) in nonce[offset..].iter_mut().zip(seq.iter()) {
+        for (byte, seq_byte) in nonce.iter_mut().rev().zip(seq.iter().rev()) {
             *byte ^= seq_byte;
         }
         nonce
     }
 
-    /// Seal `plaintext` with `aad` as the next message of this context.
+    /// `ContextS.Seal(aad, pt)` (§5.2): the ciphertext of `plaintext` with
+    /// its tag appended, `Nt` = 16 octets longer, as the next message of
+    /// this context.
     ///
-    /// Returns `None` from a spent context, one that has sealed `2^64 - 1`
-    /// messages: `IncrementSeq()` (§5.2) refuses to wrap. The RFC's limit is
-    /// `2^(8·Nn) - 1`, one per distinct nonce; a 64-bit counter reaches its
-    /// own limit first and so never repeats a nonce.
+    /// Returns `None` from a recipient's context, which §5.2 forbids to
+    /// encrypt, and under the export-only AEAD. Returns `None` from a spent
+    /// context, one that has sealed `2^64 − 1` messages: `IncrementSeq()`
+    /// refuses to overflow. The limit of §5.2 is `2^(8·Nn) − 1`, one message
+    /// per nonce; a 64-bit sequence number reaches its own limit first and
+    /// so never repeats a nonce.
     #[must_use]
     pub fn seal(&mut self, aad: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
+        if self.role != Role::Sender {
+            return None;
+        }
         let next = self.sequence.checked_add(1)?;
+        let aead = self.suite.aead.keyed(&self.key)?;
+        let mut ciphertext = Vec::with_capacity(plaintext.len() + TAG_BYTES);
+        ciphertext.extend_from_slice(plaintext);
         let mut nonce = self.nonce();
-        let ct = self.aead.seal(&self.key, &nonce, aad, plaintext);
-        zeroize_slice(nonce.as_mut_slice());
+        let tag = aead.encrypt_in_place(&nonce, aad, &mut ciphertext);
+        zeroize_slice(&mut nonce);
+        ciphertext.extend_from_slice(&tag);
         self.sequence = next;
-        Some(ct)
+        Some(ciphertext)
     }
 
-    /// Open the next message of this context.
+    /// `ContextR.Open(aad, ct)` (§5.2): the plaintext of the next message of
+    /// this context.
     ///
-    /// Returns `None` from a spent context, before anything is decrypted.
-    /// Returns `None` if authentication fails, in which case the sequence
-    /// number does not advance and the plaintext is wiped: a caller that
-    /// retries must supply the message this context is waiting for.
+    /// Returns `None` from a sender's context, which §5.2 forbids to
+    /// decrypt, under the export-only AEAD, and from a spent context, before
+    /// anything is decrypted. Returns `None` when `ciphertext` is shorter
+    /// than a tag or the tag does not verify; the sequence number then does
+    /// not advance and the plaintext is wiped, so a caller that retries must
+    /// supply the message this context is waiting for.
     #[must_use]
     pub fn open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
+        if self.role != Role::Recipient {
+            return None;
+        }
         let next = self.sequence.checked_add(1)?;
+        let aead = self.suite.aead.keyed(&self.key)?;
+        let (body, tag) = ciphertext.split_last_chunk::<TAG_BYTES>()?;
+        let mut plaintext = body.to_vec();
         let mut nonce = self.nonce();
-        let opened = self.aead.open(&self.key, &nonce, aad, ciphertext);
-        zeroize_slice(nonce.as_mut_slice());
-        let plaintext = opened?;
+        let verified = aead.decrypt_in_place(&nonce, aad, &mut plaintext, tag);
+        zeroize_slice(&mut nonce);
+        if !verified {
+            zeroize_slice(&mut plaintext);
+            return None;
+        }
         self.sequence = next;
         Some(plaintext)
     }
 
-    /// `Export(exporter_context, L)` (§5.3): a secret of `len` bytes bound to
-    /// this context and to `exporter_context`, for a caller that needs keying
-    /// material beside the AEAD's.
+    /// `Context.Export(exporter_context, L)` (§5.3): a secret of `len` octets
+    /// bound to this context and to `exporter_context`. Both sides export the
+    /// same secret, under every AEAD.
+    ///
+    /// Returns `None` when `len` exceeds `255·Nh`.
     #[must_use]
     pub fn export(&self, exporter_context: &[u8], len: usize) -> Option<Vec<u8>> {
         labeled_expand(
-            &self.suite,
+            self.suite.kdf,
+            &self.suite.suite_id(),
             &self.exporter_secret,
             b"sec",
             exporter_context,
@@ -384,651 +1212,375 @@ impl HpkeContext {
         )
     }
 
-    /// How many messages this context has sealed or opened.
+    /// The sequence number: how many messages this context has sealed or
+    /// opened.
     #[must_use]
     pub fn sequence(&self) -> u64 {
         self.sequence
     }
 }
 
-/// `KeySchedule<ROLE>(mode, shared_secret, info, psk, psk_id)` (§5.1).
-fn key_schedule(
-    aead: HpkeAead,
-    mode: HpkeMode,
-    shared_secret: &[u8],
-    info: &[u8],
-    psk: &[u8],
-    psk_id: &[u8],
-) -> Option<HpkeContext> {
-    // VerifyPSKInputs (§5.1): the key and its identifier appear together, and
-    // only in the modes that take one.
-    if psk.is_empty() != psk_id.is_empty() {
-        return None;
-    }
-    if mode.uses_psk() == psk.is_empty() {
-        return None;
-    }
-
-    let suite = suite_id(aead);
-    let mut psk_id_hash = labeled_extract(&suite, &[], b"psk_id_hash", psk_id);
-    let mut info_hash = labeled_extract(&suite, &[], b"info_hash", info);
-    let mut context = Vec::with_capacity(1 + psk_id_hash.len() + info_hash.len());
-    context.push(mode.id());
-    context.extend_from_slice(&psk_id_hash);
-    context.extend_from_slice(&info_hash);
-    zeroize_slice(psk_id_hash.as_mut_slice());
-    zeroize_slice(info_hash.as_mut_slice());
-
-    let mut secret = labeled_extract(&suite, shared_secret, b"secret", psk);
-    let key = labeled_expand(&suite, &secret, b"key", &context, aead.key_bytes());
-    let base_nonce = labeled_expand(&suite, &secret, b"base_nonce", &context, aead.nonce_bytes());
-    let exporter_secret = labeled_expand(&suite, &secret, b"exp", &context, DIGEST_BYTES);
-    zeroize_slice(secret.as_mut_slice());
-
-    Some(HpkeContext {
-        aead,
-        key: key?,
-        base_nonce: base_nonce?,
-        exporter_secret: exporter_secret?,
-        sequence: 0,
-        suite,
-    })
-}
-
-/// `KeySchedule` over a KEM shared secret, which is wiped whether or not a
-/// context comes of it: the tail of every `Setup` function of §5.1.
-fn context_from(
-    aead: HpkeAead,
-    mode: HpkeMode,
-    mut shared_secret: Vec<u8>,
-    info: &[u8],
-    psk: &[u8],
-    psk_id: &[u8],
-) -> Option<HpkeContext> {
-    let context = key_schedule(aead, mode, &shared_secret, info, psk, psk_id);
-    zeroize_slice(shared_secret.as_mut_slice());
-    context
-}
-
-/// `Encap(pkR)` (§4.1): a fresh ephemeral key pair, the Diffie-Hellman shared
-/// secret with the recipient, and the encapsulation that carries the ephemeral
-/// public key.
-fn encap<R: Csprng>(
-    recipient: &X25519PublicKey,
-    rng: &mut R,
-) -> Option<(Vec<u8>, [u8; X25519_LEN])> {
-    let (public, private) = X25519::generate(rng);
-    encap_with_ephemeral(recipient, &private, &public)
-}
-
-fn encap_with_ephemeral(
-    recipient: &X25519PublicKey,
-    ephemeral: &X25519PrivateKey,
-    ephemeral_public: &X25519PublicKey,
-) -> Option<(Vec<u8>, [u8; X25519_LEN])> {
-    let mut dh = ephemeral.agree(recipient)?;
-    let enc = ephemeral_public.to_raw_bytes();
-    let mut kem_context = Vec::with_capacity(2 * X25519_LEN);
-    kem_context.extend_from_slice(&enc);
-    kem_context.extend_from_slice(&recipient.to_raw_bytes());
-    let shared = extract_and_expand(&dh, &kem_context);
-    zeroize_slice(dh.as_mut_slice());
-    Some((shared?, enc))
-}
-
-/// `Decap(enc, skR)` (§4.1).
-fn decap(enc: &[u8], recipient: &X25519PrivateKey) -> Option<Vec<u8>> {
-    let peer = X25519PublicKey::from_raw_bytes(enc.try_into().ok()?);
-    let mut dh = recipient.agree(&peer)?;
-    let mut kem_context = Vec::with_capacity(2 * X25519_LEN);
-    kem_context.extend_from_slice(enc);
-    kem_context.extend_from_slice(&recipient.to_public_key().to_raw_bytes());
-    let shared = extract_and_expand(&dh, &kem_context);
-    zeroize_slice(dh.as_mut_slice());
-    shared
-}
-
-/// `dh = DH(sk1, pk1) ‖ DH(sk2, pk2)`, the concatenation `AuthEncap` and
-/// `AuthDecap` extract from (§4.1). Each agreement is wiped once copied, and
-/// what was copied is wiped when the second agreement fails: in `AuthDecap`,
-/// on a sender's key of low order.
-fn concatenated_agreements(
-    first: (&X25519PrivateKey, &X25519PublicKey),
-    second: (&X25519PrivateKey, &X25519PublicKey),
-) -> Option<Vec<u8>> {
-    let mut dh = Vec::with_capacity(2 * X25519_LEN);
-    let mut first_dh = first.0.agree(first.1)?;
-    dh.extend_from_slice(&first_dh);
-    zeroize_slice(first_dh.as_mut_slice());
-    let Some(mut second_dh) = second.0.agree(second.1) else {
-        zeroize_slice(dh.as_mut_slice());
-        return None;
-    };
-    dh.extend_from_slice(&second_dh);
-    zeroize_slice(second_dh.as_mut_slice());
-    Some(dh)
-}
-
-/// `AuthEncap(pkR, skS)` (§4.1): the ephemeral agreement followed by the
-/// sender's own, with both public keys bound into the context.
-fn auth_encap_with_ephemeral(
-    recipient: &X25519PublicKey,
-    sender: &X25519PrivateKey,
-    ephemeral: &X25519PrivateKey,
-    ephemeral_public: &X25519PublicKey,
-) -> Option<(Vec<u8>, [u8; X25519_LEN])> {
-    let mut dh = concatenated_agreements((ephemeral, recipient), (sender, recipient))?;
-
-    let enc = ephemeral_public.to_raw_bytes();
-    let mut kem_context = Vec::with_capacity(3 * X25519_LEN);
-    kem_context.extend_from_slice(&enc);
-    kem_context.extend_from_slice(&recipient.to_raw_bytes());
-    kem_context.extend_from_slice(&sender.to_public_key().to_raw_bytes());
-    let shared = extract_and_expand(&dh, &kem_context);
-    zeroize_slice(dh.as_mut_slice());
-    Some((shared?, enc))
-}
-
-/// `AuthDecap(enc, skR, pkS)` (§4.1).
-fn auth_decap(
-    enc: &[u8],
-    recipient: &X25519PrivateKey,
-    sender: &X25519PublicKey,
-) -> Option<Vec<u8>> {
-    let peer = X25519PublicKey::from_raw_bytes(enc.try_into().ok()?);
-    let mut dh = concatenated_agreements((recipient, &peer), (recipient, sender))?;
-
-    let mut kem_context = Vec::with_capacity(3 * X25519_LEN);
-    kem_context.extend_from_slice(enc);
-    kem_context.extend_from_slice(&recipient.to_public_key().to_raw_bytes());
-    kem_context.extend_from_slice(&sender.to_raw_bytes());
-    let shared = extract_and_expand(&dh, &kem_context);
-    zeroize_slice(dh.as_mut_slice());
-    shared
-}
-
-/// HPKE over DHKEM(X25519, HKDF-SHA256), RFC 9180.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Hpke;
-
-impl Hpke {
-    /// `DeriveKeyPair(ikm)` (§7.1.3): the X25519 key pair an input keying
-    /// material determines, for callers that derive a recipient's key from a
-    /// seed rather than generating one.
-    ///
-    /// Returns `None` only if the expansion fails, which it cannot for a
-    /// 32-byte output.
-    #[must_use]
-    pub fn derive_key_pair(ikm: &[u8]) -> Option<(X25519PrivateKey, X25519PublicKey)> {
-        derive_key_pair(ikm)
-    }
-
-    /// `SetupBaseS(pkR, info)` (§5.1.1): an encapsulation and a sender
-    /// context.
-    #[must_use]
-    pub fn setup_sender<R: Csprng>(
-        aead: HpkeAead,
-        recipient: &X25519PublicKey,
-        info: &[u8],
-        rng: &mut R,
-    ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (shared, enc) = encap(recipient, rng)?;
-        let context = context_from(aead, HpkeMode::Base, shared, info, &[], &[])?;
-        Some((enc, context))
-    }
-
-    /// `SetupBaseR(enc, skR, info)` (§5.1.1).
-    #[must_use]
-    pub fn setup_receiver(
-        aead: HpkeAead,
-        enc: &[u8],
-        recipient: &X25519PrivateKey,
-        info: &[u8],
-    ) -> Option<HpkeContext> {
-        let shared = decap(enc, recipient)?;
-        context_from(aead, HpkeMode::Base, shared, info, &[], &[])
-    }
-
-    /// `SetupPSKS(pkR, info, psk, psk_id)` (§5.1.2).
-    #[must_use]
-    pub fn setup_sender_psk<R: Csprng>(
-        aead: HpkeAead,
-        recipient: &X25519PublicKey,
-        info: &[u8],
-        psk: &[u8],
-        psk_id: &[u8],
-        rng: &mut R,
-    ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (shared, enc) = encap(recipient, rng)?;
-        let context = context_from(aead, HpkeMode::Psk, shared, info, psk, psk_id)?;
-        Some((enc, context))
-    }
-
-    /// `SetupPSKR(enc, skR, info, psk, psk_id)` (§5.1.2).
-    #[must_use]
-    pub fn setup_receiver_psk(
-        aead: HpkeAead,
-        enc: &[u8],
-        recipient: &X25519PrivateKey,
-        info: &[u8],
-        psk: &[u8],
-        psk_id: &[u8],
-    ) -> Option<HpkeContext> {
-        let shared = decap(enc, recipient)?;
-        context_from(aead, HpkeMode::Psk, shared, info, psk, psk_id)
-    }
-
-    /// `SetupAuthS(pkR, info, skS)` (§5.1.3).
-    #[must_use]
-    pub fn setup_sender_auth<R: Csprng>(
-        aead: HpkeAead,
-        recipient: &X25519PublicKey,
-        info: &[u8],
-        sender: &X25519PrivateKey,
-        rng: &mut R,
-    ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (ephemeral_public, ephemeral) = X25519::generate(rng);
-        let (shared, enc) =
-            auth_encap_with_ephemeral(recipient, sender, &ephemeral, &ephemeral_public)?;
-        let context = context_from(aead, HpkeMode::Auth, shared, info, &[], &[])?;
-        Some((enc, context))
-    }
-
-    /// `SetupAuthR(enc, skR, info, pkS)` (§5.1.3).
-    #[must_use]
-    pub fn setup_receiver_auth(
-        aead: HpkeAead,
-        enc: &[u8],
-        recipient: &X25519PrivateKey,
-        info: &[u8],
-        sender: &X25519PublicKey,
-    ) -> Option<HpkeContext> {
-        let shared = auth_decap(enc, recipient, sender)?;
-        context_from(aead, HpkeMode::Auth, shared, info, &[], &[])
-    }
-
-    /// `SetupAuthPSKS(pkR, info, psk, psk_id, skS)` (§5.1.4).
-    #[must_use]
-    pub fn setup_sender_auth_psk<R: Csprng>(
-        aead: HpkeAead,
-        recipient: &X25519PublicKey,
-        info: &[u8],
-        psk: &[u8],
-        psk_id: &[u8],
-        sender: &X25519PrivateKey,
-        rng: &mut R,
-    ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (ephemeral_public, ephemeral) = X25519::generate(rng);
-        let (shared, enc) =
-            auth_encap_with_ephemeral(recipient, sender, &ephemeral, &ephemeral_public)?;
-        let context = context_from(aead, HpkeMode::AuthPsk, shared, info, psk, psk_id)?;
-        Some((enc, context))
-    }
-
-    /// `SetupAuthPSKR(enc, skR, info, psk, psk_id, pkS)` (§5.1.4).
-    #[must_use]
-    pub fn setup_receiver_auth_psk(
-        aead: HpkeAead,
-        enc: &[u8],
-        recipient: &X25519PrivateKey,
-        info: &[u8],
-        psk: &[u8],
-        psk_id: &[u8],
-        sender: &X25519PublicKey,
-    ) -> Option<HpkeContext> {
-        let shared = auth_decap(enc, recipient, sender)?;
-        context_from(aead, HpkeMode::AuthPsk, shared, info, psk, psk_id)
-    }
-
-    /// `Seal(pkR, info, aad, pt)` (§6.1): the single-shot base-mode API, which
-    /// sets up a context, seals one message and discards the context.
-    #[must_use]
-    pub fn seal<R: Csprng>(
-        aead: HpkeAead,
-        recipient: &X25519PublicKey,
-        info: &[u8],
-        aad: &[u8],
-        plaintext: &[u8],
-        rng: &mut R,
-    ) -> Option<([u8; X25519_LEN], Vec<u8>)> {
-        let (enc, mut context) = Self::setup_sender(aead, recipient, info, rng)?;
-        let ciphertext = context.seal(aad, plaintext)?;
-        Some((enc, ciphertext))
-    }
-
-    /// `Open(enc, skR, info, aad, ct)` (§6.1).
-    #[must_use]
-    pub fn open(
-        aead: HpkeAead,
-        enc: &[u8],
-        recipient: &X25519PrivateKey,
-        info: &[u8],
-        aad: &[u8],
-        ciphertext: &[u8],
-    ) -> Option<Vec<u8>> {
-        let mut context = Self::setup_receiver(aead, enc, recipient, info)?;
-        context.open(aad, ciphertext)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{parse_vector_map, tagged_field, tagged_field_or_empty};
-    use std::collections::HashMap;
+    use crate::test_utils::{decode_hex, kat_records, KatRecord};
 
     const VECTORS: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/vectors/hpke_rfc9180.txt"
+        "/tests/vectors/rfc9180_test_vectors.txt"
     ));
 
-    /// One subsection of Appendix A: the suite and mode as the vector file
-    /// spells them, with the parameters they name.
-    struct Case {
-        tag: &'static str,
-        aead: HpkeAead,
-        mode: HpkeMode,
+    /// The sequence numbers whose encryptions the vector file keeps.
+    const SEQUENCE_NUMBERS: [u64; 6] = [0, 1, 2, 4, 255, 256];
+
+    type Vector = KatRecord<'static, Hpke>;
+
+    /// The vectors, each under the ciphersuite its `set` line names by
+    /// `kem_id`, `kdf_id` and `aead_id`.
+    fn vectors() -> Vec<Vector> {
+        kat_records(VECTORS, |set| {
+            let ids: Vec<u16> = set
+                .split_whitespace()
+                .map(|id| u16::from_str_radix(id.trim_start_matches("0x"), 16).expect("an id"))
+                .collect();
+            let [kem, kdf, aead] = ids[..] else {
+                panic!("set {set:?} names three identifiers");
+            };
+            Hpke::new(
+                HpkeKem::from_id(kem).expect("a KEM of Table 2"),
+                HpkeKdf::from_id(kdf).expect("a KDF of Table 3"),
+                HpkeAead::from_id(aead).expect("an AEAD of Table 5"),
+            )
+        })
     }
 
-    const CASES: [Case; 8] = [
-        Case {
-            tag: "AESGCM128_BASE",
-            aead: HpkeAead::Aes128Gcm,
-            mode: HpkeMode::Base,
-        },
-        Case {
-            tag: "AESGCM128_PSK",
-            aead: HpkeAead::Aes128Gcm,
-            mode: HpkeMode::Psk,
-        },
-        Case {
-            tag: "AESGCM128_AUTH",
-            aead: HpkeAead::Aes128Gcm,
-            mode: HpkeMode::Auth,
-        },
-        Case {
-            tag: "AESGCM128_AUTHPSK",
-            aead: HpkeAead::Aes128Gcm,
-            mode: HpkeMode::AuthPsk,
-        },
-        Case {
-            tag: "CHACHA20POLY1305_BASE",
-            aead: HpkeAead::ChaCha20Poly1305,
-            mode: HpkeMode::Base,
-        },
-        Case {
-            tag: "CHACHA20POLY1305_PSK",
-            aead: HpkeAead::ChaCha20Poly1305,
-            mode: HpkeMode::Psk,
-        },
-        Case {
-            tag: "CHACHA20POLY1305_AUTH",
-            aead: HpkeAead::ChaCha20Poly1305,
-            mode: HpkeMode::Auth,
-        },
-        Case {
-            tag: "CHACHA20POLY1305_AUTHPSK",
-            aead: HpkeAead::ChaCha20Poly1305,
-            mode: HpkeMode::AuthPsk,
-        },
-    ];
-
-    fn number(map: &HashMap<&str, &str>, tag: &str, name: &str) -> u64 {
-        let key = format!("{tag}_{name}");
-        map.get(key.as_str())
-            .unwrap_or_else(|| panic!("{key} in the vector file"))
-            .parse()
-            .unwrap_or_else(|_| panic!("{key} is a number"))
+    fn field(vector: &Vector, name: &str) -> Vec<u8> {
+        let hex = vector
+            .fields
+            .get(name)
+            .unwrap_or_else(|| panic!("vector {}: no {name}", vector.count));
+        decode_hex(hex)
     }
 
-    fn private_key(bytes: &[u8]) -> X25519PrivateKey {
-        X25519PrivateKey::from_raw_bytes(bytes.try_into().expect("a 32-byte scalar"))
+    /// A field only the PSK modes have; `default_psk` and `default_psk_id`
+    /// are the empty string (§5.1).
+    fn psk_field(vector: &Vector, name: &str) -> Vec<u8> {
+        vector
+            .fields
+            .get(name)
+            .map(|hex| decode_hex(hex))
+            .unwrap_or_default()
     }
 
-    fn public_key(bytes: &[u8]) -> X25519PublicKey {
-        X25519PublicKey::from_raw_bytes(bytes.try_into().expect("a 32-byte u-coordinate"))
+    /// `KeySchedule<ROLE>` over a vector's `shared_secret`, `info` and mode.
+    /// The key schedule reads a mode's identifier and PSK inputs and not the
+    /// sender's key, for which `()` stands here.
+    fn scheduled(vector: &Vector, role: Role) -> HpkeContext {
+        let (psk, psk_id) = (psk_field(vector, "psk"), psk_field(vector, "psk_id"));
+        let mode = match vector.fields["mode"] {
+            "0" => HpkeMode::Base,
+            "1" => HpkeMode::Psk {
+                psk: &psk,
+                psk_id: &psk_id,
+            },
+            "2" => HpkeMode::Auth { sender: &() },
+            "3" => HpkeMode::AuthPsk {
+                psk: &psk,
+                psk_id: &psk_id,
+                sender: &(),
+            },
+            mode => panic!("vector {}: mode {mode}", vector.count),
+        };
+        vector
+            .params
+            .key_schedule(
+                role,
+                mode,
+                &field(vector, "shared_secret"),
+                &field(vector, "info"),
+            )
+            .unwrap_or_else(|| panic!("vector {}: the key schedule", vector.count))
     }
 
-    /// The suite identifiers of §7 are in the vector file, so the constants
-    /// this module derives its suite string from are checked against it.
+    /// Tables 2, 3 and 5 of §7, row by row, and `from_id` as the inverse of
+    /// `id`: every value the tables do not register is refused, the reserved
+    /// 0x0000 among them.
     #[test]
-    fn suite_identifiers_match_the_appendix() {
-        let map = parse_vector_map(VECTORS);
-        for case in &CASES {
-            let tag = case.tag;
+    fn identifiers_and_sizes_are_those_of_tables_2_3_and_5() {
+        // Table 2: kem_id, Nsecret, Nenc, Npk, Nsk.
+        let table_2 = [
+            (0x0010, 32, 65, 65, 32),
+            (0x0011, 48, 97, 97, 48),
+            (0x0012, 64, 133, 133, 66),
+            (0x0020, 32, 32, 32, 32),
+            (0x0021, 64, 56, 56, 56),
+        ];
+        assert_eq!(
+            HpkeKem::ALL.map(|kem| (
+                kem.id(),
+                kem.shared_secret_len(),
+                kem.enc_len(),
+                kem.public_key_len(),
+                kem.private_key_len()
+            )),
+            table_2
+        );
+        // Table 3: kdf_id, Nh.
+        let table_3 = [(0x0001, 32), (0x0002, 48), (0x0003, 64)];
+        assert_eq!(
+            HpkeKdf::ALL.map(|kdf| (kdf.id(), kdf.extract_len())),
+            table_3
+        );
+        // Table 5: aead_id, Nk; Nn is 12 and Nt 16 in each row that has them.
+        let table_5 = [
+            (0x0001, Some(16)),
+            (0x0002, Some(32)),
+            (0x0003, Some(32)),
+            (0xffff, None),
+        ];
+        assert_eq!(
+            HpkeAead::ALL.map(|aead| (aead.id(), aead.key_len())),
+            table_5
+        );
+        assert_eq!((NONCE_BYTES, TAG_BYTES), (12, 16));
+
+        for id in 0..=u16::MAX {
             assert_eq!(
-                u64::from(case.mode.id()),
-                number(&map, tag, "MODE"),
-                "{tag}: mode"
+                HpkeKem::from_id(id).map(HpkeKem::id),
+                table_2.iter().map(|row| row.0).find(|kem_id| *kem_id == id)
             );
             assert_eq!(
-                u64::from(KEM_ID),
-                number(&map, tag, "KEM_ID"),
-                "{tag}: kem_id"
+                HpkeKdf::from_id(id).map(HpkeKdf::id),
+                table_3.iter().map(|row| row.0).find(|kdf_id| *kdf_id == id)
             );
             assert_eq!(
-                u64::from(KDF_ID),
-                number(&map, tag, "KDF_ID"),
-                "{tag}: kdf_id"
-            );
-            assert_eq!(
-                u64::from(case.aead.id()),
-                number(&map, tag, "AEAD_ID"),
-                "{tag}: aead_id"
+                HpkeAead::from_id(id).map(HpkeAead::id),
+                table_5
+                    .iter()
+                    .map(|row| row.0)
+                    .find(|aead_id| *aead_id == id)
             );
         }
     }
 
-    /// `DeriveKeyPair(ikm)` of §7.1.3 for the ephemeral and recipient key
-    /// pairs the appendix lists and, in the auth modes, the sender's.
+    /// What this module fixes for a NIST curve agrees with the curve: the
+    /// order is the one §7.1.3 lists, `Nsk` is its octet length and that of
+    /// a coordinate, and `bitmask` keeps the bits of its leading octet.
     #[test]
-    fn derive_key_pair_matches_the_appendix() {
-        let map = parse_vector_map(VECTORS);
-        for case in &CASES {
-            let tag = case.tag;
-            let mut roles = vec![("IKME", "SKEM", "PKEM"), ("IKMR", "SKRM", "PKRM")];
-            if !tagged_field_or_empty(&map, tag, "IKMS").is_empty() {
-                roles.push(("IKMS", "SKSM", "PKSM"));
-            }
-            for (ikm, sk, pk) in roles {
-                let (private, public) =
-                    derive_key_pair(&tagged_field(&map, tag, ikm)).expect("a derived key pair");
-                assert_eq!(
-                    private.to_raw_bytes().to_vec(),
-                    tagged_field(&map, tag, sk),
-                    "{tag}: {sk}"
-                );
-                assert_eq!(
-                    public.to_raw_bytes().to_vec(),
-                    tagged_field(&map, tag, pk),
-                    "{tag}: {pk}"
-                );
-            }
+    fn nist_curve_constants_are_those_of_section_7_1_3() {
+        let orders = [
+            (
+                HpkeKem::P256HkdfSha256,
+                "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+            ),
+            (
+                HpkeKem::P384HkdfSha384,
+                "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf\
+                 581a0db248b0a77aecec196accc52973",
+            ),
+            (
+                HpkeKem::P521HkdfSha512,
+                "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\
+                 fa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409",
+            ),
+        ];
+        for (kem, order) in orders {
+            let Group::Nist { curve, bitmask } = kem.group() else {
+                panic!("{kem:?} is a NIST-curve KEM");
+            };
+            let curve = curve();
+            let nsk = kem.private_key_len();
+            assert_eq!(curve.n, BigUint::from_be_bytes(&decode_hex(order)));
+            assert_eq!(curve.n.bits().div_ceil(8), nsk);
+            assert_eq!(curve.coord_len, nsk);
+            assert_eq!(bitmask, u8::MAX >> (8 * nsk - curve.n.bits()));
         }
     }
 
-    /// Encapsulation and decapsulation, each against the appendix's `enc` and
-    /// shared secret: the sender's side with the appendix's own ephemeral key,
-    /// the recipient's from `enc` alone.
+    /// `DeriveKeyPair(ikmX)` (§7.1.3) for role `X` of a vector, with `pkXm`
+    /// and `skXm` checked against it.
+    ///
+    /// For X25519 and X448 the vectors give `skXm` as `DeriveKeyPair` returns
+    /// the scalar, before the clamp of `SerializePrivateKey` (§7.1.2): vector
+    /// 0's `skEm` begins 0x52, and a clamped X25519 scalar has the low three
+    /// bits of its first octet clear. The scalar the key holds is therefore
+    /// what is compared.
+    fn derived(vector: &Vector, role: &str) -> HpkePrivateKey {
+        let (private, public) = vector
+            .params
+            .kem
+            .derive_key_pair(&field(vector, &format!("ikm{role}")))
+            .expect("a key pair");
+        assert_eq!(
+            public.serialize(),
+            field(vector, &format!("pk{role}m")),
+            "vector {}: pk{role}m",
+            vector.count
+        );
+        let scalar = match &private.key {
+            PrivateKey::Nist(_) => private.serialize(),
+            PrivateKey::X25519(key) => key.to_raw_bytes().to_vec(),
+            PrivateKey::X448(key) => key.to_raw_bytes().to_vec(),
+        };
+        assert_eq!(
+            scalar,
+            field(vector, &format!("sk{role}m")),
+            "vector {}: sk{role}m",
+            vector.count
+        );
+        private
+    }
+
+    /// The KEM of every vector: `DeriveKeyPair` gives its ephemeral and
+    /// recipient key pairs and, in the auth modes, its sender's; `Encap` or
+    /// `AuthEncap` with that ephemeral key gives its `enc` and
+    /// `shared_secret`; and `Decap` or `AuthDecap` recovers the
+    /// `shared_secret` from `enc` (§4.1).
     #[test]
-    fn kem_matches_the_appendix() {
-        let map = parse_vector_map(VECTORS);
-        for case in &CASES {
-            let tag = case.tag;
-            let ephemeral = private_key(&tagged_field(&map, tag, "SKEM"));
-            let ephemeral_public = public_key(&tagged_field(&map, tag, "PKEM"));
-            let recipient = private_key(&tagged_field(&map, tag, "SKRM"));
-            let recipient_public = public_key(&tagged_field(&map, tag, "PKRM"));
-            let expected_enc = tagged_field(&map, tag, "ENC");
-            let expected_shared = tagged_field(&map, tag, "SHARED_SECRET");
-            let sender = tagged_field_or_empty(&map, tag, "SKSM");
+    fn derive_key_pair_encap_and_decap_match_the_vectors() {
+        for vector in &vectors() {
+            let kem = vector.params.kem;
+            let ephemeral = derived(vector, "E");
+            let recipient = derived(vector, "R");
+            let sender = vector
+                .fields
+                .contains_key("ikmS")
+                .then(|| derived(vector, "S"));
+            let shared_secret = field(vector, "shared_secret");
 
-            let (shared, enc) = if sender.is_empty() {
-                encap_with_ephemeral(&recipient_public, &ephemeral, &ephemeral_public)
-            } else {
-                auth_encap_with_ephemeral(
-                    &recipient_public,
-                    &private_key(&sender),
-                    &ephemeral,
-                    &ephemeral_public,
-                )
-            }
-            .expect("encapsulation");
-            assert_eq!(enc.to_vec(), expected_enc, "{tag}: enc");
-            assert_eq!(shared, expected_shared, "{tag}: encapsulated shared secret");
-
-            let decapsulated = if sender.is_empty() {
-                decap(&enc, &recipient)
-            } else {
-                auth_decap(
-                    &enc,
-                    &recipient,
-                    &public_key(&tagged_field(&map, tag, "PKSM")),
-                )
-            }
-            .expect("decapsulation");
+            let (encapsulated, enc) = kem
+                .encap(&ephemeral, &recipient.public, sender.as_ref())
+                .expect("encapsulation");
+            assert_eq!(enc, field(vector, "enc"), "vector {}: enc", vector.count);
             assert_eq!(
-                decapsulated, expected_shared,
-                "{tag}: decapsulated shared secret"
+                encapsulated, shared_secret,
+                "vector {}: the encapsulated shared_secret",
+                vector.count
+            );
+            let sender = sender.as_ref().map(|sender| &sender.public);
+            assert_eq!(
+                kem.decap(&enc, &recipient, sender),
+                Some(shared_secret),
+                "vector {}: the decapsulated shared_secret",
+                vector.count
             );
         }
     }
 
-    /// The key schedule of §5.1, value by value: the context string it builds,
-    /// the secret it extracts, and the key, base nonce and exporter secret it
-    /// expands. The first two are recomputed here, so a mislabelled extract
-    /// shows up as itself rather than as a wrong key.
+    /// The key schedule of §5.1, value by value: the `key_schedule_context`
+    /// it builds, the `secret` it extracts, and the `key`, `base_nonce` and
+    /// `exporter_secret` it expands, the first two empty under the
+    /// export-only AEAD. The context string and the secret are recomputed
+    /// here, so a mislabelled extract shows up as itself and not as a wrong
+    /// key.
     #[test]
-    fn key_schedule_matches_the_appendix() {
-        let map = parse_vector_map(VECTORS);
-        for case in &CASES {
-            let tag = case.tag;
-            let shared = tagged_field(&map, tag, "SHARED_SECRET");
-            let info = tagged_field(&map, tag, "INFO");
-            let psk = tagged_field_or_empty(&map, tag, "PSK");
-            let psk_id = tagged_field_or_empty(&map, tag, "PSK_ID");
-
-            let suite = suite_id(case.aead);
-            let mut key_schedule_context = vec![case.mode.id()];
-            key_schedule_context.extend_from_slice(&labeled_extract(
-                &suite,
+    fn key_schedule_matches_the_vectors() {
+        for vector in &vectors() {
+            let suite = vector.params;
+            let (kdf, suite_id) = (suite.kdf, suite.suite_id());
+            let mode_id: u8 = vector.fields["mode"].parse().expect("a mode");
+            let psk_id_hash = labeled_extract(
+                kdf,
+                &suite_id,
                 &[],
                 b"psk_id_hash",
-                &psk_id,
-            ));
-            key_schedule_context.extend_from_slice(&labeled_extract(
-                &suite,
-                &[],
-                b"info_hash",
-                &info,
-            ));
+                &psk_field(vector, "psk_id"),
+            );
+            let info_hash =
+                labeled_extract(kdf, &suite_id, &[], b"info_hash", &field(vector, "info"));
             assert_eq!(
-                key_schedule_context,
-                tagged_field(&map, tag, "KEY_SCHEDULE_CONTEXT"),
-                "{tag}: key_schedule_context"
+                [&[mode_id], psk_id_hash.as_slice(), &info_hash].concat(),
+                field(vector, "key_schedule_context"),
+                "vector {}: key_schedule_context",
+                vector.count
             );
             assert_eq!(
-                labeled_extract(&suite, &shared, b"secret", &psk),
-                tagged_field(&map, tag, "SECRET"),
-                "{tag}: secret"
+                labeled_extract(
+                    kdf,
+                    &suite_id,
+                    &field(vector, "shared_secret"),
+                    b"secret",
+                    &psk_field(vector, "psk")
+                ),
+                field(vector, "secret"),
+                "vector {}: secret",
+                vector.count
             );
 
-            let context = key_schedule(case.aead, case.mode, &shared, &info, &psk, &psk_id)
-                .expect("the key schedule");
-            assert_eq!(context.key, tagged_field(&map, tag, "KEY"), "{tag}: key");
-            assert_eq!(
-                context.base_nonce,
-                tagged_field(&map, tag, "BASE_NONCE"),
-                "{tag}: base_nonce"
-            );
-            assert_eq!(
-                context.exporter_secret,
-                tagged_field(&map, tag, "EXPORTER_SECRET"),
-                "{tag}: exporter_secret"
-            );
-        }
-    }
-
-    /// `ComputeNonce(seq)` of §5.2 for the two sequence numbers the appendix
-    /// lists nonces for.
-    #[test]
-    fn computed_nonces_match_the_appendix() {
-        let map = parse_vector_map(VECTORS);
-        for case in &CASES {
-            let tag = case.tag;
-            let mut context = key_schedule(
-                case.aead,
-                case.mode,
-                &tagged_field(&map, tag, "SHARED_SECRET"),
-                &tagged_field(&map, tag, "INFO"),
-                &tagged_field_or_empty(&map, tag, "PSK"),
-                &tagged_field_or_empty(&map, tag, "PSK_ID"),
-            )
-            .expect("the key schedule");
-            for sequence in 0..2u64 {
-                context.sequence = sequence;
+            let context = scheduled(vector, Role::Sender);
+            for (name, value) in [
+                ("key", &context.key),
+                ("base_nonce", &context.base_nonce),
+                ("exporter_secret", &context.exporter_secret),
+            ] {
                 assert_eq!(
-                    context.nonce(),
-                    tagged_field(&map, tag, &format!("SEQ{sequence}_NONCE")),
-                    "{tag}: nonce at sequence {sequence}"
+                    *value,
+                    field(vector, name),
+                    "vector {}: {name}",
+                    vector.count
                 );
             }
         }
     }
 
-    /// The vector file holds Appendix A.1 and A.2, whose AEADs are
-    /// AES-128-GCM and ChaCha20-Poly1305, so AES-256-GCM is checked here:
-    /// `aead_id` 0x0002 with `Nk = 32` (§7.3), a sealed record that is
-    /// AES-256-GCM's own ciphertext and tag under the context's key and
-    /// first nonce, and one that the recipient opens unless it was changed.
+    /// `ComputeNonce(seq)`, `ContextS.Seal` and `ContextR.Open` (§5.2) at
+    /// each sequence number the vector file keeps, the context placed there
+    /// directly. An export-only vector has no encryptions.
     #[test]
-    fn aes_256_gcm_records_are_the_aeads_own_and_open() {
-        let aead = HpkeAead::Aes256Gcm;
-        assert_eq!((aead.id(), aead.key_bytes()), (0x0002, 32));
-        let (recipient, recipient_public) = derive_key_pair(b"recipient").expect("a key pair");
-        let mut rng = crate::CtrDrbgAes256::new(&[0x9c; 48]);
-        let (enc, mut sender) =
-            Hpke::setup_sender(aead, &recipient_public, b"info", &mut rng).expect("setup");
-        let key: [u8; 32] = sender.key.as_slice().try_into().expect("Nk = 32");
-        let nonce = sender.nonce();
-        let message = b"a record under AES-256-GCM";
-        let sealed = sender.seal(b"aad", message).expect("seal");
-
-        let mut expected = message.to_vec();
-        let tag = Gcm::new(Aes256Ct::new(&key)).encrypt(&nonce, b"aad", &mut expected);
-        expected.extend_from_slice(&tag);
-        assert_eq!(sealed, expected);
-
-        let receiver = || Hpke::setup_receiver(aead, &enc, &recipient, b"info").expect("setup");
-        assert_eq!(
-            receiver().open(b"aad", &sealed).as_deref(),
-            Some(message.as_slice())
-        );
-        let mut changed = sealed.clone();
-        changed[0] ^= 0x01;
-        assert!(receiver().open(b"aad", &changed).is_none());
-        assert!(receiver().open(b"other", &sealed).is_none());
-        assert!(receiver().open(b"aad", &sealed[..TAG_BYTES - 1]).is_none());
+    fn nonces_and_ciphertexts_match_the_vectors() {
+        for vector in &vectors() {
+            if vector.params.aead == HpkeAead::ExportOnly {
+                assert!(!vector.fields.contains_key("encryption_0_ct"));
+                continue;
+            }
+            for sequence in SEQUENCE_NUMBERS {
+                let part = |name: &str| field(vector, &format!("encryption_{sequence}_{name}"));
+                let at = |role| {
+                    let mut context = scheduled(vector, role);
+                    context.sequence = sequence;
+                    context
+                };
+                let (mut sender, mut recipient) = (at(Role::Sender), at(Role::Recipient));
+                assert_eq!(
+                    sender.nonce(),
+                    part("nonce"),
+                    "vector {}: nonce {sequence}",
+                    vector.count
+                );
+                assert_eq!(
+                    sender.seal(&part("aad"), &part("pt")),
+                    Some(part("ct")),
+                    "vector {}: ct {sequence}",
+                    vector.count
+                );
+                assert_eq!(
+                    recipient.open(&part("aad"), &part("ct")),
+                    Some(part("pt")),
+                    "vector {}: pt {sequence}",
+                    vector.count
+                );
+            }
+        }
     }
 
-    /// A context whose counter has reached its last value seals and opens
-    /// nothing more, so no nonce is ever used twice.
+    /// A context whose sequence number has reached its last value seals and
+    /// opens nothing more, so no nonce is used twice.
     #[test]
     fn a_spent_context_seals_and_opens_nothing_further() {
-        let context = || {
-            let mut context = key_schedule(
-                HpkeAead::Aes128Gcm,
-                HpkeMode::Base,
-                &[0x01u8; SECRET_BYTES],
-                b"info",
-                &[],
-                &[],
-            )
-            .expect("the key schedule");
+        let suite = Hpke::new(
+            HpkeKem::X25519HkdfSha256,
+            HpkeKdf::HkdfSha256,
+            HpkeAead::Aes128Gcm,
+        );
+        let context = |role| {
+            let mode = HpkeMode::<HpkePublicKey>::Base;
+            let mut context = suite
+                .key_schedule(role, mode, &[0x01; 32], b"info")
+                .expect("the key schedule");
             context.sequence = u64::MAX - 1;
             context
         };
-        let (mut sender, mut receiver) = (context(), context());
+        let (mut sender, mut recipient) = (context(Role::Sender), context(Role::Recipient));
         let last = sender
             .seal(b"aad", b"the last message")
             .expect("the last message");
@@ -1036,37 +1588,19 @@ mod tests {
         assert_eq!(sender.sequence(), u64::MAX);
 
         assert_eq!(
-            receiver.open(b"aad", &last).as_deref(),
+            recipient.open(b"aad", &last).as_deref(),
             Some(&b"the last message"[..])
         );
         // The message a spent context would be waiting for, sealed under the
         // nonce of that sequence number, is refused like any other.
-        let nonce = receiver.nonce();
-        let beyond = receiver
+        let mut beyond = b"one too many".to_vec();
+        let tag = suite
             .aead
-            .seal(&receiver.key, &nonce, b"aad", b"one too many");
-        assert!(receiver.open(b"aad", &beyond).is_none());
-        assert_eq!(receiver.sequence(), u64::MAX);
-    }
-
-    /// VerifyPSKInputs (§5.1): a key without its identifier, an identifier
-    /// without its key, a PSK given to a mode that takes none, and a PSK
-    /// withheld from a mode that requires one all refuse to build a context.
-    #[test]
-    fn key_schedule_refuses_inconsistent_psk_inputs() {
-        let shared = [0x01u8; SECRET_BYTES];
-        let psk = b"pre-shared key";
-        let psk_id = b"identifier";
-        let schedule = |mode, psk: &[u8], psk_id: &[u8]| {
-            key_schedule(HpkeAead::Aes128Gcm, mode, &shared, b"info", psk, psk_id).is_some()
-        };
-        assert!(!schedule(HpkeMode::Psk, psk, &[]));
-        assert!(!schedule(HpkeMode::Psk, &[], psk_id));
-        assert!(!schedule(HpkeMode::Base, psk, psk_id));
-        assert!(!schedule(HpkeMode::Auth, psk, psk_id));
-        assert!(!schedule(HpkeMode::Psk, &[], &[]));
-        assert!(!schedule(HpkeMode::AuthPsk, &[], &[]));
-        assert!(schedule(HpkeMode::Base, &[], &[]));
-        assert!(schedule(HpkeMode::Psk, psk, psk_id));
+            .keyed(&recipient.key)
+            .expect("an AEAD")
+            .encrypt_in_place(&recipient.nonce(), b"aad", &mut beyond);
+        beyond.extend_from_slice(&tag);
+        assert!(recipient.open(b"aad", &beyond).is_none());
+        assert_eq!(recipient.sequence(), u64::MAX);
     }
 }

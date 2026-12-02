@@ -169,6 +169,12 @@ tabulated in `pkix.rs`.
 | `x25519.rs` | X25519 (RFC 7748 §5) |
 | `x448.rs` | X448 (RFC 7748 §5) |
 
+## Hybrid public-key encryption
+
+| File | Contents |
+|------|----------|
+| `hpke.rs` | HPKE (RFC 9180): every KEM, KDF and AEAD identifier of its §7 in all four modes, with the single-shot functions and secret export. The X25519 and X448 KEMs run on the ladders of `x25519.rs` and `x448.rs`; the P-256, P-384 and P-521 KEMs run on the variable-time scalar multiplication of `ec.rs` |
+
 ## Lattice schemes
 
 | File | Contents |

@@ -37,7 +37,7 @@ fixtures.
 | Edwards Diffie-Hellman | `EdwardsDh`, `EdwardsDhPublicKey`, `EdwardsDhPrivateKey` | `edwards_dh.rs` | crate-defined | a KDF |
 | Edwards ElGamal | `EdwardsElGamal`, `EdwardsElGamalPublicKey`, `EdwardsElGamalPrivateKey`, `EdwardsElGamalCiphertext` | `edwards_elgamal.rs` | crate-defined | a byte-message layer |
 | X25519, X448 | `X25519`, `X25519PublicKey`, `X25519PrivateKey`, and the `X448` counterparts | `x25519.rs`, `x448.rs`, `montgomery_ladder.rs`, `fe25519.rs` | RFC 7748 §5, §6.1, §6.2 | |
-| HPKE | `Hpke`, `HpkeAead`, `HpkeContext`, `HpkeMode` | `hpke.rs` | RFC 9180 §4, §5, §6.1, §7.1.3 for DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and three AEADs | every other KEM, KDF and AEAD identifier of RFC 9180 §7 |
+| HPKE | `Hpke`, `HpkeKem`, `HpkeKdf`, `HpkeAead`, `HpkeMode`, `HpkePublicKey`, `HpkePrivateKey`, `HpkeContext` | `hpke.rs` | RFC 9180 §4 to §7: every KEM, KDF and AEAD identifier of Tables 2, 3 and 5, the four modes, the single-shot functions | identifiers that later documents add to the registries of §11 |
 
 ## Conventions Shared by Every Scheme
 
@@ -99,8 +99,9 @@ Signers and encryptors that call these samplers propagate their panics.
 | `to_key_blob`, `to_pem`, `to_xml` | the crate-defined encodings. On Ed25519 keys and on DSA, ECDSA and Ed25519 signatures `to_key_blob` returns the bytes a standard defines |
 | `to_der`, `to_spki_*`, `to_pkcs8_*`, `to_pkcs1_*`, `to_sec1_*` | encodings a standard defines |
 
-`Hpke::derive_key_pair` is the one constructor that returns
-`(private, public)`, the order of RFC 9180 §7.1.3.
+`HpkeKem::generate_key_pair` and `HpkeKem::derive_key_pair` return
+`(private, public)`, the order of RFC 9180 §4, and the HPKE key types name
+their byte forms `serialize` and `deserialize`, as RFC 9180 §7.1 does.
 
 ### Failure reporting
 
@@ -127,6 +128,7 @@ These two tables are complete: an encoding that is not listed does not exist.
 | EdDSA, Edwards DH, Edwards ElGamal | key blob, PEM, XML | the RFC 8032 point form (`to_wire_bytes`); no PKIX container |
 | Ed25519 | PEM under a crate label, XML | the 32-byte RFC 8032 forms (`to_raw_bytes`, also named `to_key_blob`), `SubjectPublicKeyInfo` and PKCS #8 (RFC 8410 §4, §7) |
 | X25519, X448 | none | the raw RFC 7748 bytes, `SubjectPublicKeyInfo` and PKCS #8 (RFC 8410 §4, §7) |
+| HPKE | none | `serialize` and `deserialize` (RFC 9180 §7.1.1, §7.1.2): on P-256, P-384 and P-521 the uncompressed SEC 1 point and the big-endian scalar, on X25519 and X448 the RFC 7748 bytes with the scalar clamped; no PKIX container |
 
 | Signature or ciphertext | Encoding | Status |
 |---|---|---|
@@ -134,7 +136,7 @@ These two tables are complete: an encoding that is not listed does not exist.
 | RSA-OAEP ciphertext, RSA-PSS signature | $k$ bytes, $k = \lceil \mathrm{bits}(n)/8 \rceil$ | RFC 8017 I2OSP |
 | `Ed25519Signature` | 64 bytes $R \parallel S$ (`to_key_blob`) | RFC 8032 §5.1.6 |
 | ECIES ciphertext | $R \parallel EM \parallel D$ | SEC 1 §5.1.3 step 9 |
-| HPKE | 32-byte `enc`, then ciphertext with a 16-byte tag | RFC 9180 §4.1, §5.2 |
+| HPKE | `enc`, a serialized public key of the KEM (32 to 133 bytes), and for each message the ciphertext with a 16-byte tag. RFC 9180 §10 leaves the framing of the two to the application | RFC 9180 §4.1, §5.2 |
 | `EdDsaSignature` | blob `[Rx, Ry, S]` | crate-defined |
 | `ElGamalCiphertext` | blob `[gamma, delta]` | crate-defined |
 | Paillier, Rabin, Cocks, Schmidt-Samoa `encrypt_bytes` output | blob `[c]` | crate-defined |
@@ -308,17 +310,21 @@ script's `tag-comparison` claim reads.
 | Paillier decryption | $\lambda$ | the exponentiation $c^{\lambda} \bmod n^2$ |
 | Rabin decryption | $p$, $q$ | the exponentiations by $(p+1)/4$ and $(q+1)/4$, and which of the four roots carries the tag |
 | Cocks, Schmidt-Samoa decryption | $\pi$, $d$ | the exponentiation |
-| Weierstrass scalar multiplication over $\mathbb{F}_p$ (ECDSA, ECDH, ECIES, EC-ElGamal) | $d$, $k$ | a 4-bit window: the table index is a window of the scalar, zero windows skip the addition, and the window count follows the scalar's bit length |
+| Weierstrass scalar multiplication over $\mathbb{F}_p$ (ECDSA, ECDH, ECIES, EC-ElGamal, the P-256, P-384 and P-521 KEMs of HPKE) | $d$, $k$ | a 4-bit window: the table index is a window of the scalar, zero windows skip the addition, and the window count follows the scalar's bit length |
 | Weierstrass scalar multiplication over $\mathbb{F}_{2^m}$ | $d$, $k$ | double-and-add: one doubling per bit of the scalar and one addition per set bit |
 | ECDSA signing | $k$ | also the inversion $k^{-1} \bmod n$, a binary extended Euclid |
 | EC-ElGamal byte and integer layers | the plaintext | the Koblitz index search and the baby-step giant-step search |
 | Edwards scalar multiplication (EdDSA, Edwards DH, Edwards ElGamal) | $d$, $k$ | a fixed window: the table index is a window of the scalar, the window count follows its bit length, and doubling branches on a neutral accumulator |
 | Ed25519 verification, every other verifier | none | public inputs only |
 
-HPKE runs X25519, HKDF-SHA256 and an AEAD: `Gcm` over `Aes128Ct` or
-`Aes256Ct`, or `ChaCha20Poly1305`. The claims table has entries for the X25519
-ladder and agreement, for `Aes128Ct` block encryption and for
-ChaCha20-Poly1305 opening. HPKE as a whole, HKDF and GCM are not entries.
+HPKE runs a KEM, HKDF and an AEAD: `Gcm` over `Aes128Ct` or `Aes256Ct`, or
+`ChaCha20Poly1305`. Its X25519 and X448 KEMs compute every public key and
+every agreement on the ladders of the claims table. Its P-256, P-384 and P-521
+KEMs use the Weierstrass scalar multiplication of the table above, on a
+private key or on the ephemeral key of an encapsulation. The claims table has
+entries for the two ladders and the X25519 agreement, for `Aes128Ct` block
+encryption and for ChaCha20-Poly1305 opening. HPKE as a whole, HKDF and GCM
+are not entries.
 
 ### What is wiped
 
@@ -328,7 +334,9 @@ ChaCha20-Poly1305 opening. HPKE as a whole, HKDF and GCM are not entries.
   types, and the `BigUint` temporaries of their operations.
 - `X25519PrivateKey`, `X448PrivateKey`, `Ed25519PrivateKey` and `HpkeContext`
   implement `Drop` and wipe their byte fields: the scalar; the seed, clamped
-  scalar and nonce prefix; the AEAD key, base nonce and exporter secret.
+  scalar and nonce prefix; the AEAD key, base nonce and exporter secret. An
+  `HpkePrivateKey` holds an `X25519PrivateKey`, an `X448PrivateKey` or an
+  `EcdhPrivateKey`, each of which wipes its own scalar.
 - The ladder wipes its clamped scalar and final-step intermediates. Ed25519
   signing wipes the nonce, its digest and the reduced scalars. The RFC 6979
   generator wipes its HMAC key, state and candidates. OAEP wipes the encoded
@@ -2331,123 +2339,274 @@ assert_eq!((shared.len(), alice_public.to_spki_der().len()), (56, 68));
 
 ## HPKE
 
-Source: `hpke.rs`. Specification: RFC 9180. The crate holds no local copy of
-it; the known answers of its Appendix A.1 and A.2 are in
-`tests/vectors/hpke_rfc9180.txt`.
+Source: `hpke.rs`. Specification: [RFC 9180](pubs/rfc9180.txt). Its known
+answers are the file the RFC cites as \[TestVectors\], converted by
+`scripts/gen_hpke_vectors.py` into `tests/vectors/rfc9180_test_vectors.txt`.
 
-HPKE encrypts messages to a public key with associated data.
+HPKE encrypts messages to a public key with associated data. A ciphersuite is
+one KEM, one KDF and one AEAD, chosen at run time: `Hpke::new(kem, kdf, aead)`.
+Every identifier RFC 9180 §7 registers is implemented, in every combination.
 
-| Component | Implemented | Identifier |
+| Component | Values | Identifiers |
 |---|---|---|
-| KEM | DHKEM(X25519, HKDF-SHA256) | `kem_id` 0x0020 |
-| KDF | HKDF-SHA256 | `kdf_id` 0x0001 |
-| AEAD | `HpkeAead::Aes128Gcm`, `Aes256Gcm`, `ChaCha20Poly1305` | `aead_id` 0x0001, 0x0002, 0x0003 |
-| Modes | base, PSK, auth, auth-PSK (§5.1) | 0x00 to 0x03 |
-
-No other KEM, KDF or AEAD identifier is implemented.
+| KEM (Table 2) | `HpkeKem::P256HkdfSha256`, `P384HkdfSha384`, `P521HkdfSha512`, `X25519HkdfSha256`, `X448HkdfSha512` | `kem_id` 0x0010, 0x0011, 0x0012, 0x0020, 0x0021 |
+| KDF (Table 3) | `HpkeKdf::HkdfSha256`, `HkdfSha384`, `HkdfSha512` | `kdf_id` 0x0001, 0x0002, 0x0003 |
+| AEAD (Table 5) | `HpkeAead::Aes128Gcm`, `Aes256Gcm`, `ChaCha20Poly1305`, `ExportOnly` | `aead_id` 0x0001, 0x0002, 0x0003, 0xFFFF |
+| Mode (Table 1) | `HpkeMode::Base`, `Psk`, `Auth`, `AuthPsk` | 0x00, 0x01, 0x02, 0x03 |
 
 ```text
-Hpke::seal<R: Csprng>(aead: HpkeAead, recipient: &X25519PublicKey, info: &[u8], aad: &[u8], plaintext: &[u8], rng: &mut R) -> Option<([u8; 32], Vec<u8>)>
-Hpke::open(aead: HpkeAead, enc: &[u8], recipient: &X25519PrivateKey, info: &[u8], aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>>
-
-Hpke::setup_sender<R: Csprng>(aead, recipient: &X25519PublicKey, info: &[u8], rng: &mut R) -> Option<([u8; 32], HpkeContext)>
-Hpke::setup_receiver(aead, enc: &[u8], recipient: &X25519PrivateKey, info: &[u8]) -> Option<HpkeContext>
-Hpke::setup_sender_psk<R: Csprng>(aead, recipient, info, psk: &[u8], psk_id: &[u8], rng) -> Option<([u8; 32], HpkeContext)>
-Hpke::setup_receiver_psk(aead, enc, recipient, info, psk: &[u8], psk_id: &[u8]) -> Option<HpkeContext>
-Hpke::setup_sender_auth<R: Csprng>(aead, recipient, info, sender: &X25519PrivateKey, rng) -> Option<([u8; 32], HpkeContext)>
-Hpke::setup_receiver_auth(aead, enc, recipient, info, sender: &X25519PublicKey) -> Option<HpkeContext>
-Hpke::setup_sender_auth_psk<R: Csprng>(aead, recipient, info, psk, psk_id, sender: &X25519PrivateKey, rng) -> Option<([u8; 32], HpkeContext)>
-Hpke::setup_receiver_auth_psk(aead, enc, recipient, info, psk, psk_id, sender: &X25519PublicKey) -> Option<HpkeContext>
-Hpke::derive_key_pair(ikm: &[u8]) -> Option<(X25519PrivateKey, X25519PublicKey)>
+Hpke::new(kem: HpkeKem, kdf: HpkeKdf, aead: HpkeAead) -> Hpke
+Hpke::setup_sender<R: Csprng>(self, recipient: &HpkePublicKey, info: &[u8], mode: HpkeMode<'_, HpkePrivateKey>, rng: &mut R) -> Option<(Vec<u8>, HpkeContext)>
+Hpke::setup_recipient(self, enc: &[u8], recipient: &HpkePrivateKey, info: &[u8], mode: HpkeMode<'_, HpkePublicKey>) -> Option<HpkeContext>
+Hpke::seal<R: Csprng>(self, recipient: &HpkePublicKey, info: &[u8], aad: &[u8], plaintext: &[u8], mode: HpkeMode<'_, HpkePrivateKey>, rng: &mut R) -> Option<(Vec<u8>, Vec<u8>)>
+Hpke::open(self, enc: &[u8], recipient: &HpkePrivateKey, info: &[u8], aad: &[u8], ciphertext: &[u8], mode: HpkeMode<'_, HpkePublicKey>) -> Option<Vec<u8>>
+Hpke::send_export<R: Csprng>(self, recipient: &HpkePublicKey, info: &[u8], exporter_context: &[u8], len: usize, mode: HpkeMode<'_, HpkePrivateKey>, rng: &mut R) -> Option<(Vec<u8>, Vec<u8>)>
+Hpke::receive_export(self, enc: &[u8], recipient: &HpkePrivateKey, info: &[u8], exporter_context: &[u8], len: usize, mode: HpkeMode<'_, HpkePublicKey>) -> Option<Vec<u8>>
 
 HpkeContext::seal(&mut self, aad: &[u8], plaintext: &[u8]) -> Option<Vec<u8>>
 HpkeContext::open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>>
 HpkeContext::export(&self, exporter_context: &[u8], len: usize) -> Option<Vec<u8>>
 HpkeContext::sequence(&self) -> u64
+
+HpkeKem::generate_key_pair<R: Csprng>(self, rng: &mut R) -> (HpkePrivateKey, HpkePublicKey)
+HpkeKem::derive_key_pair(self, ikm: &[u8]) -> Option<(HpkePrivateKey, HpkePublicKey)>
+HpkePublicKey::deserialize(kem: HpkeKem, bytes: &[u8]) -> Option<HpkePublicKey>
+HpkePublicKey::serialize(&self) -> Vec<u8>
+HpkePrivateKey::deserialize(kem: HpkeKem, bytes: &[u8]) -> Option<HpkePrivateKey>
+HpkePrivateKey::serialize(&self) -> Vec<u8>
+HpkePrivateKey::to_public_key(&self) -> HpkePublicKey
+
+enum HpkeMode<'a, K> { Base, Psk { psk: &'a [u8], psk_id: &'a [u8] }, Auth { sender: &'a K }, AuthPsk { psk: &'a [u8], psk_id: &'a [u8], sender: &'a K } }
+
+Hpke:      kem()  kdf()  aead()
+HpkeKem:   id()  from_id(id: u16) -> Option<Self>  shared_secret_len()  enc_len()  public_key_len()  private_key_len()
+HpkeKdf:   id()  from_id(id: u16) -> Option<Self>  extract_len()
+HpkeAead:  id()  from_id(id: u16) -> Option<Self>
+HpkePublicKey, HpkePrivateKey:  kem()
 ```
 
-| Quantity | Size |
+| RFC 9180 | Here |
 |---|---|
-| encapsulation `enc` | 32 |
-| ciphertext | plaintext + 16 |
-| AEAD key $N_k$ | 16 for AES-128-GCM, 32 for the others |
-| nonce $N_n$ | 12 |
-| exporter secret, KEM shared secret | 32 |
-| `export` output | at most 8,160 ($255 \cdot 32$) |
+| `SetupBaseS`, `SetupPSKS`, `SetupAuthS`, `SetupAuthPSKS` (§5.1.1 to §5.1.4) | `Hpke::setup_sender` with the mode |
+| `SetupBaseR`, `SetupPSKR`, `SetupAuthR`, `SetupAuthPSKR` | `Hpke::setup_recipient` with the mode |
+| `ContextS.Seal`, `ContextR.Open` (§5.2), `Context.Export` (§5.3) | `HpkeContext::seal`, `open`, `export` |
+| `Seal<MODE>`, `Open<MODE>` (§6.1) | `Hpke::seal`, `Hpke::open` |
+| `SendExport<MODE>`, `ReceiveExport<MODE>` (§6.2) | `Hpke::send_export`, `Hpke::receive_export` |
+| `GenerateKeyPair` (§4), `DeriveKeyPair` (§7.1.3) | `HpkeKem::generate_key_pair`, `derive_key_pair` |
+| `SerializePublicKey`, `DeserializePublicKey` (§7.1.1) | `HpkePublicKey::serialize`, `deserialize` |
+| `SerializePrivateKey`, `DeserializePrivateKey` (§7.1.2) | `HpkePrivateKey::serialize`, `deserialize` |
+| `pk(skX)` (§3) | `HpkePrivateKey::to_public_key` |
 
-The mode is chosen by the setup function. `seal` and `open` are the
-single-shot base mode of §6.1. A context derives its key, base nonce and
-exporter secret from the KEM shared secret, the mode, `info` and the PSK
-inputs (§5.1). Each message uses the base nonce XORed with a 64-bit sequence
-number, so the two sides must process messages in the same order.
+`HpkeMode<'a, K>` carries what a mode adds to the recipient's key: the PSK and
+its identifier, and the sender's key, which is an `HpkePrivateKey` in a
+sender's setup and an `HpkePublicKey` in a recipient's.
+
+| KEM | $N_{\mathrm{secret}}$ | $N_{\mathrm{enc}} = N_{\mathrm{pk}}$ | $N_{\mathrm{sk}}$ |
+|---|---|---|---|
+| DHKEM(P-256, HKDF-SHA256) | 32 | 65 | 32 |
+| DHKEM(P-384, HKDF-SHA384) | 48 | 97 | 48 |
+| DHKEM(P-521, HKDF-SHA512) | 64 | 133 | 66 |
+| DHKEM(X25519, HKDF-SHA256) | 32 | 32 | 32 |
+| DHKEM(X448, HKDF-SHA512) | 64 | 56 | 56 |
+
+| KDF | $N_h$, the exporter secret | `export` output, at most $255\,N_h$ |
+|---|---|---|
+| HKDF-SHA256 | 32 | 8,160 |
+| HKDF-SHA384 | 48 | 12,240 |
+| HKDF-SHA512 | 64 | 16,320 |
+
+| AEAD | key $N_k$ | nonce $N_n$ | tag $N_t$ |
+|---|---|---|---|
+| AES-128-GCM | 16 | 12 | 16 |
+| AES-256-GCM | 32 | 12 | 16 |
+| ChaCha20Poly1305 | 32 | 12 | 16 |
+| Export-only | none | none | none |
+
+A ciphertext is the plaintext and $N_t$ bytes. The KEM's own derivations use
+the KDF in its name; the key schedule uses the ciphersuite's.
+
+Keys:
+
+- A key belongs to one KEM. `generate_key_pair` and `derive_key_pair` return
+  `(private, public)`, the order of RFC 9180 §4. `generate_key_pair` is
+  `DeriveKeyPair(random(Nsk))`: it draws $N_{\mathrm{sk}}$ bytes. A sender's
+  setup draws the same number, for its ephemeral key pair, and nothing else.
+- On P-256, P-384 and P-521 a public key is the uncompressed SEC 1 point and a
+  private key is the scalar as $N_{\mathrm{sk}}$ big-endian bytes, in
+  $[1, n-1]$. `DeriveKeyPair` is the rejection sampling of §7.1.3.
+- On X25519 and X448 a public key is the $N_{\mathrm{pk}}$ bytes it was made
+  from: §7.1.1 makes both conversions the identity, so two encodings of one
+  $u$-coordinate are two keys with two entries in the KEM context of §4.1. A
+  message sealed to a noncanonical encoding of a recipient's key does not
+  open. A private key is clamped by `deserialize` and by `serialize`
+  (§7.1.2).
+- An `HpkePrivateKey` holds its public key, wipes its scalar when dropped and
+  prints as `HpkePrivateKey(<redacted>)`.
+
+Validation (§7.1.4). A P-256, P-384 or P-521 public key, an encapsulated key
+included, passes the public-key validation of [ECDH](#ecdh): the partial
+validation of SP 800-56A Rev. 3 §5.6.2.3.4 that §7.1.4 names and the check
+$n \cdot Q = \mathcal{O}$, which refuses nothing more on a curve of cofactor 1.
+An agreement that is the point at infinity is refused. On X25519 and X448
+every $N_{\mathrm{pk}}$ bytes are a public key, and an agreement that is the
+all-zero value is refused (RFC 7748 §6.1, §6.2), which refuses every key of
+small order.
+
+A context derives its key, base nonce and exporter secret from the KEM shared
+secret, the mode, `info` and the PSK inputs (§5.1). Each message uses the base
+nonce XORed with a 64-bit sequence number, so the two sides must process
+messages in the same order. A sender's context seals and a recipient's opens
+(§5.2); both export. Under `HpkeAead::ExportOnly` a context only exports
+(§5.3).
 
 | Operation | Returns `None` when |
 |---|---|
-| any setup | an X25519 agreement gives the all-zero secret (a low-order recipient, encapsulation or sender key) |
-| a receiver setup | `enc` is not 32 bytes |
-| the PSK setups | `psk` or `psk_id` is empty. The length of a nonempty PSK is not checked |
-| `HpkeContext::open` | the ciphertext is shorter than 16 bytes or the tag does not verify. The sequence number does not advance |
-| `HpkeContext::seal`, `open` | the sequence number cannot advance: a context is spent after $2^{64} - 1$ messages |
-| `export` | `len` exceeds 8,160 |
+| `HpkePublicKey::deserialize` | the length is not $N_{\mathrm{pk}}$; on a NIST curve, the bytes are not the uncompressed encoding of a point on the curve |
+| `HpkePrivateKey::deserialize` | the length is not $N_{\mathrm{sk}}$; on a NIST curve, the integer is zero or at least the order $n$ |
+| `HpkeKem::derive_key_pair` | on a NIST curve, 256 candidates in a row are outside $[1, n-1]$ (§7.1.3). One P-256 candidate is outside with probability below $2^{-31}$. `generate_key_pair` panics in that case |
+| either setup | a key belongs to another KEM than the ciphersuite's; an agreement is refused by the validation above; a PSK mode is given an empty `psk` or `psk_id`. The length of a nonempty PSK is not checked |
+| `Hpke::setup_recipient` | `enc` is not a public key of the KEM |
+| `HpkeContext::seal` | the context is a recipient's; the AEAD is export-only; the context is spent |
+| `HpkeContext::open` | the context is a sender's; the AEAD is export-only; the context is spent; the ciphertext is shorter than 16 bytes or the tag does not verify. The sequence number does not advance |
+| `HpkeContext::export` | `len` exceeds $255\,N_h$ |
+| `Hpke::seal`, `open`, `send_export`, `receive_export` | the setup or the context call it makes returns `None` |
 
-A receiver setup with the wrong key, `info`, PSK or sender key succeeds and
-yields a context with another key. The mismatch appears as `None` from `open`.
-Auth mode binds the sender's public key into the shared secret.
+A context is spent after $2^{64} - 1$ messages. A recipient's setup with the
+wrong key, `info`, PSK or sender key succeeds and yields a context with
+another key; the mismatch appears as `None` from `open`. Auth mode binds the
+sender's public key into the shared secret.
+
+Timing. The X25519 and X448 KEMs compute every public key and every agreement
+on the Montgomery ladders of [X25519 and X448](#x25519-and-x448), the code
+`scripts/ct_codegen.sh` reads. The P-256, P-384 and P-521 KEMs compute theirs
+with the variable-time Weierstrass scalar multiplication of
+[Timing and Secret Handling](#variable-time-operations): its running time and
+memory access depend on the scalar, which here is a private key or the
+ephemeral key of an encapsulation.
+
+Tests. The vector file holds the 128 vectors of \[TestVectors\]: KEMs 0x0010,
+0x0012, 0x0020 and 0x0021, KDFs 0x0001 and 0x0003, the four AEAD identifiers
+and the four modes, each with its key derivations, encapsulation, key
+schedule, three exports and, of its 257 encryptions, the six that RFC 9180
+Appendix A prints. Every vector is replayed below the public API and through
+it. RFC 9180 publishes no known answers for DHKEM(P-384, HKDF-SHA384) or for
+HKDF-SHA384: its vector file has none and its Appendix A prints none. Those
+two identifiers are checked by round trips in all four modes with every AEAD,
+by the sizes of Tables 2 and 3, and by decapsulation refusing an encapsulated
+key that is malformed or off the curve.
 
 ```rust
-use cryptography::vt::{Hpke, HpkeAead, X25519};
+use cryptography::vt::{Hpke, HpkeAead, HpkeKdf, HpkeKem, HpkeMode};
 use cryptography::CtrDrbgAes256;
 
 let mut rng = CtrDrbgAes256::new(&[0xee; 48]);
-let (recipient_public, recipient_private) = X25519::generate(&mut rng);
-let aead = HpkeAead::ChaCha20Poly1305;
+let kem = HpkeKem::X25519HkdfSha256;
+let suite = Hpke::new(kem, HpkeKdf::HkdfSha256, HpkeAead::ChaCha20Poly1305);
+let (recipient_private, recipient_public) = kem.generate_key_pair(&mut rng);
 let info = b"example protocol v1";
 
 // Single shot, base mode.
-let (enc, ciphertext) =
-    Hpke::seal(aead, &recipient_public, info, b"header", b"message", &mut rng).expect("sealed");
-assert_eq!((enc.len(), ciphertext.len()), (32, 7 + 16));
-let opened = Hpke::open(aead, &enc, &recipient_private, info, b"header", &ciphertext);
-assert_eq!(opened.as_deref(), Some(&b"message"[..]));
+let (enc, ciphertext) = suite
+    .seal(&recipient_public, info, b"header", b"message", HpkeMode::Base, &mut rng)
+    .expect("sealed");
+assert_eq!((enc.len(), ciphertext.len()), (kem.enc_len(), 7 + 16));
+let open = |enc: &[u8], info: &[u8], aad: &[u8]| {
+    suite.open(enc, &recipient_private, info, aad, &ciphertext, HpkeMode::Base)
+};
+assert_eq!(open(&enc, info, b"header").as_deref(), Some(&b"message"[..]));
 // Refused: other associated data, another info string, a changed encapsulation.
-assert!(Hpke::open(aead, &enc, &recipient_private, info, b"other", &ciphertext).is_none());
-assert!(Hpke::open(aead, &enc, &recipient_private, b"v2", b"header", &ciphertext).is_none());
-let mut other_enc = enc;
+assert!(open(&enc, info, b"other").is_none());
+assert!(open(&enc, b"v2", b"header").is_none());
+let mut other_enc = enc.clone();
 other_enc[0] ^= 1;
-assert!(Hpke::open(aead, &other_enc, &recipient_private, info, b"header", &ciphertext).is_none());
+assert!(open(&other_enc, info, b"header").is_none());
 
 // A context carries several messages, in order.
-let (enc, mut sender) = Hpke::setup_sender(aead, &recipient_public, info, &mut rng).unwrap();
+let (enc, mut sender) = suite
+    .setup_sender(&recipient_public, info, HpkeMode::Base, &mut rng)
+    .unwrap();
 let first = sender.seal(b"", b"first").unwrap();
 let second = sender.seal(b"", b"second").unwrap();
-let mut receiver = Hpke::setup_receiver(aead, &enc, &recipient_private, info).unwrap();
-assert!(receiver.open(b"", &second).is_none()); // out of order
-assert_eq!(receiver.sequence(), 0); // a refusal does not advance
-assert_eq!(receiver.open(b"", &first).as_deref(), Some(&b"first"[..]));
-assert_eq!(receiver.open(b"", &second).as_deref(), Some(&b"second"[..]));
-assert_eq!(sender.export(b"label", 32), receiver.export(b"label", 32));
-assert!(sender.export(b"label", 8_161).is_none());
+let mut recipient = suite
+    .setup_recipient(&enc, &recipient_private, info, HpkeMode::Base)
+    .unwrap();
+assert!(recipient.open(b"", &second).is_none()); // out of order
+assert_eq!(recipient.sequence(), 0); // a refusal does not advance
+assert_eq!(recipient.open(b"", &first).as_deref(), Some(&b"first"[..]));
+assert_eq!(recipient.open(b"", &second).as_deref(), Some(&b"second"[..]));
+assert_eq!(sender.export(b"label", 32), recipient.export(b"label", 32));
+assert!(sender.export(b"label", 255 * 32 + 1).is_none());
+// A sender's context does not open and a recipient's does not seal.
+assert!(sender.open(b"", &first).is_none());
+assert!(recipient.seal(b"", b"reply").is_none());
+```
 
-// Auth mode: the receiver names the sender's public key.
-let (sender_public, sender_private) = X25519::generate(&mut rng);
-let (stranger_public, _) = X25519::generate(&mut rng);
-let (enc, mut sender) =
-    Hpke::setup_sender_auth(aead, &recipient_public, info, &sender_private, &mut rng).unwrap();
-let sealed = sender.seal(b"", b"signed by key agreement").unwrap();
-let mut receiver =
-    Hpke::setup_receiver_auth(aead, &enc, &recipient_private, info, &sender_public).unwrap();
-assert!(receiver.open(b"", &sealed).is_some());
-let mut wrong =
-    Hpke::setup_receiver_auth(aead, &enc, &recipient_private, info, &stranger_public).unwrap();
-assert!(wrong.open(b"", &sealed).is_none());
+Keys in their byte forms, the auth and PSK modes on P-256, and the export-only
+AEAD on P-384 with HKDF-SHA384:
+
+```rust
+use cryptography::vt::{
+    Hpke, HpkeAead, HpkeKdf, HpkeKem, HpkeMode, HpkePrivateKey, HpkePublicKey,
+};
+use cryptography::CtrDrbgAes256;
+
+let mut rng = CtrDrbgAes256::new(&[0xef; 48]);
+let kem = HpkeKem::P256HkdfSha256;
+let suite = Hpke::new(kem, HpkeKdf::HkdfSha256, HpkeAead::Aes128Gcm);
+let info = b"example protocol v1";
+let (recipient_private, recipient_public) = kem.derive_key_pair(&[1; 32]).expect("a key pair");
+let (sender_private, sender_public) = kem.generate_key_pair(&mut rng);
+let (_, stranger_public) = kem.generate_key_pair(&mut rng);
+
+// The public key is the uncompressed SEC 1 point, validated on arrival.
+let wire = recipient_public.serialize();
+assert_eq!((wire.len(), wire[0]), (kem.public_key_len(), 0x04));
+let received = HpkePublicKey::deserialize(kem, &wire).expect("a point of P-256");
+let mut off_curve = wire.clone();
+off_curve[64] ^= 1;
+assert!(HpkePublicKey::deserialize(kem, &off_curve).is_none());
+assert!(HpkePublicKey::deserialize(kem, &wire[..33]).is_none());
+// The private key is the scalar, in [1, n - 1].
+let stored = recipient_private.serialize();
+assert_eq!(stored.len(), kem.private_key_len());
+let restored = HpkePrivateKey::deserialize(kem, &stored).expect("a scalar in range");
+assert_eq!(restored.to_public_key().serialize(), wire);
+assert!(HpkePrivateKey::deserialize(kem, &[0; 32]).is_none());
+
+// Auth mode: the sender gives its private key, the recipient names the
+// sender's public key.
+let auth = HpkeMode::Auth { sender: &sender_private };
+let (enc, mut sender) = suite.setup_sender(&received, info, auth, &mut rng).unwrap();
+let sealed = sender.seal(b"", b"from the holder of the sender's key").unwrap();
+let from = |sender| suite.setup_recipient(&enc, &restored, info, HpkeMode::Auth { sender });
+assert!(from(&sender_public).unwrap().open(b"", &sealed).is_some());
+assert!(from(&stranger_public).unwrap().open(b"", &sealed).is_none());
 
 // PSK mode needs both the key and its identifier.
-assert!(Hpke::setup_sender_psk(aead, &recipient_public, info, &[7; 32], b"", &mut rng).is_none());
-assert!(Hpke::setup_sender_psk(aead, &recipient_public, info, &[7; 32], b"id", &mut rng).is_some());
+let psk = [7u8; 32];
+let without_id = HpkeMode::Psk { psk: &psk, psk_id: b"" };
+let with_id = HpkeMode::Psk { psk: &psk, psk_id: b"id" };
+assert!(suite.setup_sender(&received, info, without_id, &mut rng).is_none());
+assert!(suite.setup_sender(&received, info, with_id, &mut rng).is_some());
 
-// DeriveKeyPair returns (private, public).
-let (derived_private, derived_public) = Hpke::derive_key_pair(&[1; 32]).expect("32-byte output");
-assert_eq!(derived_private.to_public_key(), derived_public);
+// A key of another KEM is refused.
+let (_, x448_public) = HpkeKem::X448HkdfSha512.generate_key_pair(&mut rng);
+assert!(suite.setup_sender(&x448_public, info, HpkeMode::Base, &mut rng).is_none());
+
+// The export-only AEAD: a secret both sides derive, and no encryption.
+let kem = HpkeKem::P384HkdfSha384;
+let suite = Hpke::new(kem, HpkeKdf::HkdfSha384, HpkeAead::ExportOnly);
+let (recipient_private, recipient_public) = kem.generate_key_pair(&mut rng);
+let (enc, exported) = suite
+    .send_export(&recipient_public, info, b"session key", 48, HpkeMode::Base, &mut rng)
+    .expect("exported");
+assert_eq!((enc.len(), exported.len()), (97, 48));
+let received =
+    suite.receive_export(&enc, &recipient_private, info, b"session key", 48, HpkeMode::Base);
+assert_eq!(received, Some(exported));
+assert!(suite
+    .seal(&recipient_public, info, b"", b"message", HpkeMode::Base, &mut rng)
+    .is_none());
 ```
 
 ## Public-Key Performance

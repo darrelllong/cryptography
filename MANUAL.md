@@ -1424,74 +1424,102 @@ cases. The million-iteration tests are ignored by default; run them with
 
 #### HPKE: message encryption (RFC 9180)
 
-`Hpke` provides RFC 9180 message encryption and reusable authenticated
-encryption contexts. The suite is `DHKEM(X25519, HKDF-SHA256)` with
-`HKDF-SHA256` and one of
-three AEADs, in any of RFC 9180's four modes.
+`Hpke` provides RFC 9180 message encryption, reusable authenticated
+encryption contexts and secret export. An `Hpke` value is a ciphersuite, built
+at run time from any KEM, KDF and AEAD that RFC 9180 §7 registers, and it runs
+in any of the RFC's four modes.
 
 Choices:
 
-- `HpkeAead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305}`
-- `HpkeMode::{Base, Psk, Auth, AuthPsk}` — base needs the recipient's public
-  key alone, PSK adds a pre-shared key and its identifier, auth adds the
-  sender's private key, auth-PSK both. The mode is chosen by which setup
-  function is called; a mismatched set of inputs returns `None` rather than a
-  context that would derive different keys on the two sides.
+- `HpkeKem::{P256HkdfSha256, P384HkdfSha384, P521HkdfSha512, X25519HkdfSha256,
+  X448HkdfSha512}`
+- `HpkeKdf::{HkdfSha256, HkdfSha384, HkdfSha512}`
+- `HpkeAead::{Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, ExportOnly}` — under
+  `ExportOnly` a context exports secrets and neither seals nor opens.
+- `HpkeMode::{Base, Psk { psk, psk_id }, Auth { sender }, AuthPsk { psk,
+  psk_id, sender }}` — base needs the recipient's public key alone, PSK adds a
+  pre-shared key and its identifier, auth adds the sender's key, auth-PSK
+  both. The sender's key is the private key in a sender's setup and the public
+  key in a recipient's. A PSK mode with an empty key or identifier returns
+  `None`.
 
-Single-shot (base mode):
+Keys, each tied to one KEM:
 
-- `Hpke::seal(aead, &recipient_public, info, aad, plaintext, rng) -> Option<([u8; 32], Vec<u8>)>`
-- `Hpke::open(aead, enc, &recipient_private, info, aad, ciphertext) -> Option<Vec<u8>>`
+- `HpkeKem::generate_key_pair(rng) -> (HpkePrivateKey, HpkePublicKey)`
+- `HpkeKem::derive_key_pair(ikm) -> Option<(HpkePrivateKey, HpkePublicKey)>`
+- `HpkePublicKey::serialize()` / `HpkePublicKey::deserialize(kem, bytes)` and
+  the same pair on `HpkePrivateKey` — the byte forms of RFC 9180 §7.1.1 and
+  §7.1.2. Deserializing validates: a P-256, P-384 or P-521 public key must be
+  the uncompressed encoding of a point on the curve, and a private scalar must
+  be in `[1, n - 1]`.
 
-Multi-message contexts, one call per mode:
+Single-shot, in the mode given:
 
-- `Hpke::setup_sender{,_psk,_auth,_auth_psk}(...) -> Option<([u8; 32], HpkeContext)>`
-- `Hpke::setup_receiver{,_psk,_auth,_auth_psk}(...) -> Option<HpkeContext>`
-- `HpkeContext::seal(aad, plaintext)` / `HpkeContext::open(aad, ciphertext)`
+- `suite.seal(&recipient_public, info, aad, plaintext, mode, rng) -> Option<(Vec<u8>, Vec<u8>)>`
+- `suite.open(enc, &recipient_private, info, aad, ciphertext, mode) -> Option<Vec<u8>>`
+- `suite.send_export(&recipient_public, info, exporter_context, len, mode, rng) -> Option<(Vec<u8>, Vec<u8>)>`
+- `suite.receive_export(enc, &recipient_private, info, exporter_context, len, mode) -> Option<Vec<u8>>`
+
+Multi-message contexts:
+
+- `suite.setup_sender(&recipient_public, info, mode, rng) -> Option<(Vec<u8>, HpkeContext)>`
+- `suite.setup_recipient(enc, &recipient_private, info, mode) -> Option<HpkeContext>`
+- `HpkeContext::seal(aad, plaintext)` on a sender's context,
+  `HpkeContext::open(aad, ciphertext)` on a recipient's
 - `HpkeContext::export(exporter_context, len)` — secrets for a protocol
   outside the AEAD, from the same handshake
 - `HpkeContext::sequence()`
-
-Key derivation from a seed:
-
-- `Hpke::derive_key_pair(ikm) -> Option<(X25519PrivateKey, X25519PublicKey)>`
 
 A context is directional and ordered: the sequence number is XORed into the
 base nonce, so the two sides must seal and open in the same order, and a
 refused `open` does not advance it. A context that has sealed `2^64 - 1`
 messages seals no more. `info` binds the application's context into the key
-schedule, so sender and receiver must pass the same value; `aad` is per
+schedule, so sender and recipient must pass the same value; `aad` is per
 message. Opening returns `None` if any of them, or the encapsulation, was
 altered.
+
+The X25519 and X448 KEMs run on the Montgomery ladders that
+`scripts/ct_codegen.sh` reads. The P-256, P-384 and P-521 KEMs run on the
+variable-time Weierstrass scalar multiplication.
 
 Example:
 
 ```rust
 use cryptography::CtrDrbgAes256;
-use cryptography::vt::{Hpke, HpkeAead, X25519};
+use cryptography::vt::{Hpke, HpkeAead, HpkeKdf, HpkeKem, HpkeMode, HpkePublicKey};
 
 let mut rng = CtrDrbgAes256::new(&[0x33u8; 48]);
-let (recipient_public, recipient_private) = X25519::generate(&mut rng);
+let kem = HpkeKem::X25519HkdfSha256;
+let suite = Hpke::new(kem, HpkeKdf::HkdfSha256, HpkeAead::ChaCha20Poly1305);
+let (recipient_private, recipient_public) = kem.generate_key_pair(&mut rng);
 let info = b"example app v1";
 
-let (enc, mut sender) =
-    Hpke::setup_sender(HpkeAead::ChaCha20Poly1305, &recipient_public, info, &mut rng)
-        .expect("sender context");
+// The recipient publishes its key; the sender reads it back.
+let published = recipient_public.serialize();
+let recipient_public = HpkePublicKey::deserialize(kem, &published).expect("a public key");
+
+let (enc, mut sender) = suite
+    .setup_sender(&recipient_public, info, HpkeMode::Base, &mut rng)
+    .expect("sender context");
 let first = sender.seal(b"header", b"the first message").expect("seal");
 let second = sender.seal(b"header", b"the second").expect("seal");
 
-let mut receiver =
-    Hpke::setup_receiver(HpkeAead::ChaCha20Poly1305, &enc, &recipient_private, info)
-        .expect("receiver context");
-assert_eq!(receiver.open(b"header", &first).unwrap(), b"the first message");
-assert_eq!(receiver.open(b"header", &second).unwrap(), b"the second");
-assert_eq!(sender.export(b"label", 32), receiver.export(b"label", 32));
+let mut recipient = suite
+    .setup_recipient(&enc, &recipient_private, info, HpkeMode::Base)
+    .expect("recipient context");
+assert_eq!(recipient.open(b"header", &first).unwrap(), b"the first message");
+assert_eq!(recipient.open(b"header", &second).unwrap(), b"the second");
+assert_eq!(sender.export(b"label", 32), recipient.export(b"label", 32));
 ```
 
-Validation: the whole of RFC 9180's Appendix A.1 and A.2 — both AEADs, all
-four modes, `DeriveKeyPair`, the encapsulated shared secret, the key
-schedule's intermediate values, the first two records and the three exported
-values — in `tests/vectors/hpke_rfc9180.txt`.
+Validation: the 128 vectors of the file RFC 9180 cites as its test vectors, in
+`tests/vectors/rfc9180_test_vectors.txt` — four KEMs, two KDFs, the four AEAD
+identifiers and all four modes, each with `DeriveKeyPair`, the encapsulated
+shared secret, the key schedule's intermediate values, six encryptions and the
+three exported values. RFC 9180 publishes no vectors for DHKEM(P-384,
+HKDF-SHA384) or HKDF-SHA384; they are checked by round trips in every mode
+with every AEAD, by their sizes, and by decapsulation refusing an invalid
+encapsulated key.
 
 #### Edwards Diffie-Hellman
 

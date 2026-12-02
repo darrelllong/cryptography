@@ -66,11 +66,11 @@ fn length_prefixed(blob: &[u8], rest: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `fuzz_hpke` reads each field as a length byte followed by that many bytes.
-/// The first byte selects the AEAD and the mode: `selector % 3` the AEAD,
-/// `(selector / 3) % 4` the mode.
-fn hpke_input(selector: u8, fields: &[&[u8]]) -> Vec<u8> {
-    let mut out = vec![selector];
+/// `fuzz_hpke` reads four selector bytes, the KEM, the KDF, the AEAD and the
+/// mode as indices into RFC 9180's Tables 2, 3, 5 and 1, and then each field
+/// as a length byte followed by that many bytes.
+fn hpke_input(selectors: [u8; 4], fields: &[&[u8]]) -> Vec<u8> {
+    let mut out = selectors.to_vec();
     for field in fields {
         out.push(u8::try_from(field.len()).expect("a field under 256 bytes"));
         out.extend_from_slice(field);
@@ -396,7 +396,8 @@ fn main() {
     );
 
     // fuzz_hpke: the mode's fields must all be present before a setup succeeds,
-    // which mutation reaches for the base mode and not for the PSK ones.
+    // which mutation reaches for the base mode and not for the PSK ones. One
+    // seed per KEM, with every KDF, AEAD and mode among them.
     let hpke_fields: [&[u8]; 8] = [
         b"recipient seed",
         b"sender seed",
@@ -407,18 +408,15 @@ fn main() {
         b"the sealed message",
         b"",
     ];
-    write("fuzz_hpke", "aes128gcm_base", &hpke_input(0, &hpke_fields));
-    write(
-        "fuzz_hpke",
-        "chacha20poly1305_psk",
-        &hpke_input(5, &hpke_fields),
-    );
-    write("fuzz_hpke", "aes256gcm_auth", &hpke_input(7, &hpke_fields));
-    write(
-        "fuzz_hpke",
-        "aes128gcm_authpsk",
-        &hpke_input(9, &hpke_fields),
-    );
+    for (name, selectors) in [
+        ("p256_sha256_aes128gcm_base", [0u8, 0, 0, 0]),
+        ("p384_sha384_aes256gcm_psk", [1, 1, 1, 1]),
+        ("p521_sha512_chacha20poly1305_auth", [2, 2, 2, 2]),
+        ("x25519_sha256_exportonly_authpsk", [3, 0, 3, 3]),
+        ("x448_sha512_aes128gcm_authpsk", [4, 2, 0, 3]),
+    ] {
+        write("fuzz_hpke", name, &hpke_input(selectors, &hpke_fields));
+    }
 
     // fuzz_explicit_curve: one selector byte carries both fields the target
     // reads. `(selector >> 3) % 8` picks which parameter is replaced and

@@ -34,8 +34,8 @@ pub(crate) use drop_probe::{
 };
 #[allow(unused_imports)]
 pub(crate) use vectors::{
-    decode_hex, decode_hex_array, encode_hex, parse_vector_map, tagged_field,
-    tagged_field_or_empty, vector_fields,
+    decode_hex, decode_hex_array, encode_hex, kat_records, parse_vector_map, vector_fields,
+    KatRecord,
 };
 
 /// Fail, listing every collected failure on its own line, when there is one.

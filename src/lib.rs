@@ -370,7 +370,9 @@ pub mod vt {
     pub use crate::public_key::elgamal::{
         ElGamal, ElGamalCiphertext, ElGamalPrivateKey, ElGamalPublicKey,
     };
-    pub use crate::public_key::hpke::{Hpke, HpkeAead, HpkeContext, HpkeMode};
+    pub use crate::public_key::hpke::{
+        Hpke, HpkeAead, HpkeContext, HpkeKdf, HpkeKem, HpkeMode, HpkePrivateKey, HpkePublicKey,
+    };
     pub use crate::public_key::hqc::{
         Hqc, HqcCiphertext, HqcParameterSet, HqcPrivateKey, HqcPublicKey, HqcSharedSecret,
     };

@@ -73,7 +73,7 @@ fn fe_mul_a24(a: &Fe) -> Fe {
 }
 
 /// RFC 7748 §5 `decodeScalar25519`: clamp the 32-byte scalar in place.
-fn clamp_scalar(scalar: &mut [u8; X25519_LEN]) {
+pub(super) fn clamp_scalar(scalar: &mut [u8; X25519_LEN]) {
     scalar[0] &= CLAMP_LOW_MASK;
     scalar[X25519_LEN - 1] &= CLAMP_HIGH_MASK;
     scalar[X25519_LEN - 1] |= CLAMP_HIGH_SET;
