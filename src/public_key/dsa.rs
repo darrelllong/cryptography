@@ -63,7 +63,7 @@
 use core::fmt;
 
 use crate::hash::Digest;
-use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{
     impl_ffc_params, is_in_prime_order_subgroup, random_nonzero_below, validate_prime_order_group,
     FfcDomain, FfcHash, FfcParameterSize, PrimalityPolicy, MAX_NONCE_DRAWS,
@@ -575,13 +575,8 @@ impl DsaSignature {
     /// the structure does not carry `q`.
     #[must_use]
     pub fn from_der(der: &[u8]) -> Option<Self> {
-        let mut fields = decode_biguints(der)?.into_iter();
-        let r = fields.next()?;
-        let s = fields.next()?;
-        if fields.next().is_some() || r.is_zero() || s.is_zero() {
-            return None;
-        }
-        Some(Self { r, s })
+        let [r, s] = decode_biguint_array(der)?;
+        (!r.is_zero() && !s.is_zero()).then_some(Self { r, s })
     }
 
     /// The crate-defined signature blob, byte-identical to [`Self::to_der`].

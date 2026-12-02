@@ -70,7 +70,7 @@
 
 use core::fmt;
 
-use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{
     is_in_prime_order_subgroup, is_probable_prime_under, random_nonzero_below,
     within_group_size_bounds, FfcDomain, FfcHash, FfcParameterSize, PrimalityPolicy,
@@ -470,13 +470,8 @@ impl ElGamalCiphertext {
     /// does not carry `p`.
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {
-        let mut fields = decode_biguints(blob)?.into_iter();
-        let gamma = fields.next()?;
-        let delta = fields.next()?;
-        if fields.next().is_some() || gamma.is_zero() || delta.is_zero() {
-            return None;
-        }
-        Some(Self { gamma, delta })
+        let [gamma, delta] = decode_biguint_array(blob)?;
+        (!gamma.is_zero() && !delta.is_zero()).then_some(Self { gamma, delta })
     }
 }
 

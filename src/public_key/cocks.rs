@@ -29,7 +29,7 @@
 
 use core::fmt;
 
-use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{is_probable_prime_untrusted, random_probable_prime};
 use crate::Csprng;
 use rump::modular::{mod_inverse, mod_pow};
@@ -183,11 +183,7 @@ impl CocksPrivateKey {
     /// [`Self::decrypt`].
     #[must_use]
     pub fn decrypt_bytes(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
-        let mut fields = decode_biguints(ciphertext)?.into_iter();
-        let value = fields.next()?;
-        if fields.next().is_some() {
-            return None;
-        }
+        let [value] = decode_biguint_array(ciphertext)?;
         Some(self.decrypt(&value))
     }
 

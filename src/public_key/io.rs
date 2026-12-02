@@ -1386,6 +1386,13 @@ pub(crate) fn decode_biguints_at_most(input: &[u8], max_fields: usize) -> Option
     Some(out)
 }
 
+/// Inverse of [`encode_biguints`] for a schema of exactly `N` integers. A
+/// blob holding fewer is refused, and one holding more before its excess is
+/// decoded.
+pub(crate) fn decode_biguint_array<const N: usize>(input: &[u8]) -> Option<[BigUint; N]> {
+    decode_biguints_at_most(input, N)?.try_into().ok()
+}
+
 /// Most fields [`decode_biguints`] reads: every schema in the crate has at
 /// most nine, and a hand-rolled decoder that takes the blob's own count is
 /// bounded here.
