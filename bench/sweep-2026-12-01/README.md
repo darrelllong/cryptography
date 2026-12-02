@@ -168,6 +168,4 @@ The default release profile divides the crate into sixteen codegen units, and
 which functions share a unit, and so what is inlined into what, shifts with
 an edit elsewhere in the crate. One codegen unit is not uniformly better: in
 that build Serpent gains and Speck-128/256 and SHA-3 lose. The published
-tables are of the default profile, the one a dependent crate gets. These
-figures are what four builds showed on one host. They are not a tolerance to
-apply to other builds.
+tables are of the default profile, the one a dependent crate gets.

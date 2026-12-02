@@ -23,13 +23,13 @@ again for the next one.
 
 ### `pilot_cipher <name>`
 
-The buffer is `PILOT_CIPHER_BYTES` long (default 262,144; a block cipher uses
-the whole blocks of it). Every byte is written before the clock starts, so no
-page fault falls inside the timed region.
+The buffer is `PILOT_CIPHER_BYTES` long (default 262,144). A block cipher
+uses the whole blocks of it, and at least one block. Every byte of the buffer
+is written before the clock starts, so its pages are mapped by then.
 
 - A block cipher is keyed before the clock starts. The timed region is one
   `BlockCipher::encrypt` call per block, in place, over the buffer: 16,384
-  calls for a 128-bit block at the default size. No mode is involved.
+  calls for a 128-bit block at the default size.
 - A stream cipher is constructed inside the timed region and makes one
   `apply_keystream` or `fill` call over the whole buffer.
 
@@ -40,10 +40,11 @@ their weak-key checks accept) and nonces are zero.
 ### `pilot_hash <name>`
 
 The buffer is `PILOT_HASH_BYTES` long (default 262,144) and is written before
-the clock starts; the hasher is constructed before it too. The timed region is
-one `update` over the buffer and one `finalize_into` for a digest, or one
-`update` and one `squeeze` of `PILOT_HASH_XOF_OUT` bytes (default 32) for an
-XOF. The number printed is megabytes of input per second.
+the clock starts; the hasher is constructed before it too. For a digest the
+timed region is one `update` over the buffer, the allocation of the output
+and one `finalize_into`. For an XOF the output is allocated first, and the
+timed region is one `update` and one `squeeze` of `PILOT_HASH_XOF_OUT` bytes
+(default 32). The number printed is megabytes of input per second.
 
 ### `pilot_pk <operation>`
 
@@ -61,8 +62,7 @@ The seed is the SHA-384 digest of the time and the process identifier. Each
 process therefore takes its own path through the rejection loop of ML-DSA
 signing and the prime searches of key generation, and the mean over rounds is
 a mean over those paths. `PILOT_PK_SEED=<string>` puts the string in place of
-the time and process identifier, so that every process follows one path. The
-seed serves the benchmark and is not entropy for a key.
+the time and process identifier, so that every process follows one path.
 
 ## Building
 
@@ -173,7 +173,7 @@ does all five for a Linux host and is the script to start the next sweep
 from. It builds the binaries from a named commit, takes the driver scripts
 from a second named commit, and writes `symmetric.md`, `hash.md`, `pk.md`,
 `host.txt`, the frequency log and each suite's wall-clock time into one
-directory. `taskset` is Linux's; the published sweeps are from Linux hosts.
+directory. It needs Linux: `taskset` and the cpufreq files of sysfs.
 
 Before a run is published:
 
@@ -360,7 +360,7 @@ cargo bench --manifest-path benchmarks/Cargo.toml --bench keystream_sizes
 | `keystream_sizes` | ChaCha20 at 4 bytes to a mebibyte: in one call, a word at a time, and through a slice one byte into its allocation; and construction alone |
 | `drbg_bench` | `generate` of Hash_DRBG and HMAC_DRBG with SHA-256 at the request sizes a buffered caller uses |
 | `cipher_bench` | every cipher family over a mebibyte: a block cipher a block at a time, a stream cipher constructed and run in one call |
-| `aes_bench` | AES block encryption; with `--features libsodium`, NaCl's secretbox beside it, which is a different cipher with a MAC and is not a like-for-like comparison |
+| `aes_bench` | AES block encryption; with `--features libsodium`, NaCl's secretbox (XSalsa20-Poly1305) beside it |
 
 The keystream table of [SYMMETRIC.md](SYMMETRIC.md) is `keystream_sizes` on
 the Cortex-X925, pinned to one core; its output is
@@ -394,11 +394,11 @@ of each `Ct` cipher's time its ANF S-box helpers take.
 ## Reference implementations
 
 `scripts/fetch_mlkem_refs.sh` and `scripts/fetch_mldsa_refs.sh` download the
-pq-crystals reference C into `third_party/`, which git ignores. None of it is
-compiled into the crate. `scripts/bench_mlkem_ref.sh` and
-`scripts/bench_mldsa_ref.sh` build a timing harness around that code and run
-it under Pilot with the same variables as the suites, so the reference and
-the crate can be timed on one host with one stopping rule.
+pq-crystals reference C into `third_party/`, which git ignores.
+`scripts/bench_mlkem_ref.sh` and `scripts/bench_mldsa_ref.sh` build a timing
+harness around that code and run it under Pilot with the same variables as
+the suites, so the reference and the crate are timed on one host with one
+stopping rule.
 
 ## Multiprecision kernels
 

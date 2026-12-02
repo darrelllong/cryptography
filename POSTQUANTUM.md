@@ -795,9 +795,8 @@ its reference definition does, so its limit is 49.
 | Secondary op, Ryzen AI Max+ 395 (ms/op) | 0.02958 decaps | 0.03177 verify | 0.07383 decaps | 0.2123 decrypt |
 
 The timings are the Ryzen AI Max+ 395 column of the 2026-12-01 sweep; their
-interval widths are in the per-scheme tables below. A KEM, a signature and a
-public-key encryption scheme do different jobs, so the columns are not
-alternatives to one another. Three things are visible at this level:
+interval widths are in the per-scheme tables below. Three things are visible
+at this level:
 
 - ML-DSA signing costs 15.1× ML-KEM encapsulation, because of the
   rejection-sampling loop. ML-DSA verification costs 1.07× ML-KEM decapsulation
@@ -1007,15 +1006,10 @@ HQC-3 and HQC-5.
   ms): ML-KEM's ring stays at degree 256 with an NTT, and HQC's grows with the
   security level and has none.
 
-Timing baselines for the pq-crystals reference C, which the fetch scripts
-download into the gitignored `third_party/` directory (it is not vendored), are
-available through:
-
-- `scripts/bench_mlkem_ref.sh`
-- `scripts/bench_mldsa_ref.sh`
-
-These are for cross-checking and performance calibration, not for production
-integration.
+`scripts/bench_mlkem_ref.sh` and `scripts/bench_mldsa_ref.sh` time the
+pq-crystals reference C under Pilot on the same host;
+[BENCHMARKING.md](BENCHMARKING.md#reference-implementations) has the
+procedure.
 
 ## Validation
 
