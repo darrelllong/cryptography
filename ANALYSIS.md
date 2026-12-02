@@ -76,8 +76,9 @@ optimization barrier, and HQC and UOV use them for products of two secrets.
 constant's multiples by the powers of x are built at compile time
 (`gf2_multiples`), and one mask word computed from the secret selects among
 them behind one barrier. The `Ct` types of Grasshopper, Twofish and SNOW 3G
-take their matrix and α products that way, and those of AES and SNOW 3G
-double a secret with `gf2_mul_x_ct`, key schedules included. Without the
+take their matrix and α products that way. AES doubles the four bytes of a
+column at once with `gf2_mul_x4_ct`, one barrier for the column, and SNOW 3G
+doubles a byte with `gf2_mul_x_ct`. Key schedules are included. Without the
 barrier the compiler may turn a mask into a branch on
 the multiplier's bits: it did so in UOV back-substitution on
 `aarch64-unknown-linux-gnu` and in Twofish's MDS product on

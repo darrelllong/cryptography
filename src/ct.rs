@@ -11,8 +11,8 @@
 //!   all-ones or all-zeros answer for `x ≠ 0` and `a < b`.
 //! - **Counter increment** (`increment_be`): add one to a big-endian counter,
 //!   visiting every byte whatever the carry does.
-//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`,
-//!   `gf2_mul_by_public_ct`): multiplication and inversion in GF(2^k) for
+//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_x4_ct`, `gf2_mul_ct`,
+//!   `gf2_inverse_ct`, `gf2_mul_by_public_ct`): multiplication and inversion in GF(2^k) for
 //!   k ≤ 8 with barriers on secret masks. Const variants share the arithmetic
 //!   for table generation, the table-driven cipher types and products of
 //!   public values.
@@ -298,12 +298,21 @@ macro_rules! binary_field_mask {
 }
 
 macro_rules! define_binary_field_mul {
-    ($times_x:ident, $multiply:ident, ($($qualifier:tt)*), $mode:ident) => {
+    ($times_x:ident, $times_x4:ident, $multiply:ident, ($($qualifier:tt)*), $mode:ident) => {
         /// `a·x` in GF(2^bits) modulo x^bits + reduction, for `bits` ≤ 8.
         #[inline]
         pub(crate) $($qualifier)* fn $times_x(a: u8, bits: u32, reduction: u8) -> u8 {
             let carry = binary_field_mask!($mode, 0u8.wrapping_sub((a >> (bits - 1)) & 1));
             ((a << 1) & (u8::MAX >> (u8::BITS - bits))) ^ (carry & reduction)
+        }
+
+        /// `a·x` for each of the four bytes of `a`, elements of GF(2^8)
+        /// modulo x^8 + reduction: every byte's top bit is gathered into one
+        /// word, which is the only value the reduction depends on.
+        #[inline]
+        pub(crate) $($qualifier)* fn $times_x4(a: u32, reduction: u8) -> u32 {
+            let carries = binary_field_mask!($mode, (a >> (u8::BITS - 1)) & (u32::MAX / 0xff));
+            ((a & (u32::MAX / 0xff * 0x7f)) << 1) ^ (carries * reduction as u32)
         }
 
         /// Shift-and-add multiplication in the field of the matching times-x operation.
@@ -329,8 +338,8 @@ macro_rules! define_binary_field_mul {
 // a branch on b's bits in UOV back-substitution on aarch64-unknown-linux-gnu.
 // scripts/ct_codegen.sh reads the emitted code of the callers its claims
 // table names.
-define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
-define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
+define_binary_field_mul!(gf2_mul_x, gf2_mul_x4, gf2_mul, (const), const);
+define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_x4_ct, gf2_mul_ct, (), runtime);
 
 /// The value 1 in each byte of a word.
 const EACH_BYTE: u64 = u64::MAX / 0xff;
@@ -1034,6 +1043,25 @@ pub(crate) fn eval_nibble_sbox(coeffs: [u16; 4], input: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The packed doubling is the bytewise one on each of a word's four
+    /// bytes, in both forms, for every byte value in every position.
+    #[test]
+    fn packed_doubling_matches_the_bytewise_one() {
+        for reduction in [0x1b, 0xc3] {
+            for byte in 0..=u8::MAX {
+                let others = byte.wrapping_mul(0x9d).wrapping_add(0x4f);
+                for position in 0..4 {
+                    let mut bytes = [others; 4];
+                    bytes[position] = byte;
+                    let expected = bytes.map(|b| gf2_mul_x(b, u8::BITS, reduction));
+                    let word = u32::from_be_bytes(bytes);
+                    assert_eq!(gf2_mul_x4(word, reduction).to_be_bytes(), expected);
+                    assert_eq!(gf2_mul_x4_ct(word, reduction).to_be_bytes(), expected);
+                }
+            }
+        }
+    }
 
     /// Every product of two bytes in the AES field and in the Kuznyechik
     /// field: the multiples of one operand, selected by the other, give what

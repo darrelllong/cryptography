@@ -91,9 +91,10 @@ const RCON: [u32; 10] = [
 // GF(2⁸) arithmetic  (mod x⁸ + x⁴ + x³ + x + 1 = 0x11b)
 //
 // `xtime` and the two column transforms exist in two forms generated from one
-// statement. The const form builds the T-tables at compile time. The barrier
-// form, over `ct::gf2_mul_x_ct`, is the run-time arithmetic of the `Ct` types
-// on secret state.
+// statement, each on a column packed into a word with its first byte highest.
+// The const form builds the T-tables at compile time. The barrier form, over
+// `ct::gf2_mul_x4_ct`, is the run-time arithmetic of the `Ct` types on secret
+// state: one barrier for the four doublings of a column.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// x^4 + x^3 + x + 1: the FIPS 197 §4.2 polynomial m(x) = x^8 + x^4 + x^3 +
@@ -103,62 +104,56 @@ const REDUCTION: u8 = 0x1b;
 macro_rules! define_column_transforms {
     (
         $xtime:ident, $mix_column:ident, $inv_mix_column:ident,
-        $times_x:ident, ($($qualifier:tt)*)
+        $times_x4:ident, ($($qualifier:tt)*)
     ) => {
-        /// Multiply by x (FIPS 197 §4.2.1 `xtime`) modulo m(x).
+        /// Multiply each byte of a column by x (FIPS 197 §4.2.1 `xtime`)
+        /// modulo m(x).
         #[inline]
-        $($qualifier)* fn $xtime(a: u8) -> u8 {
-            crate::ct::$times_x(a, u8::BITS, REDUCTION)
+        $($qualifier)* fn $xtime(a: u32) -> u32 {
+            crate::ct::$times_x4(a, REDUCTION)
         }
 
         /// MixColumns on one column (FIPS 197 §5.1.3, equation 5.6). With
         /// {03}·a = {02}·a ⊕ a and t = a₀ ⊕ a₁ ⊕ a₂ ⊕ a₃, row i of the
-        /// equation is aᵢ ⊕ t ⊕ {02}·(aᵢ ⊕ aᵢ₊₁), indices modulo 4.
+        /// equation is aᵢ ⊕ t ⊕ {02}·(aᵢ ⊕ aᵢ₊₁), indices modulo 4. A
+        /// rotation by one byte puts aᵢ₊₁ in the place of aᵢ.
         #[inline]
-        $($qualifier)* fn $mix_column(a: [u8; WORD_BYTES]) -> [u8; WORD_BYTES] {
-            let t = a[0] ^ a[1] ^ a[2] ^ a[3];
-            [
-                a[0] ^ t ^ $xtime(a[0] ^ a[1]),
-                a[1] ^ t ^ $xtime(a[1] ^ a[2]),
-                a[2] ^ t ^ $xtime(a[2] ^ a[3]),
-                a[3] ^ t ^ $xtime(a[3] ^ a[0]),
-            ]
+        $($qualifier)* fn $mix_column(a: u32) -> u32 {
+            let next = a.rotate_left(u8::BITS);
+            let t = a ^ next ^ a.rotate_left(2 * u8::BITS) ^ a.rotate_left(3 * u8::BITS);
+            a ^ t ^ $xtime(a ^ next)
         }
 
         /// InvMixColumns on one column (FIPS 197 §5.3.3, equation 5.10).
         /// Its coefficients are sums of powers of x: {09} = x³ + 1,
-        /// {0b} = x³ + x + 1, {0d} = x³ + x² + 1 and {0e} = x³ + x² + x. The
-        /// four products of each byte are assembled from its three
-        /// doublings, taken once.
+        /// {0b} = x³ + x + 1, {0d} = x³ + x² + 1 and {0e} = x³ + x² + x, so
+        /// the four products of the column come from its three doublings.
+        /// Row i is {0e}·aᵢ ⊕ {0b}·aᵢ₊₁ ⊕ {0d}·aᵢ₊₂ ⊕ {09}·aᵢ₊₃.
         #[inline]
-        $($qualifier)* fn $inv_mix_column(a: [u8; WORD_BYTES]) -> [u8; WORD_BYTES] {
-            let mut by_09 = [0u8; WORD_BYTES];
-            let mut by_0b = [0u8; WORD_BYTES];
-            let mut by_0d = [0u8; WORD_BYTES];
-            let mut by_0e = [0u8; WORD_BYTES];
-            let mut i = 0;
-            while i < WORD_BYTES {
-                let x1 = $xtime(a[i]);
-                let x2 = $xtime(x1);
-                let x3 = $xtime(x2);
-                by_09[i] = x3 ^ a[i];
-                by_0b[i] = x3 ^ x1 ^ a[i];
-                by_0d[i] = x3 ^ x2 ^ a[i];
-                by_0e[i] = x3 ^ x2 ^ x1;
-                i += 1;
-            }
-            [
-                by_0e[0] ^ by_0b[1] ^ by_0d[2] ^ by_09[3],
-                by_09[0] ^ by_0e[1] ^ by_0b[2] ^ by_0d[3],
-                by_0d[0] ^ by_09[1] ^ by_0e[2] ^ by_0b[3],
-                by_0b[0] ^ by_0d[1] ^ by_09[2] ^ by_0e[3],
-            ]
+        $($qualifier)* fn $inv_mix_column(a: u32) -> u32 {
+            let x1 = $xtime(a);
+            let x2 = $xtime(x1);
+            let x3 = $xtime(x2);
+            let by_09 = x3 ^ a;
+            let by_0b = by_09 ^ x1;
+            let by_0d = by_09 ^ x2;
+            let by_0e = x3 ^ x2 ^ x1;
+            by_0e
+                ^ by_0b.rotate_left(u8::BITS)
+                ^ by_0d.rotate_left(2 * u8::BITS)
+                ^ by_09.rotate_left(3 * u8::BITS)
         }
     };
 }
 
-define_column_transforms!(xtime, mix_column, inv_mix_column, gf2_mul_x, (const));
-define_column_transforms!(xtime_ct, mix_column_ct, inv_mix_column_ct, gf2_mul_x_ct, ());
+define_column_transforms!(xtime, mix_column, inv_mix_column, gf2_mul_x4, (const));
+define_column_transforms!(
+    xtime_ct,
+    mix_column_ct,
+    inv_mix_column_ct,
+    gf2_mul_x4_ct,
+    ()
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Encryption T-tables  (computed at compile time from SBOX)
@@ -185,7 +180,7 @@ const TE0: [u32; 256] = {
     let mut t = [0u32; 256];
     let mut i = 0usize;
     while i < 256 {
-        t[i] = u32::from_be_bytes(mix_column([SBOX[i], 0, 0, 0]));
+        t[i] = mix_column(u32::from_be_bytes([SBOX[i], 0, 0, 0]));
         i += 1;
     }
     t
@@ -241,7 +236,7 @@ const TD0: [u32; 256] = {
     let mut t = [0u32; 256];
     let mut i = 0usize;
     while i < 256 {
-        t[i] = u32::from_be_bytes(inv_mix_column([INV_SBOX[i], 0, 0, 0]));
+        t[i] = inv_mix_column(u32::from_be_bytes([INV_SBOX[i], 0, 0, 0]));
         i += 1;
     }
     t
@@ -1029,7 +1024,8 @@ fn inv_shift_rows_ct(state: &mut [u8; BLOCK_BYTES]) {
 #[inline]
 fn mix_columns_ct(state: &mut [u8; BLOCK_BYTES]) {
     for column in state.chunks_exact_mut(WORD_BYTES) {
-        let mixed = mix_column_ct([column[0], column[1], column[2], column[3]]);
+        let packed = u32::from_be_bytes([column[0], column[1], column[2], column[3]]);
+        let mixed = mix_column_ct(packed).to_be_bytes();
         column.copy_from_slice(&mixed);
     }
 }
@@ -1037,7 +1033,8 @@ fn mix_columns_ct(state: &mut [u8; BLOCK_BYTES]) {
 #[inline]
 fn inv_mix_columns_ct(state: &mut [u8; BLOCK_BYTES]) {
     for column in state.chunks_exact_mut(WORD_BYTES) {
-        let mixed = inv_mix_column_ct([column[0], column[1], column[2], column[3]]);
+        let packed = u32::from_be_bytes([column[0], column[1], column[2], column[3]]);
+        let mixed = inv_mix_column_ct(packed).to_be_bytes();
         column.copy_from_slice(&mixed);
     }
 }

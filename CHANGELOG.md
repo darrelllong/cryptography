@@ -87,10 +87,12 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   Grasshopper's linear transformation, Twofish's RS and MDS matrices and
   SNOW 3G's MULα and DIVα, is `ct::gf2_mul_by_public_ct`: the constant's
   multiples by the powers of x are built at compile time and one mask word
-  computed from the secret selects among them behind one barrier. A doubling
-  of a secret, in AES and in SNOW 3G's S-box mixing, is `ct::gf2_mul_x_ct`.
-  In AES one macro generates `xtime`, MixColumns and InvMixColumns over the
-  const form, which builds the tables, and over the barrier form. CAST-128,
+  computed from the secret selects among them behind one barrier. AES
+  doubles the four bytes of a column at once, `ct::gf2_mul_x4_ct`, with one
+  barrier for the column, and SNOW 3G's S-box mixing doubles a byte with
+  `ct::gf2_mul_x_ct`. In AES one macro generates `xtime`, MixColumns and
+  InvMixColumns on a packed column over the const form, which builds the
+  tables, and over the barrier form. CAST-128,
   Camellia, Twofish and SNOW 3G select the
   table-driven or `Ct` path by a const generic, so a `Ct` type's machine code
   holds no table-driven arm.
