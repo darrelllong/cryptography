@@ -42,6 +42,19 @@ countermeasure; it must preserve RFC 7748 behavior, including twist points.
 | Dense NTRUEncrypt parameter provenance | Published fields, interoperability-derived values and a derived precomputation rule are identified separately | Complete normative tables for the fields identified in [the source notes](src/public_key/ntru_ees_core.rs) |
 | Further shared-code changes | Shared field, buffering, encoding and RNG mechanics, with specialized layouts retained | A concrete duplicate and the representation, timing and consumer checks in [ANALYSIS.md](ANALYSIS.md#reviewing-the-next-consolidation) |
 
+## Open decisions
+
+The December cross-review documented each of these as the code has it. None
+has been changed.
+
+| Question | The code today | Source |
+|---|---|---|
+| Should the `Ct` ciphers use the barrier forms of the field multiply? | AES `xtime`, `GrasshopperCt`, Twofish's MDS and key schedule, and `Snow3gCt` call the const `gf2_mul` and `gf2_mul_x` on secret bytes. HQC and UOV use `gf2_mul_ct` and `gf2_mul_x_ct`, because LLVM turned the mask into a branch in UOV. The assembly checks read encryption of ten `Ct` types and find no such branch; `Snow3gCt`, `Zuc128Ct`, the other key sizes and every decrypt path are unread. A change needs the assembly budgets read again and the sweep's `Ct` rows measured again. | [ct.rs](src/ct.rs), [cipher guide](src/ciphers/README.md#naming-conventions) |
+| Should OCB refuse an empty nonce? | `Ocb` accepts 0 to 15 bytes. RFC 7253 §4.2 takes any nonce of at most 120 bits; the registered AEAD parameter sets of §3.1 have a minimum of one byte. | [ocb.rs](src/modes/ocb.rs) |
+| Should Edwards ElGamal point encryption validate its inputs? | `encrypt_point`, `encrypt_point_with_nonce` and `decrypt_point` accept any point and any nonce. EC-ElGamal's `decrypt_point` refuses a ciphertext point that is not a valid public point. | [edwards_elgamal.rs](src/public_key/edwards_elgamal.rs), [ec_elgamal.rs](src/public_key/ec_elgamal.rs) |
+| Should DSA refuse an empty digest? | DSA signs and verifies an empty digest. ECDSA refuses one. | [dsa.rs](src/public_key/dsa.rs), [ecdsa.rs](src/public_key/ecdsa.rs) |
+| Should round-3 NTRU key import check more than length? | `from_wire_bytes` accepts every byte string of the right length, an all-zero public key included. | [ntru_pqc_shared.rs](src/public_key/ntru_pqc_shared.rs) |
+
 ## Packaging and historical releases
 
 The manifest requires `rust-mp` **0.4.0** through `../rump`. For registry
