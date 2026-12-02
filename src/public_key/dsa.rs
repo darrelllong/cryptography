@@ -21,7 +21,10 @@
 //!   uniformly from `[1, q − 1]`, the distribution of Appendix B.2.2, and
 //!   computes `r` and `s` as §4.6 does, drawing a new `k` if either is zero.
 //! - [`DsaPublicKey::verify`] is §4.7, including step 1's range check on `r`
-//!   and `s`; digests are cut to their leftmost `min(N, outlen)` bits.
+//!   and `s`; digests are cut to their leftmost `min(N, outlen)` bits. An
+//!   empty digest is refused by the verifier and by every signer: no hash
+//!   function produces one, and it would make `z = 0`, under which the
+//!   verification equation is satisfiable from public data.
 //! - [`DsaPrivateKey::sign_digest`] derives `k` deterministically by RFC 6979.
 //!   FIPS 186-4 Appendix B.2 allows only its two random methods "or another
 //!   approved method", and RFC 6979 is not one: those signatures verify under
@@ -193,9 +196,12 @@ impl DsaPublicKey {
     /// Verify a signature over the provided digest bytes.
     ///
     /// The digest is cut to its leftmost `min(N, outlen)` bits, `N = bits(q)`,
-    /// as FIPS 186-4 §4.7 step 2 computes `z`.
+    /// as FIPS 186-4 §4.7 step 2 computes `z`. An empty digest is refused.
     #[must_use]
     pub fn verify(&self, digest: &[u8], signature: &DsaSignature) -> bool {
+        if digest.is_empty() {
+            return false;
+        }
         self.verify_digest_scalar(&digest_to_scalar(digest, &self.q), signature)
     }
 
@@ -226,9 +232,12 @@ impl DsaPrivateKey {
     /// Reusing the same `k` for two different messages with the same key
     /// immediately reveals the private exponent. Outside of fixed vectors,
     /// prefer [`Self::sign_digest`] or [`Self::sign_message`].
+    ///
+    /// Returns `None` if `k ∉ [1, q)`, if the digest is empty, or if `r = 0`
+    /// or `s = 0`, the cases in which FIPS 186-4 §4.6 draws a new `k`.
     #[must_use]
     pub fn sign_digest_with_nonce(&self, digest: &[u8], nonce: &BigUint) -> Option<DsaSignature> {
-        if nonce.is_zero() || nonce >= &self.q {
+        if nonce.is_zero() || nonce >= &self.q || digest.is_empty() {
             return None;
         }
 
@@ -260,6 +269,9 @@ impl DsaPrivateKey {
     /// this crate built or parsed the bound is never reached.
     #[must_use]
     pub fn sign_digest<H: Digest>(&self, digest: &[u8]) -> Option<DsaSignature> {
+        if digest.is_empty() {
+            return None;
+        }
         let mut nonces = NonceGenerator::<H>::new(&self.q, &self.x, digest)?;
         (0..MAX_NONCE_DRAWS).find_map(|_| self.sign_digest_with_nonce(digest, &nonces.next()))
     }
@@ -285,6 +297,9 @@ impl DsaPrivateKey {
         digest: &[u8],
         rng: &mut R,
     ) -> Option<DsaSignature> {
+        if digest.is_empty() {
+            return None;
+        }
         (0..MAX_NONCE_DRAWS).find_map(|_| {
             let nonce = random_nonzero_below(rng, &self.q)?;
             self.sign_digest_with_nonce(digest, &nonce)
@@ -708,6 +723,28 @@ mod tests {
                 "y = {y}"
             );
         }
+    }
+
+    /// With `z = 0` the pair `r = (y mod p) mod q`, `s = r` satisfies §4.7's
+    /// equation (`w = 1/r`, `u1 = 0`, `u2 = 1`, `v = y mod q`), from the
+    /// public key alone. An empty digest stands for `z = 0`, so the verifier
+    /// refuses it and no signer signs it.
+    #[test]
+    fn an_empty_digest_is_refused_by_signing_and_verification() {
+        let (public, private) = derive_small_reference_key();
+        let r = public.y.rem(&public.q);
+        assert!(!r.is_zero());
+        let forged = DsaSignature { r: r.clone(), s: r };
+        assert!(public.verify_digest_scalar(&BigUint::zero(), &forged));
+        assert!(!public.verify(&[], &forged));
+        assert!(!public.verify_bytes(&[], &forged.to_key_blob()));
+
+        assert!(private
+            .sign_digest_with_nonce(&[], &BigUint::from_u64(3))
+            .is_none());
+        assert!(private.sign_digest::<Sha256>(&[]).is_none());
+        let mut rng = CtrDrbgAes256::new(&[0x5d; 48]);
+        assert!(private.sign_digest_with_rng(&[], &mut rng).is_none());
     }
 
     #[test]
