@@ -81,24 +81,27 @@ impl<'a, H: Digest> NonceGenerator<'a, H> {
             return None;
         }
         let q_bits = q.bits();
-        let ro_len = q_bits.div_ceil(8);
+        let ro_len = q_bits.div_ceil(OCTET_BITS);
         let bx = NonceBytes(int_to_octets(x, ro_len));
         let bh = bits_to_octets(digest, q, q_bits, ro_len);
+        // Steps b and c: V is all 0x01 octets and K all 0x00 octets.
         let mut state = Self {
             q,
             q_bits,
             ro_len,
-            k: NonceBytes(vec![0; H::OUTPUT_LEN]),
-            v: NonceBytes(vec![1; H::OUTPUT_LEN]),
+            k: NonceBytes(vec![0x00; H::OUTPUT_LEN]),
+            v: NonceBytes(vec![0x01; H::OUTPUT_LEN]),
             retry: false,
             hash: PhantomData,
         };
+        // Steps d and e, then f and g: the same update under the separator
+        // octets 0x00 and 0x01.
         state.update(0x00, &[&bx.0, &bh]);
         state.update(0x01, &[&bx.0, &bh]);
         Some(state)
     }
 
-    /// Update K before V, absorbing the separator and optional seed pieces.
+    /// `K = HMAC_K(V || separator || seed)`, then `V = HMAC_K(V)`.
     fn update(&mut self, separator: u8, seed: &[&[u8]]) {
         let mut mac = Hmac::<H>::new(&self.k.0);
         mac.update(&self.v.0);
@@ -118,6 +121,7 @@ impl<'a, H: Digest> NonceGenerator<'a, H> {
     /// Return the next in-range candidate, rejecting any previously returned one.
     pub(crate) fn next(&mut self) -> BigUint {
         loop {
+            // Step h.3 after a rejection: K = HMAC_K(V || 0x00), V = HMAC_K(V).
             if self.retry {
                 self.update(0x00, &[]);
             }

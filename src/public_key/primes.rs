@@ -48,6 +48,8 @@
 //! `FfcDomain::with_seed`), byte-aligned seeds ([`FfcSeed`]), and the step
 //! order of A.1.1.3 (`validate_probable_primes`).
 
+use crate::hash::sha3::Shake256;
+use crate::hash::Xof;
 use crate::{Csprng, Sha224, Sha256, Sha384, Sha512, Sha512_224, Sha512_256};
 use rump::modular::mod_pow;
 use rump::number_theory::{
@@ -60,21 +62,34 @@ use rump::BigUint;
 ///
 /// Each round independently catches a composite with probability ≥ 3/4
 /// (Rabin), so forging a value that survives all of them requires grinding on
-/// the order of `4^64 = 2^128` candidates — infeasible.
-/// Candidates of at most this width are decided exactly by rump's sieve and
-/// the twelve fixed bases, below which no witness derivation is needed.
+/// the order of `4^64 = 2^128` candidates, which is infeasible.
+const HARDENED_HASH_ROUNDS: usize = 64;
+
+/// The widest candidate, in bits, that needs no witness beyond rump's
+/// fixed-base test: `n ≤ 1023` is decided exactly there. Its sieve holds the
+/// primes below 1000 and decides those and their multiples, and the twelve
+/// fixed bases are a proof for everything else below `ψ₁₂ ≈ 3.19 × 10^23`.
+/// The smallest of these candidates also leave no base in `[2, n − 2]` for
+/// the witness derivation or the base draw of C.3.1 to choose.
 const SMALL_CANDIDATE_BITS: usize = 10;
+
+/// Octets [`hash_derived_bases`] squeezes beyond the candidate's width for
+/// each witness, so that reducing the draw modulo `n − 3` leaves a bias of at
+/// most `2^-128`.
+const WITNESS_EXCESS_BYTES: usize = 16;
 
 /// Bits in a byte, for the seed lengths FIPS 186-4 Appendix A states in bits.
 const BYTE_BITS: usize = 8;
 
-/// A toy group's subgroup is a quarter of the modulus, kept inside the range
-/// the generator can actually search, and each subgroup order gets this many
-/// cofactor attempts before a fresh one is drawn.
-const TOY_SUBGROUP_BITS: core::ops::RangeInclusive<usize> = 16..=256;
-const TOY_COFACTOR_ATTEMPTS: usize = 256;
+/// The subgroup-order widths a toy group may have. The generator asks for a
+/// quarter of the modulus width and clamps it to this range: the floor is
+/// [`MIN_SUBGROUP_ORDER_BITS`], so every toy group passes the size policy,
+/// and the ceiling is above a quarter of any width in [`TOY_GROUP_BITS`].
+const TOY_SUBGROUP_BITS: core::ops::RangeInclusive<usize> = MIN_SUBGROUP_ORDER_BITS..=256;
 
-const HARDENED_HASH_ROUNDS: usize = 64;
+/// Cofactors the toy generator tries for one subgroup order before it draws
+/// a fresh order.
+const TOY_COFACTOR_ATTEMPTS: usize = 256;
 
 /// How many per-message secrets `k` a signer tries before it gives up on a
 /// signature and returns `None`.
@@ -91,8 +106,8 @@ const HARDENED_HASH_ROUNDS: usize = 64;
 /// that repeats an in-range `k` that the key and digest reject, and by a
 /// deterministic derivation (RFC 6979) over a group in which every `k` is
 /// rejected; both are then reported as `None` instead of a loop that never
-/// returns. A source that stalls below the range — one that repeats a value
-/// the sampler itself rejects — is reported earlier, by the panic rump's
+/// returns. A source that stalls below the range, repeating a value the
+/// sampler itself rejects, is reported earlier, by the panic rump's
 /// samplers raise after 256 consecutive rejected draws (see
 /// [`random_nonzero_below`]).
 pub const MAX_NONCE_DRAWS: usize = 64;
@@ -141,18 +156,14 @@ pub fn is_probable_prime_untrusted(candidate: &BigUint) -> bool {
     if !is_probable_prime(candidate) {
         return false;
     }
-    // A candidate of at most ten bits (n ≤ 1023) is already decided exactly:
-    // rump's sieve holds the primes below 1000 and decides those and their
-    // multiples, and the twelve fixed bases are a proof for everything else
-    // below ψ₁₂ ≈ 3.19 × 10^23. Such a candidate also sits below the range
-    // the witness derivation assumes (its map into [2, n-2] needs n > 4).
+    // The fixed-base verdict on a sieve-sized candidate is exact.
     if candidate.bits() <= SMALL_CANDIDATE_BITS {
         return true;
     }
 
     hash_derived_bases(candidate, HARDENED_HASH_ROUNDS)
         .iter()
-        .all(|witness| !rump::number_theory::miller_rabin_witness(candidate, witness))
+        .all(|witness| !miller_rabin_witness(candidate, witness))
 }
 
 /// Which primality test a parser applies to a value.
@@ -246,23 +257,17 @@ pub(crate) fn is_in_prime_order_subgroup(y: &BigUint, q: &BigUint, p: &BigUint) 
 /// Derive `count` Miller-Rabin witnesses in `[2, n-2]` as a SHAKE256 PRF of the
 /// candidate, so the witness schedule cannot be predicted before `n` is fixed.
 fn hash_derived_bases(candidate: &BigUint, count: usize) -> Vec<BigUint> {
-    if count == 0 {
-        return Vec::new();
-    }
-    use crate::hash::Xof;
     let n_bytes = candidate.to_be_bytes();
     // The caller screens out sieve-sized candidates, so `n - 3 >= 2` and the
     // map `2 + (h mod (n-3))` lands in [2, n-2].
     let n_minus_three = candidate.sub(&BigUint::from_u64(3));
     let two = BigUint::from_u64(2);
 
-    let mut xof = crate::hash::sha3::Shake256::new();
+    let mut xof = Shake256::new();
     xof.update(b"cryptography-rs/miller-rabin-witness/v1");
     xof.update(&n_bytes);
 
-    // Draw a few extra bytes beyond the candidate width so the modular
-    // reduction into [0, n-3) has negligible bias.
-    let mut buf = vec![0u8; n_bytes.len() + 16];
+    let mut buf = vec![0u8; n_bytes.len() + WITNESS_EXCESS_BYTES];
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         xof.squeeze(&mut buf);
@@ -488,8 +493,8 @@ fn power_of_two(k: usize) -> BigUint {
 }
 
 /// FIPS 186-4 Appendix C.3 as generation runs it: `rounds` iterations of the
-/// C.3.1 Miller-Rabin test with bases drawn from `rng`, then one Lucas test —
-/// Table C.1's "M-R Tests when followed by One Lucas test" option.
+/// C.3.1 Miller-Rabin test with bases drawn from `rng`, then one Lucas test.
+/// This is Table C.1's "M-R Tests when followed by One Lucas test" option.
 ///
 /// Two details go beyond the letter of C.3, each of the kind its "process or
 /// its equivalent" admits: each can only reject, never on a prime, so every
@@ -588,7 +593,7 @@ impl PrimeCandidates {
             let input = self
                 .seed
                 .add(&BigUint::from_u64(addend))
-                .low_bits(8 * self.seed_bytes)
+                .low_bits(BYTE_BITS * self.seed_bytes)
                 .to_be_bytes_padded(self.seed_bytes);
             let mut v = BigUint::from_be_bytes(&self.hash.digest(&input));
             // 11.2: the last block contributes only V_n mod 2^b.
@@ -625,7 +630,7 @@ fn probable_primes_from_seed(
 ) -> Option<(BigUint, BigUint, u16)> {
     let (l, n) = (size.l(), size.n());
     // Step 1 is the type of `size`; step 2 and A.1.1.2's bound on outlen.
-    if hash.output_bits() < n || seed.len() * 8 < n {
+    if hash.output_bits() < n || seed.len() * BYTE_BITS < n {
         return None;
     }
     let (p_rounds, q_rounds) = size.miller_rabin_rounds_before_lucas();
@@ -659,7 +664,7 @@ fn generate_probable_primes<R: Csprng>(
         return None;
     }
     // Every approved N is a multiple of eight.
-    let mut seed = vec![0u8; size.n() / 8];
+    let mut seed = vec![0u8; size.n() / BYTE_BITS];
     loop {
         rng.fill_bytes(&mut seed);
         let mut test = |w: &BigUint, rounds: usize| is_probable_prime_fips186_4(w, rounds, rng);
@@ -721,6 +726,9 @@ fn validate_probable_primes(
     })
 }
 
+/// FIPS 186-4 A.2.3 step 7: "ggen" is the bit string `0x6767656E`.
+const GGEN: &[u8; 4] = b"ggen";
+
 /// FIPS 186-4 A.2.3 steps 2–11: the canonical generator of the order-`q`
 /// subgroup for this seed and `index`.
 ///
@@ -740,13 +748,16 @@ fn canonical_generator(
         return None;
     }
     let two = BigUint::from_u64(2);
-    let mut u = Vec::with_capacity(domain_parameter_seed.len() + 7);
+    // Step 7 puts "ggen", the one-byte index and the 16-bit count after the
+    // seed.
+    let suffix_len = GGEN.len() + core::mem::size_of::<u8>() + core::mem::size_of::<u16>();
+    let mut u = Vec::with_capacity(domain_parameter_seed.len() + suffix_len);
     // Steps 4–6: count runs 1, 2, …, 65535 and wraps to 0 after that.
     for count in 1..=u16::MAX {
         // Step 7: U = domain_parameter_seed || "ggen" || index || count.
         u.clear();
         u.extend_from_slice(domain_parameter_seed);
-        u.extend_from_slice(b"ggen");
+        u.extend_from_slice(GGEN);
         u.push(index);
         u.extend_from_slice(&count.to_be_bytes());
         // Steps 8–10.
@@ -852,7 +863,8 @@ impl FfcDomain {
         }
     }
 
-    /// A toy group from [`generate_toy_prime_order_group`] — not FIPS 186-4.
+    /// A toy group from [`generate_toy_prime_order_group`], which is not
+    /// FIPS 186-4.
     ///
     /// # Panics
     ///
@@ -896,9 +908,9 @@ impl FfcDomain {
     /// tests inside A.1.1.3 are the hardened test
     /// ([`is_probable_prime_untrusted`]) rather than C.3.1's rounds with
     /// RBG-drawn bases: 64 Miller-Rabin bases derived from the candidate by
-    /// SHAKE256, after the twelve fixed ones — more than the 64 rounds Table
-    /// C.1 requires of the Miller-Rabin-only option at any approved size, but
-    /// drawn from a function of the candidate instead of an RBG.
+    /// SHAKE256, after the twelve fixed ones. That is more than the 64 rounds
+    /// Table C.1 requires of the Miller-Rabin-only option at any approved
+    /// size, but drawn from a function of the candidate instead of an RBG.
     pub(crate) fn with_seed(p: BigUint, q: BigUint, g: BigUint, seed: FfcSeed) -> Option<Self> {
         let mut hardened =
             |candidate: &BigUint, _rounds: usize| is_probable_prime_untrusted(candidate);
@@ -915,8 +927,8 @@ impl FfcDomain {
         })
     }
 
-    /// Parts that already passed the hardened validation — the group of a
-    /// validated private key — without a seed.
+    /// Parts that already passed the hardened validation, as the group of a
+    /// validated private key has, without a seed.
     pub(crate) fn from_validated_parts(p: BigUint, q: BigUint, g: BigUint) -> Self {
         Self {
             p,
@@ -983,7 +995,7 @@ impl FfcDomain {
         let counter = u16::try_from(fields.next()?.to_u64()?).ok()?;
         let index = u8::try_from(fields.next()?.to_u64()?).ok()?;
         if fields.next().is_some()
-            || seedlen % 8 != 0
+            || seedlen % BYTE_BITS != 0
             || seedlen > MAX_PARSED_SEEDLEN
             || seed_value.bits() > seedlen
         {
@@ -991,7 +1003,7 @@ impl FfcDomain {
         }
         let seed = FfcSeed {
             hash,
-            domain_parameter_seed: seed_value.to_be_bytes_padded(seedlen / 8),
+            domain_parameter_seed: seed_value.to_be_bytes_padded(seedlen / BYTE_BITS),
             counter,
             index,
         };
@@ -1033,7 +1045,7 @@ macro_rules! impl_ffc_params {
                 "Build ", $scheme, " domain parameters from explicit `(p, q, g)` without a \
                  seed record, applying the hardened validation: the size bounds \
                  (`bits(p) ≤ 16384`, `16 ≤ bits(q) ≤ 512`, checked before any \
-                 arithmetic — see [`MAX_MODULUS_BITS`], [`MIN_SUBGROUP_ORDER_BITS`] and \
+                 arithmetic; see [`MAX_MODULUS_BITS`], [`MIN_SUBGROUP_ORDER_BITS`] and \
                  [`MAX_SUBGROUP_ORDER_BITS`]), then `p` and `q` probable prime under \
                  [`is_probable_prime_untrusted`], `q < p`, `q | p − 1`, `1 < g < p`, and \
                  `g^q ≡ 1 (mod p)`. With no seed, nothing shows how the parameters were \
@@ -1067,8 +1079,8 @@ macro_rules! impl_ffc_params {
             /// generator. This validation has none to hand, so it uses the
             /// crate's hardened test ([`is_probable_prime_untrusted`])
             /// instead: twelve fixed bases and then 64 derived from the
-            /// candidate by SHAKE256 — at least the iterations Table C.1
-            /// requires at any approved size, but not drawn from an RBG.
+            /// candidate by SHAKE256. That is at least the iterations Table
+            /// C.1 requires at any approved size, but not drawn from an RBG.
             ///
             /// Validation repeats the generator's search for `p`, so it costs
             /// about as much as generating the parameters did.
@@ -1102,8 +1114,8 @@ macro_rules! impl_ffc_params {
                 self.domain.g()
             }
 
-            /// The FIPS 186-4 seed record — hash, `domain_parameter_seed`,
-            /// `counter`, and A.2.3 `index` — when the parameters have one.
+            /// The FIPS 186-4 seed record (hash, `domain_parameter_seed`,
+            /// `counter`, and A.2.3 `index`), when the parameters have one.
             #[must_use]
             pub fn seed(&self) -> Option<&crate::public_key::primes::FfcSeed> {
                 self.domain.seed()
@@ -1114,8 +1126,8 @@ macro_rules! impl_ffc_params {
             }
 
             /// Encode as the crate's bare DER `SEQUENCE` of non-negative
-            /// `INTEGER`s: `p`, `q`, `g`, and — when the parameters carry a
-            /// FIPS 186-4 seed — `hash`, `seedlen`, `domain_parameter_seed`,
+            /// `INTEGER`s: `p`, `q`, `g`, and, when the parameters carry a
+            /// FIPS 186-4 seed, `hash`, `seedlen`, `domain_parameter_seed`,
             /// `counter`, `index`. `hash` is the last arc of the hash
             /// function's NIST object identifier (SHA-256 1, SHA-384 2,
             /// SHA-512 3, SHA-224 4, SHA-512/224 5, SHA-512/256 6) and
@@ -1226,9 +1238,9 @@ fn random_even_with_bits<R: Csprng>(rng: &mut R, bits: usize) -> Option<BigUint>
         return None;
     }
 
-    let mut bytes = vec![0u8; bits.div_ceil(8)];
-    let top_bit = (bits - 1) % 8;
-    let excess_bits = bytes.len() * 8 - bits;
+    let mut bytes = vec![0u8; bits.div_ceil(BYTE_BITS)];
+    let top_bit = (bits - 1) % BYTE_BITS;
+    let excess_bits = bytes.len() * BYTE_BITS - bits;
     let top_mask = 0xff_u8 >> excess_bits;
     loop {
         rng.fill_bytes(&mut bytes);
@@ -1282,8 +1294,8 @@ impl<R: Csprng> rump::random::RandomSource for CsprngSource<'_, R> {
 /// Panics, as rump's sampler does, after 256 consecutive rejected draws.
 /// Each draw is accepted with probability at least one half, so a working
 /// source trips this with probability at most `2^-256`; it reports a source
-/// whose output stays in the rejected region — a stalled or constant
-/// generator — rather than looping on it.
+/// whose output stays in the rejected region, a stalled or constant
+/// generator, rather than looping on it.
 #[must_use]
 pub fn random_below<R: Csprng>(rng: &mut R, upper_exclusive: &BigUint) -> Option<BigUint> {
     rump::random::random_below(&mut CsprngSource(rng), upper_exclusive)
@@ -1539,11 +1551,11 @@ mod tests {
     #[test]
     fn untrusted_hardening_rejects_pseudoprime_that_fools_fixed_bases() {
         // A014233(12) = 318665857834031151167461 is the smallest strong
-        // pseudoprime to the first twelve prime bases {2,3,…,37} — exactly this
-        // crate's fixed MR_BASES. The fixed-base test is therefore fooled into
-        // accepting it, while the candidate-derived hardened witnesses reject
-        // it. (Its prime factors exceed the trial-division sieve, so it reaches
-        // the Miller-Rabin stage.)
+        // pseudoprime to the first twelve prime bases {2,3,…,37}, which are
+        // exactly the bases of rump's fixed-base test. That test is therefore
+        // fooled into accepting it, while the candidate-derived hardened
+        // witnesses reject it. (Its prime factors exceed the trial-division
+        // sieve, so it reaches the Miller-Rabin stage.)
         let spsp = a014233_12();
         assert!(
             is_probable_prime(&spsp),
@@ -2027,8 +2039,8 @@ mod tests {
     /// The bounds are decided from the bit lengths alone, before any
     /// primality test: 2^16384 + 1 and a 513-bit q are refused in the time a
     /// comparison takes, the smallest admissible subgroup (q = 32771 in
-    /// Z_65543*) is accepted, and prime-order subgroups below 2^15 — q = 2
-    /// and q = 11 in Z_23* — are refused although every other check would
+    /// Z_65543*) is accepted, and prime-order subgroups below 2^15 (q = 2
+    /// and q = 11 in Z_23*) are refused although every other check would
     /// pass them.
     #[test]
     fn size_policy_is_checked_before_arithmetic() {
