@@ -520,7 +520,7 @@ impl Dsa {
 #[cfg(test)]
 mod tests {
     use super::{Dsa, DsaParams, DsaPrivateKey, DsaPublicKey, DsaSignature, DSA_PARAMS_LABEL};
-    use crate::public_key::io::{encode_biguints, pem_wrap};
+    use crate::public_key::io::{assert_formats_round_trip, encode_biguints, pem_wrap};
     use crate::public_key::primes::{cavp, FfcHash, FfcParameterSize, MAX_NONCE_DRAWS};
     use crate::test_utils::decode_hex;
     use crate::{CtrDrbgAes256, Sha256, Sha384};
@@ -929,28 +929,8 @@ mod tests {
     #[test]
     fn serialization_roundtrip() {
         let (public, private) = toy_keypair(0x55);
-
-        let public_blob = public.to_key_blob();
-        let public_pem = public.to_pem();
-        let public_xml = public.to_xml();
-        let private_blob = private.to_key_blob();
-        let private_pem = private.to_pem();
-        let private_xml = private.to_xml();
-
-        let public_from_blob = DsaPublicKey::from_key_blob(&public_blob).expect("public binary");
-        let public_from_pem = DsaPublicKey::from_pem(&public_pem).expect("public pem");
-        let public_from_xml = DsaPublicKey::from_xml(&public_xml).expect("public xml");
-        let private_from_blob =
-            DsaPrivateKey::from_key_blob(&private_blob).expect("private binary");
-        let private_from_pem = DsaPrivateKey::from_pem(&private_pem).expect("private pem");
-        let private_from_xml = DsaPrivateKey::from_xml(&private_xml).expect("private xml");
-
-        assert_eq!(public_from_blob, public);
-        assert_eq!(public_from_pem, public);
-        assert_eq!(public_from_xml, public);
-        assert_eq!(private_from_blob, private);
-        assert_eq!(private_from_pem, private);
-        assert_eq!(private_from_xml, private);
+        assert_formats_round_trip!(DsaPublicKey, public, "DSA PUBLIC KEY");
+        assert_formats_round_trip!(DsaPrivateKey, private, "DSA PRIVATE KEY");
     }
 
     #[test]

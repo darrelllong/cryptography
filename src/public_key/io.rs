@@ -2026,6 +2026,26 @@ pub(crate) mod ber_forms {
     }
 }
 
+/// Assert that each crate-defined format of `$value` decodes to it: the
+/// blob, the PEM armor, which carries `$label`, and the XML document, whose
+/// root is the type's name.
+#[cfg(test)]
+macro_rules! assert_formats_round_trip {
+    ($ty:ident, $value:expr, $label:literal) => {{
+        let value = &$value;
+        let blob = value.to_key_blob();
+        assert_eq!($ty::from_key_blob(&blob).as_ref(), Some(value));
+        let pem = value.to_pem();
+        assert!(pem.contains($label));
+        assert_eq!($ty::from_pem(&pem).as_ref(), Some(value));
+        let xml = value.to_xml();
+        assert!(xml.contains(stringify!($ty)));
+        assert_eq!($ty::from_xml(&xml).as_ref(), Some(value));
+    }};
+}
+#[cfg(test)]
+pub(crate) use assert_formats_round_trip;
+
 #[cfg(test)]
 mod tests {
     use super::ber_forms::{reencode, STYLES};

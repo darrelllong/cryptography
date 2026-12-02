@@ -467,7 +467,7 @@ fn paillier_l(value: &BigUint, modulus: &BigUint) -> BigUint {
 #[cfg(test)]
 mod tests {
     use super::{Paillier, PaillierPrivateKey, PaillierPublicKey};
-    use crate::public_key::io::encode_biguints;
+    use crate::public_key::io::{assert_formats_round_trip, encode_biguints};
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
@@ -757,32 +757,8 @@ mod tests {
     #[test]
     fn key_serialization_roundtrip() {
         let (public, private) = reference_key();
-
-        let public_blob = public.to_key_blob();
-        let private_blob = private.to_key_blob();
-        assert_eq!(
-            PaillierPublicKey::from_key_blob(&public_blob),
-            Some(public.clone())
-        );
-        assert_eq!(
-            PaillierPrivateKey::from_key_blob(&private_blob),
-            Some(private.clone())
-        );
-
-        let public_pem = public.to_pem();
-        let private_pem = private.to_pem();
-        let public_xml = public.to_xml();
-        let private_xml = private.to_xml();
-        assert_eq!(
-            PaillierPublicKey::from_pem(&public_pem),
-            Some(public.clone())
-        );
-        assert_eq!(
-            PaillierPrivateKey::from_pem(&private_pem),
-            Some(private.clone())
-        );
-        assert_eq!(PaillierPublicKey::from_xml(&public_xml), Some(public));
-        assert_eq!(PaillierPrivateKey::from_xml(&private_xml), Some(private));
+        assert_formats_round_trip!(PaillierPublicKey, public, "PAILLIER PUBLIC KEY");
+        assert_formats_round_trip!(PaillierPrivateKey, private, "PAILLIER PRIVATE KEY");
     }
 
     #[test]

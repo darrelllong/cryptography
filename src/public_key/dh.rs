@@ -374,7 +374,7 @@ impl Dh {
 #[cfg(test)]
 mod tests {
     use super::{Dh, DhParams, DhPrivateKey, DhPublicKey};
-    use crate::public_key::io::{decode_biguints, encode_biguints};
+    use crate::public_key::io::{assert_formats_round_trip, decode_biguints, encode_biguints};
     use crate::public_key::primes::{cavp, FfcHash, FfcParameterSize};
     use crate::CtrDrbgAes256;
     use rump::modular::MontgomeryContext;
@@ -660,23 +660,6 @@ mod tests {
     }
 
     // ── Serialization ─────────────────────────────────────────────────────────
-
-    /// Each crate-defined format of `$value` decodes to it: the blob, the
-    /// PEM armor, which carries `$label`, and the XML document, whose root
-    /// is the type's name.
-    macro_rules! assert_formats_round_trip {
-        ($ty:ident, $value:expr, $label:literal) => {{
-            let value = &$value;
-            let blob = value.to_key_blob();
-            assert_eq!($ty::from_key_blob(&blob).as_ref(), Some(value));
-            let pem = value.to_pem();
-            assert!(pem.contains($label));
-            assert_eq!($ty::from_pem(&pem).as_ref(), Some(value));
-            let xml = value.to_xml();
-            assert!(xml.contains(stringify!($ty)));
-            assert_eq!($ty::from_xml(&xml).as_ref(), Some(value));
-        }};
-    }
 
     #[test]
     fn params_round_trip_in_every_format() {

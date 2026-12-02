@@ -289,6 +289,7 @@ impl SchmidtSamoa {
 #[cfg(test)]
 mod tests {
     use super::{SchmidtSamoa, SchmidtSamoaPrivateKey, SchmidtSamoaPublicKey};
+    use crate::public_key::io::assert_formats_round_trip;
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
@@ -376,35 +377,8 @@ mod tests {
         let mut drbg = CtrDrbgAes256::new(&[0xb3; 48]);
         let (public, private) =
             SchmidtSamoa::generate(&mut drbg, 48).expect("Schmidt-Samoa key generation");
-
-        let public_blob = public.to_key_blob();
-        let private_blob = private.to_key_blob();
-        assert_eq!(
-            SchmidtSamoaPublicKey::from_key_blob(&public_blob),
-            Some(public.clone())
-        );
-        assert_eq!(
-            SchmidtSamoaPrivateKey::from_key_blob(&private_blob),
-            Some(private.clone())
-        );
-
-        let public_pem = public.to_pem();
-        let private_pem = private.to_pem();
-        let public_xml = public.to_xml();
-        let private_xml = private.to_xml();
-        assert_eq!(
-            SchmidtSamoaPublicKey::from_pem(&public_pem),
-            Some(public.clone())
-        );
-        assert_eq!(
-            SchmidtSamoaPrivateKey::from_pem(&private_pem),
-            Some(private.clone())
-        );
-        assert_eq!(SchmidtSamoaPublicKey::from_xml(&public_xml), Some(public));
-        assert_eq!(
-            SchmidtSamoaPrivateKey::from_xml(&private_xml),
-            Some(private)
-        );
+        assert_formats_round_trip!(SchmidtSamoaPublicKey, public, "SCHMIDT-SAMOA PUBLIC KEY");
+        assert_formats_round_trip!(SchmidtSamoaPrivateKey, private, "SCHMIDT-SAMOA PRIVATE KEY");
     }
 
     #[test]
