@@ -292,6 +292,12 @@ const LACKS_ALGORITHM: [&str; 13] = [
     "init fail",
 ];
 
+/// Diagnostics that are the tool's verdict on its input, whatever else its
+/// error queue holds. OpenSSL 4 `dgst -verify` prints a failed digest fetch,
+/// `unsupported`, beside "Verification failure" and beside a key file it
+/// cannot decode. Checked first.
+const VERDICT: [&str; 2] = ["verification failure", "could not find or decode"];
+
 /// Diagnostics that say the invocation itself is wrong.
 const BAD_INVOCATION: [&str; 5] = [
     "usage:",
@@ -303,7 +309,9 @@ const BAD_INVOCATION: [&str; 5] = [
 
 fn classify(stderr: &str) -> Diagnostic {
     let lower = stderr.to_ascii_lowercase();
-    if LACKS_ALGORITHM.iter().any(|needle| lower.contains(needle)) {
+    if VERDICT.iter().any(|needle| lower.contains(needle)) {
+        Diagnostic::Other
+    } else if LACKS_ALGORITHM.iter().any(|needle| lower.contains(needle)) {
         Diagnostic::LacksAlgorithm
     } else if BAD_INVOCATION.iter().any(|needle| lower.contains(needle)) {
         Diagnostic::BadInvocation
@@ -652,6 +660,26 @@ mod tests {
             Diagnostic::Other
         );
         assert_eq!(classify(""), Diagnostic::Other);
+    }
+
+    /// OpenSSL 4.1.0 `dgst -sha256 -verify`, on a signature it refuses and on
+    /// a key file it cannot decode: each carries the `unsupported` of a
+    /// failed fetch, and neither is an algorithm the tool lacks.
+    #[test]
+    fn a_verdict_beside_an_unsupported_fetch_is_not_a_lack() {
+        const FETCH: &str = "error:0308010C:digital envelope routines:\
+            inner_evp_generic_fetch:unsupported:crypto/evp/evp_fetch.c:476:Global default \
+            library context, Algorithm (dgst : 0), Properties (<null>)";
+        for stderr in [
+            format!(
+                "{FETCH}\nerror:0200008A:rsa routines:RSA_padding_check_PKCS1_type_1:invalid \
+                 padding:crypto/rsa/rsa_pk1.c:78:\nVerification failure"
+            ),
+            format!("Could not find or decode private key of public key from j.pem\n{FETCH}"),
+        ] {
+            assert_eq!(classify(&stderr), Diagnostic::Other, "{stderr}");
+        }
+        assert_eq!(classify(FETCH), Diagnostic::LacksAlgorithm);
     }
 
     #[test]

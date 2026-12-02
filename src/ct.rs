@@ -362,7 +362,7 @@ pub trait Zeroable: sealed::Sealed + Copy {
 }
 
 mod sealed {
-    /// Supertrait no code outside this module can name, so the set of
+    /// Supertrait no code outside `ct` can name, so the set of
     /// [`super::Zeroable`] types is fixed here.
     pub trait Sealed {}
 }

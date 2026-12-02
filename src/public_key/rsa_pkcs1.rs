@@ -262,9 +262,12 @@ impl<H: Digest> RsaOaep<H> {
     /// RFC 8017 §7.1.2 step 3, EME-OAEP decoding of the recovered integer,
     /// shared by the blinded and unblinded decrypt paths. Step 3g's three
     /// conditions (no `0x01` separator, `lHash′ ≠ lHash`, `Y ≠ 0`) are
-    /// folded into one mask over a full scan of `DB`, so that, as the note
-    /// under step 3g requires, which of them failed is not distinguishable
-    /// by timing (Manger's attack).
+    /// folded into one mask over a full scan of `DB`, written without a
+    /// branch or an index on an octet of `EM`, for the note under step 3g
+    /// (Manger's attack). The conversion of step 2c before the scan is not
+    /// independent of `EM`: the integer is held without leading zero limbs,
+    /// so it handles one 64-bit limb fewer for each leading limb of `EM`
+    /// that is zero, and for `k ≡ 1 (mod 8)` that limb is `Y` alone.
     fn oaep_decode(label: &[u8], k: usize, encoded_int: &BigUint) -> Option<Vec<u8>> {
         let h_len = H::OUTPUT_LEN;
         // Always `Some`: raw RSA decryption returns a value in `[0, n)`, and

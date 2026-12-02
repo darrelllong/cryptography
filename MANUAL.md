@@ -1736,7 +1736,7 @@ and wire profiles.
 | Authenticated symmetric records | `Gcm<Aes256Ct>`, `ChaCha20Poly1305`, or the specified AEAD | Unique nonces, exact tag/profile and authenticated metadata; replay tracking is separate |
 | Keyed integrity / key derivation | `Hmac<H>` / `Hkdf<H>` | A MAC and a KDF have different roles; frame inputs and use agreed labels |
 | Deterministic random generation | `CtrDrbgAes256Ct`, `HashDrbg`, `HmacDrbg`, `FastKeyErasure` | External entropy, reseed policy and Generate-versus-stream semantics |
-| Standard RSA encryption / signature | `RsaOaep` / `RsaPss` | Hash, label, seed/salt sizes, blinding and variable-time arithmetic |
+| Standard RSA encryption / signature | `RsaOaep` / `RsaPss`; `RsaPkcs1v15Encrypt` / `RsaPkcs1v15Sign` where a protocol fixes PKCS #1 v1.5 | Hash, label, seed/salt sizes, blinding and variable-time arithmetic |
 | Curve signatures | `Ecdsa`, `Ed25519`, or generic `EdDsa` as specified | Curve, encoding, nonce derivation and verification policy differ |
 | Classical agreement / hybrid encryption | `X25519`, `X448`, `Ecdh`, `Hpke`, `Ecies` | Agreement output needs the specified KDF; authentication and transcript binding are protocol work |
 | Post-quantum shared secret | `MlKem`, round-3 NTRU, `Hqc` | Parameter set and implicit rejection; complete-operation timing differs |

@@ -371,7 +371,7 @@ test = false
 doc = false
 bench = false
 
-# Writes the seed corpora under fuzz/corpus/: `cargo run --manifest-path fuzz/Cargo.toml --bin seed_corpus`.
+# Writes the seed corpora under fuzz/seeds/: `cargo run --manifest-path fuzz/Cargo.toml --bin seed_corpus`.
 [[bin]]
 name = "seed_corpus"
 path = "seed_corpus.rs"

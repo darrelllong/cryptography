@@ -134,7 +134,7 @@ These two tables are complete: an encoding that is not listed does not exist.
 | Signature or ciphertext | Encoding | Status |
 |---|---|---|
 | `DsaSignature`, `EcdsaSignature` | `to_der`: `SEQUENCE { r INTEGER, s INTEGER }`; `to_key_blob` returns the same bytes | `Dss-Sig-Value` (RFC 3279 §2.2.2), `ECDSA-Sig-Value` (RFC 3279 §2.2.3) |
-| RSA-OAEP ciphertext, RSA-PSS signature | $k$ bytes, $k = \lceil \mathrm{bits}(n)/8 \rceil$ | RFC 8017 I2OSP |
+| RSA-OAEP and RSAES-PKCS1-v1_5 ciphertexts, RSA-PSS and RSASSA-PKCS1-v1_5 signatures | $k$ bytes, $k = \lceil \mathrm{bits}(n)/8 \rceil$ | RFC 8017 I2OSP |
 | `Ed25519Signature` | 64 bytes $R \parallel S$ (`to_key_blob`) | RFC 8032 §5.1.6 |
 | ECIES ciphertext | $R \parallel EM \parallel D$ | SEC 1 §5.1.3 step 9 |
 | HPKE | `enc`, a serialized public key of the KEM (32 to 133 bytes), and for each message the ciphertext with a 16-byte tag. RFC 9180 §10 leaves the framing of the two to the application | RFC 9180 §4.1, §5.2 |
@@ -306,6 +306,7 @@ claim reads.
 | Operation | Secret | What the running time and memory access depend on |
 |---|---|---|
 | RSA private operation | $d_P$, $d_Q$, and $d$ on the fault fallback | rump's windowed exponentiation: the sequence of squarings and multiplications follows the exponent. `decrypt_raw_blinded` hides the ciphertext from that exponentiation, not the exponent |
+| RSAES-OAEP decryption | the encoded message | the private operation; the limb count of its result, one fewer for each leading 64-bit limb of the encoded message that is zero (for $k \equiv 1 \pmod 8$ that limb is the byte $Y$ alone, one of the three conditions of §7.1.2 step 3g); whether the decoding succeeds; the length of the message returned |
 | RSAES-PKCS1-v1_5 decryption | the encoded message | the private operation; the limb count of its result, one fewer for each leading 64-bit limb of the encoded message that is zero (for $k \equiv 1 \pmod 8$ that limb is the first byte alone, the first condition of §7.2.2 step 3); whether the decoding succeeds; the length of the message returned |
 | RSA, Paillier, Rabin, Cocks, Schmidt-Samoa key generation | the primes | the number of candidates the prime search rejects |
 | DSA signing | $k$ | the exponentiation $g^k$ (bit length and Hamming weight of $k$) and the inversion $k^{-1} \bmod q$ |
