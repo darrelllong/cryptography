@@ -220,7 +220,6 @@ impl MlKemParameterSet {
     /// Shared-secret length in bytes.
     #[must_use]
     pub const fn shared_secret_len(self) -> usize {
-        let _ = self;
         SS_BYTES
     }
 

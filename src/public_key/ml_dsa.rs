@@ -541,6 +541,7 @@ pub struct MlDsaPrivateKey {
 /// Holds both the FIPS 204 wire encoding and its decoded form `(c~, z, h)`.
 /// The decode happens exactly once, when the signature is produced or
 /// parsed, so verification never re-parses the bytes.
+#[derive(Clone)]
 pub struct MlDsaSignature {
     params: MlDsaParameterSet,
     bytes: Vec<u8>,
@@ -660,21 +661,8 @@ impl Drop for MlDsaPrivateKey {
         }
 
         // The cache, once built, holds K, tr and the NTTs of s1, s2 and t0.
-        if let Some(cache_opt) = self.expanded.get_mut() {
-            if let Some(cache) = cache_opt.as_mut() {
-                zeroize_cached_private_key(cache);
-            }
-            *cache_opt = None;
-        }
-    }
-}
-
-impl Clone for MlDsaSignature {
-    fn clone(&self) -> Self {
-        Self {
-            params: self.params,
-            bytes: self.bytes.clone(),
-            decoded: self.decoded.clone(),
+        if let Some(Some(cache)) = self.expanded.get_mut() {
+            zeroize_cached_private_key(cache);
         }
     }
 }
@@ -2085,7 +2073,7 @@ impl<'a> BitStringReader<'a> {
         while self.pending_bits < alpha {
             self.pending |= u64::from(self.bytes[self.next_byte]) << self.pending_bits;
             self.next_byte += 1;
-            self.pending_bits += 8;
+            self.pending_bits += BYTE_BITS;
         }
         let x = (self.pending & ((1u64 << alpha) - 1)) as u32;
         self.pending >>= alpha;
