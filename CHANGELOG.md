@@ -9,9 +9,153 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## Unreleased
 
-## [0.8.2] — 2026-12-01
+## [0.9.0] — 2026-12-02
+
+### Added
+- HPKE implements every identifier RFC 9180 §7 registers, in every
+  combination: the KEMs DHKEM(P-256, HKDF-SHA256), DHKEM(P-384, HKDF-SHA384),
+  DHKEM(P-521, HKDF-SHA512), DHKEM(X25519, HKDF-SHA256) and DHKEM(X448,
+  HKDF-SHA512), the KDFs HKDF-SHA256, HKDF-SHA384 and HKDF-SHA512, and the
+  AEADs AES-128-GCM, AES-256-GCM, ChaCha20Poly1305 and export-only, with
+  `DeriveKeyPair` and the key forms of §7.1, the single-shot functions of §6
+  and the validation of §7.1.4. `pubs/rfc9180.txt` is the specification, and
+  `tests/vectors/rfc9180_test_vectors.txt` holds the 128 vectors of the file
+  the RFC cites, converted by `scripts/gen_hpke_vectors.py`; every vector is
+  replayed through the public API over its 257 sequence numbers. RFC 9180
+  publishes no known answers for KEM 0x0011 or KDF 0x0002; those are checked
+  by round trips in every mode with every AEAD and by refusals.
+- `RsaPkcs1v15Encrypt` and `RsaPkcs1v15Sign<H>`: RSAES-PKCS1-v1_5 and
+  RSASSA-PKCS1-v1_5 (RFC 8017 §7.2, §8.2, §9.2). `H` is a `Pkcs1v15Digest`,
+  sealed to the hash functions of §9.2 Note 1 that the crate has. Verification
+  builds the encoded message and compares it whole (§8.2.2), so a `DigestInfo`
+  in another BER form or without `NULL` parameters does not verify. Decryption
+  returns one `None` for every error of §7.2.2. The tests cross-check
+  signatures and ciphertexts with `openssl` in both directions.
+- `EdwardsElGamalCiphertext::is_ciphertext_of`, the test every decoder and
+  `decrypt_point` apply.
+- `ntru_ees_core::tests::parameters_match_the_reference_table` checks N, q,
+  the trapdoor form, dg, dm0, db, c, pkLen, the OID, the hash and the maximum
+  message length of the nine NTRUEncrypt sets against the parameter table of
+  libntruencrypt 1.1.0, extracted by
+  `scripts/ees_ref_vectors/parameter_table.py` into
+  `tests/vectors/ntru_ees_reference_parameters.txt`.
+- `scripts/ct_timing/repeat.sh` runs the timing battery as separate processes
+  and keeps every run with the host, the revisions and the binary's SHA-256.
+  `scripts/ct_timing/runs/2026-12-02/` holds the December runs.
+
+### Changed
+- **Breaking.** HPKE's API follows the ciphersuite: `Hpke::new(kem, kdf,
+  aead)` with `HpkeKem`, `HpkeKdf` and `HpkeAead`; keys are `HpkePublicKey`
+  and `HpkePrivateKey`, with `serialize` and `deserialize`; the mode is a
+  value, `HpkeMode<'a, K>`, carrying the PSK inputs and the sender's key. The
+  eight per-mode functions `setup_sender*` and `setup_receiver*` are
+  `Hpke::setup_sender` and `Hpke::setup_recipient`, `Hpke::derive_key_pair` is
+  `HpkeKem::derive_key_pair`, and `send_export` and `receive_export` are new.
+  A sender's context refuses `open` and a recipient's `seal` (§5.2). An X25519
+  or X448 public key is the octets given (§7.1.1), so a message sealed to a
+  noncanonical encoding of a key does not open under the canonical one.
+- **Breaking.** `EdwardsElGamalPublicKey::encrypt_point` and
+  `encrypt_point_with_nonce` return `Option<EdwardsElGamalCiphertext>`: `None`
+  for a plaintext that is neither the neutral element nor in the subgroup of
+  order `n`, and for a nonce outside `[1, n)`.
+  `EdwardsElGamalPrivateKey::decrypt_point` returns `Option<EdwardsPoint>`
+  and validates both points against the key's curve, as EC-ElGamal's does; a
+  sum of ciphertexts whose nonces cancel is refused.
+- **Breaking.** DSA refuses an empty digest: `DsaPublicKey::verify` returns
+  `false` and `sign_digest`, `sign_digest_with_rng` and
+  `sign_digest_with_nonce` return `None`. An empty digest stands for `z = 0`,
+  under which `r = s = (y mod p) mod q` verifies from the public key alone.
+  ECDSA already refused it.
+- The timing battery reads both of an experiment's fixtures on every iteration
+  and keeps one under a `black_box` mask, so its preparation runs the same
+  instructions on the same addresses for both classes. A preparation that
+  branched on the class, or copied one of two fixtures chosen by address,
+  separated identical inputs at up to `|t|` = 59. `scripts/ct_timing/RESULTS.md`
+  has the measurements: no operation under test is flagged on the Ryzen AI
+  Max+ 395 or the Cortex-X925 in five runs each, and the Apple M4 Pro
+  separates two X25519 scalar pairs unless `PSTATE.DIT` is set.
+- The crate package leaves out `bench/` and `review/`: 200 files, 4.2 MiB
+  compressed.
+
+- The published benchmark tables are one sweep: every column was measured on
+  December 1–2, 2026 at this release, with Pilot `a6e6e77`, one preset and one
+  procedure, on a Cortex-A76 (`darby`), a Cortex-X925 (`hathor`) and a Ryzen
+  AI Max+ 395 (`singerie`). HQC and UOV are in the full public-key suite, and
+  the radar charts are redrawn from the same tables. The EPYC 7452 and
+  i5-8259U columns of 2026-09-23 are no longer printed; their tables stay in
+  `bench/sweep-2026-09-23/`. The keystream-size table, the fast-and-Ct chart
+  and the `fast/` comparisons were measured again at the same commit, the
+  last on an Apple M4 Pro and on the Ryzen. Against 0.8.1 on the Ryzen,
+  Rabbit is 1.35 times faster and Salsa20 1.11 times, and Rabin encryption
+  takes 0.43 of its time. `bench/sweep-2026-12-01/README.md` has the hosts,
+  the procedure, the case-by-case comparison, and a record of how far single
+  cases moved between builds of nearly the same source.
+- `scripts/splice_pilot_tables.py` replaces a document's benchmark tables
+  with merged ones by section heading, and `scripts/compare_pilot_sweeps.py`
+  writes a case-by-case comparison of two releases from their sweep tables.
+- `BENCHMARKING.md` is rewritten from the scripts and the workload binaries:
+  what each binary times, every case name with its iteration count, the
+  variables the suites read, how to read a table (a throughput is a harmonic
+  mean, and its interval is not symmetric about it), the procedure of a
+  published sweep, the commands that take the hosts' tables into the guides,
+  how far two runs and two builds differ, and the criterion, `fast/` and
+  reference-implementation measurements. Pilot is built with
+  `cmake --build`, which does not need `nproc`.
+- The guides are rewritten against the source. `SYMMETRIC.md`,
+  `ASYMMETRIC.md` and `POSTQUANTUM.md` give, for each family, what is
+  implemented, the contract of each call (sizes, bounds, what fails and
+  how), worked examples and what is and is not constant time. `MANUAL.md`,
+  `ANALYSIS.md`, `SPECIFICATIONS.md`, `BIBLIOGRAPHY.md` and the
+  `src/*/README.md` guides are revised with them, and `TODO.md` lists open
+  work only. Every `rust` block of the three family guides and of the
+  cipher, mode, hash, generator and public-key READMEs is compiled and run
+  by `cargo test --doc`, as those of the README and the manual were.
+  `scripts/check_docs.py`, which CI runs, checks every local link and anchor
+  of the maintained guides, the files the bibliography names and the test
+  functions `SPECIFICATIONS.md` names.
+- Rewrote the README around current algorithms, setup, examples and validation;
+  updated the manual and timing policy; replaced the duplicate method inventory
+  with generated rustdoc guidance. The bibliography links every local source,
+  and `VALIDATION.md` records reproducible release checks and their limits.
+- An audit of the whole tree for duplication, comments and constructs; no
+  output, wire format or public name changes. Block ciphers implement
+  `BlockCipher` through one macro and stream ciphers `StreamCipher` through
+  another; MD5, SHA-1, RIPEMD-160 and the two SHA-2 lines share one
+  streaming core; the sixteen named curves are built by two
+  functions from tables of their constants; DSA's and Diffie-Hellman's key
+  types have one definition, as their parameter types had; EC-ElGamal and
+  Edwards-ElGamal share one baby-step giant-step search; finite-field and
+  factoring keys hold a `MontgomeryContext` rather than an `Option` of one;
+  and fixed-count integer blobs decode through `io::decode_biguint_array`.
+- Tests draw their arbitrary inputs from one generator
+  (`test_utils::Xorshift64Star`) and observe drops through one probe
+  (`test_utils::drop_probe`), where several modules each had their own; test
+  bodies repeated per curve, per cipher or per parameter set are tables.
+- The harness: `pilot_pk` has one timing loop and one function per family of
+  parameter sets, with the same 161 operation names and iteration counts; the
+  bench drivers share one Pilot invocation, which gives each case its own
+  result directory when `PILOT_OUTPUT_ROOT` is set; the integration tests
+  share their CAVP, DRBGVS and signature-encoding helpers; the fuzz targets
+  share their round-trip and bit-flip helpers, with input layouts and
+  selectors unchanged; and the two `fast/` crates compile one copy of their
+  portable code from `fast/shared/`.
+- Comments describe the present design and cite the sections they rely on;
+  constants carry a name and a derivation.
 
 ### Fixed
+- `scrub::tests::manifest_enables_rump_wipe_and_declares_no_wipe_feature`
+  failed in a package unpacked from `cargo package`, whose `Cargo.toml` is
+  rewritten without the path to rump. It reads `Cargo.toml.orig` where there
+  is one.
+- The `openssl` oracle of the tests read a refused signature as an algorithm
+  the tool lacks under OpenSSL 4, whose `dgst -verify` prints the
+  `unsupported` of a failed fetch beside "Verification failure"; a
+  cross-check then skipped where it should fail.
+- `oaep_decode` documented its three failures as indistinguishable by timing.
+  The conversion before its scan handles one 64-bit limb fewer for each
+  leading zero limb of the encoded message, which for `k ≡ 1 (mod 8)` is the
+  octet `Y`; the documentation and the variable-time table say so, for
+  RSAES-PKCS1-v1_5 as well.
 - Drop-observation tests read uninitialized struct padding after typed moves.
   The shared probe now reads explicitly selected initialized fields, with an
   unsafe contract at each caller. Miri covers the padded-layout regression,
@@ -80,72 +224,6 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   Pilot with no session limit and stopped on any failure. They go through
   the shared invocation, which passes `PILOT_SESSION_LIMIT` and marks a case
   that reaches it `(limit)`.
-
-### Changed
-- The published benchmark tables are one sweep: every column was measured on
-  December 1–2, 2026 at this release, with Pilot `a6e6e77`, one preset and one
-  procedure, on a Cortex-A76 (`darby`), a Cortex-X925 (`hathor`) and a Ryzen
-  AI Max+ 395 (`singerie`). HQC and UOV are in the full public-key suite, and
-  the radar charts are redrawn from the same tables. The EPYC 7452 and
-  i5-8259U columns of 2026-09-23 are no longer printed; their tables stay in
-  `bench/sweep-2026-09-23/`. The keystream-size table, the fast-and-Ct chart
-  and the `fast/` comparisons were measured again at the same commit, the
-  last on an Apple M4 Pro and on the Ryzen. Against 0.8.1 on the Ryzen,
-  Rabbit is 1.35 times faster and Salsa20 1.11 times, and Rabin encryption
-  takes 0.43 of its time. `bench/sweep-2026-12-01/README.md` has the hosts,
-  the procedure, the case-by-case comparison, and a record of how far single
-  cases moved between builds of nearly the same source.
-- `scripts/splice_pilot_tables.py` replaces a document's benchmark tables
-  with merged ones by section heading, and `scripts/compare_pilot_sweeps.py`
-  writes a case-by-case comparison of two releases from their sweep tables.
-- `BENCHMARKING.md` is rewritten from the scripts and the workload binaries:
-  what each binary times, every case name with its iteration count, the
-  variables the suites read, how to read a table (a throughput is a harmonic
-  mean, and its interval is not symmetric about it), the procedure of a
-  published sweep, the commands that take the hosts' tables into the guides,
-  how far two runs and two builds differ, and the criterion, `fast/` and
-  reference-implementation measurements. Pilot is built with
-  `cmake --build`, which does not need `nproc`.
-- The guides are rewritten against the source. `SYMMETRIC.md`,
-  `ASYMMETRIC.md` and `POSTQUANTUM.md` give, for each family, what is
-  implemented, the contract of each call (sizes, bounds, what fails and
-  how), worked examples and what is and is not constant time. `MANUAL.md`,
-  `ANALYSIS.md`, `SPECIFICATIONS.md`, `BIBLIOGRAPHY.md` and the
-  `src/*/README.md` guides are revised with them, and `TODO.md` lists open
-  work only. Every `rust` block of the three family guides and of the
-  cipher, mode, hash, generator and public-key READMEs is compiled and run
-  by `cargo test --doc`, as those of the README and the manual were.
-  `scripts/check_docs.py`, which CI runs, checks every local link and anchor
-  of the maintained guides, the files the bibliography names and the test
-  functions `SPECIFICATIONS.md` names.
-- Rewrote the README around current algorithms, setup, examples and validation;
-  updated the manual and timing policy; replaced the duplicate method inventory
-  with generated rustdoc guidance. The bibliography links every local source,
-  and `VALIDATION.md` records reproducible release checks and their limits.
-- An audit of the whole tree for duplication, comments and constructs; no
-  output, wire format or public name changes. Block ciphers implement
-  `BlockCipher` through one macro and stream ciphers `StreamCipher` through
-  another; MD5, SHA-1, RIPEMD-160 and the two SHA-2 lines share one
-  streaming core; the sixteen named curves are built by two
-  functions from tables of their constants; DSA's and Diffie-Hellman's key
-  types have one definition, as their parameter types had; EC-ElGamal and
-  Edwards-ElGamal share one baby-step giant-step search; finite-field and
-  factoring keys hold a `MontgomeryContext` rather than an `Option` of one;
-  and fixed-count integer blobs decode through `io::decode_biguint_array`.
-- Tests draw their arbitrary inputs from one generator
-  (`test_utils::Xorshift64Star`) and observe drops through one probe
-  (`test_utils::drop_probe`), where several modules each had their own; test
-  bodies repeated per curve, per cipher or per parameter set are tables.
-- The harness: `pilot_pk` has one timing loop and one function per family of
-  parameter sets, with the same 161 operation names and iteration counts; the
-  bench drivers share one Pilot invocation, which gives each case its own
-  result directory when `PILOT_OUTPUT_ROOT` is set; the integration tests
-  share their CAVP, DRBGVS and signature-encoding helpers; the fuzz targets
-  share their round-trip and bit-flip helpers, with input layouts and
-  selectors unchanged; and the two `fast/` crates compile one copy of their
-  portable code from `fast/shared/`.
-- Comments describe the present design and cite the sections they rely on;
-  constants carry a name and a derivation.
 
 ## [0.8.1] — 2026-11-30
 
@@ -1238,7 +1316,7 @@ First publish under the post-NTRU-refactor architecture. Validated against all
 
 Initial publish to crates.io under the `cryptography-rs` name.
 
-[0.8.2]: https://github.com/darrelllong/cryptography/compare/31f0617db3b2c91e3bb681f71b3aeb451a19e24c...main
+[0.9.0]: https://github.com/darrelllong/cryptography/compare/31f0617db3b2c91e3bb681f71b3aeb451a19e24c...v0.9.0
 [0.8.1]: https://github.com/darrelllong/cryptography/compare/v0.8.0...31f0617db3b2c91e3bb681f71b3aeb451a19e24c
 [0.8.0]: https://github.com/darrelllong/cryptography/compare/v0.6.2...v0.8.0
 [0.6.2]: https://github.com/darrelllong/cryptography/compare/v0.6.1...v0.6.2

@@ -1,6 +1,6 @@
 # cryptography
 
-**0.8.2** implements symmetric cryptography, classical public-key schemes,
+**0.9.0** implements symmetric cryptography, classical public-key schemes,
 and post-quantum KEMs and signatures in Rust from published specifications.
 The package is `cryptography-rs`; Rust code imports `cryptography`.
 
@@ -19,9 +19,10 @@ modes, key encodings, known answers and measurements live alongside one another.
 It includes historical algorithms to reproduce and compare specifications as
 well as current post-quantum families.
 
-Version 0.8.2 builds on the HQC and UOV implementations added in 0.8.1, with
-consolidated arithmetic and buffering, stricter key validation, and fixes to
-secret lifetime and wipe-test observation.
+Version 0.9.0 adds every RFC 9180 HPKE ciphersuite and the PKCS #1 v1.5 RSA
+schemes to the HQC and UOV implementations of 0.8.1, with consolidated
+arithmetic and buffering, stricter key validation, and fixes to secret
+lifetime and wipe-test observation.
 See [CHANGELOG.md](CHANGELOG.md) for release history. The current
 [implementation map](ANALYSIS.md) explains shared code and the specialized
 arithmetic retained for particular schemes.
@@ -191,13 +192,15 @@ ML-KEM, ML-DSA, and NTRU APIs.
 The `cryptography::vt` namespace re-exports the scheme types from
 `cryptography::public_key`. Timing properties are stated per operation.
 
-- RSA arithmetic, OAEP encryption, and PSS signatures; DSA and finite-field DH.
+- RSA arithmetic, OAEP and PKCS #1 v1.5 encryption, and PSS and PKCS #1 v1.5
+  signatures; DSA and finite-field DH.
 - ECDSA, ECDH, ECIES, and EC-ElGamal on prime and binary Weierstrass curves,
   including the NIST curves and secp256k1.
 - Ed25519, general twisted-Edwards signatures, DH, and ElGamal.
 - X25519 and X448 key agreement with RFC 7748 wire encodings.
-- RFC 9180 HPKE: X25519/HKDF-SHA256 with AES-128-GCM, AES-256-GCM, or
-  ChaCha20-Poly1305, in base, PSK, auth, and auth-PSK modes.
+- RFC 9180 HPKE: every registered KEM (P-256, P-384, P-521, X25519, X448), KDF
+  (HKDF-SHA256, HKDF-SHA384, HKDF-SHA512) and AEAD (AES-128-GCM, AES-256-GCM,
+  ChaCha20-Poly1305, export-only), in base, PSK, auth, and auth-PSK modes.
 - Historical and specialized primitives: Cocks, ElGamal, Rabin, Paillier,
   and Schmidt-Samoa.
 - Standard key containers where defined, plus explicit crate-defined key
@@ -317,8 +320,8 @@ and [`fuzz/`](fuzz/) contains the fuzz targets.
 [VALIDATION.md](VALIDATION.md) gives the full release checklist, Miri commands,
 and the limits of each check. [SPECIFICATIONS.md](SPECIFICATIONS.md) records vector sources and negative-test
 coverage. [AUDIT.md](AUDIT.md) and [`review/`](review/) preserve provenance and
-review evidence. The [final 0.8.2 review](review/2026-12-01-documentation/FINAL.md)
-records the cross-review, measurements and validation results.
+review evidence. The [December 1 review](review/2026-12-01-documentation/FINAL.md)
+records the cross-review, measurements and validation results of that date.
 
 ## How To Benchmark
 

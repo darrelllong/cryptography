@@ -1,12 +1,12 @@
 # Cryptography audit — 2026-09-17
 
-> **Reading this record in 0.8.2 (December 1, 2026).** The body below records
+> **Reading this record in 0.9.0 (December 2, 2026).** The body below records
 > the September 17 review and its then-open proposals. It is preserved as
 > historical evidence, not a current list of unresolved defects. The following
 > index links later implementation and validation; it does not retroactively
 > extend the original review to those changes.
 
-| September item | State in 0.8.2 and evidence |
+| September item | State in 0.9.0 and evidence |
 |---|---|
 | C1: generator ownership | The deterministic cores now live in [src/cprng](src/cprng/README.md); entropy retains OS access/adapters. CTR, Hash and HMAC DRBGs preserve explicit Generate boundaries. |
 | C2: ChaCha throughput | Bulk paths and fast-key-erasure buffering exist. Performance conclusions must use the source and host named in [BENCHMARKING.md](BENCHMARKING.md), not extrapolate September ratios to today's build. |

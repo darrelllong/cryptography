@@ -1,6 +1,6 @@
 # User manual
 
-This guide covers the 0.8.2 API through worked examples. The Rust blocks are
+This guide covers the 0.9.0 API through worked examples. The Rust blocks are
 compiled and run as doctests. For exact method signatures, run
 `cargo doc --no-deps --open`; for algorithm internals and wire formats, use the
 family guides linked from the [README](README.md#documentation).
