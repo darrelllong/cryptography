@@ -717,7 +717,7 @@ impl Hpke {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{decode_hex, parse_vector_map};
+    use crate::test_utils::{parse_vector_map, tagged_field, tagged_field_or_empty};
     use std::collections::HashMap;
 
     const VECTORS: &str = include_str!(concat!(
@@ -776,24 +776,6 @@ mod tests {
         },
     ];
 
-    /// The value the appendix lists for `<tag>_<name>`, decoded from hex.
-    fn field(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
-        let key = format!("{tag}_{name}");
-        decode_hex(
-            map.get(key.as_str())
-                .unwrap_or_else(|| panic!("{key} in the vector file")),
-        )
-    }
-
-    /// A field the mode may not have: the PSK and its identifier outside the
-    /// PSK modes, the sender's key outside the auth modes. Absent means empty,
-    /// which is what the key schedule and the KEM take for it.
-    fn optional(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
-        map.get(format!("{tag}_{name}").as_str())
-            .map(|hex| decode_hex(hex))
-            .unwrap_or_default()
-    }
-
     fn number(map: &HashMap<&str, &str>, tag: &str, name: &str) -> u64 {
         let key = format!("{tag}_{name}");
         map.get(key.as_str())
@@ -848,20 +830,20 @@ mod tests {
         for case in &CASES {
             let tag = case.tag;
             let mut roles = vec![("IKME", "SKEM", "PKEM"), ("IKMR", "SKRM", "PKRM")];
-            if !optional(&map, tag, "IKMS").is_empty() {
+            if !tagged_field_or_empty(&map, tag, "IKMS").is_empty() {
                 roles.push(("IKMS", "SKSM", "PKSM"));
             }
             for (ikm, sk, pk) in roles {
                 let (private, public) =
-                    derive_key_pair(&field(&map, tag, ikm)).expect("a derived key pair");
+                    derive_key_pair(&tagged_field(&map, tag, ikm)).expect("a derived key pair");
                 assert_eq!(
                     private.to_raw_bytes().to_vec(),
-                    field(&map, tag, sk),
+                    tagged_field(&map, tag, sk),
                     "{tag}: {sk}"
                 );
                 assert_eq!(
                     public.to_raw_bytes().to_vec(),
-                    field(&map, tag, pk),
+                    tagged_field(&map, tag, pk),
                     "{tag}: {pk}"
                 );
             }
@@ -876,13 +858,13 @@ mod tests {
         let map = parse_vector_map(VECTORS);
         for case in &CASES {
             let tag = case.tag;
-            let ephemeral = private_key(&field(&map, tag, "SKEM"));
-            let ephemeral_public = public_key(&field(&map, tag, "PKEM"));
-            let recipient = private_key(&field(&map, tag, "SKRM"));
-            let recipient_public = public_key(&field(&map, tag, "PKRM"));
-            let expected_enc = field(&map, tag, "ENC");
-            let expected_shared = field(&map, tag, "SHARED_SECRET");
-            let sender = optional(&map, tag, "SKSM");
+            let ephemeral = private_key(&tagged_field(&map, tag, "SKEM"));
+            let ephemeral_public = public_key(&tagged_field(&map, tag, "PKEM"));
+            let recipient = private_key(&tagged_field(&map, tag, "SKRM"));
+            let recipient_public = public_key(&tagged_field(&map, tag, "PKRM"));
+            let expected_enc = tagged_field(&map, tag, "ENC");
+            let expected_shared = tagged_field(&map, tag, "SHARED_SECRET");
+            let sender = tagged_field_or_empty(&map, tag, "SKSM");
 
             let (shared, enc) = if sender.is_empty() {
                 encap_with_ephemeral(&recipient_public, &ephemeral, &ephemeral_public)
@@ -901,7 +883,11 @@ mod tests {
             let decapsulated = if sender.is_empty() {
                 decap(&enc, &recipient)
             } else {
-                auth_decap(&enc, &recipient, &public_key(&field(&map, tag, "PKSM")))
+                auth_decap(
+                    &enc,
+                    &recipient,
+                    &public_key(&tagged_field(&map, tag, "PKSM")),
+                )
             }
             .expect("decapsulation");
             assert_eq!(
@@ -920,10 +906,10 @@ mod tests {
         let map = parse_vector_map(VECTORS);
         for case in &CASES {
             let tag = case.tag;
-            let shared = field(&map, tag, "SHARED_SECRET");
-            let info = field(&map, tag, "INFO");
-            let psk = optional(&map, tag, "PSK");
-            let psk_id = optional(&map, tag, "PSK_ID");
+            let shared = tagged_field(&map, tag, "SHARED_SECRET");
+            let info = tagged_field(&map, tag, "INFO");
+            let psk = tagged_field_or_empty(&map, tag, "PSK");
+            let psk_id = tagged_field_or_empty(&map, tag, "PSK_ID");
 
             let suite = suite_id(case.aead);
             let mut key_schedule_context = vec![case.mode.id()];
@@ -941,26 +927,26 @@ mod tests {
             ));
             assert_eq!(
                 key_schedule_context,
-                field(&map, tag, "KEY_SCHEDULE_CONTEXT"),
+                tagged_field(&map, tag, "KEY_SCHEDULE_CONTEXT"),
                 "{tag}: key_schedule_context"
             );
             assert_eq!(
                 labeled_extract(&suite, &shared, b"secret", &psk),
-                field(&map, tag, "SECRET"),
+                tagged_field(&map, tag, "SECRET"),
                 "{tag}: secret"
             );
 
             let context = key_schedule(case.aead, case.mode, &shared, &info, &psk, &psk_id)
                 .expect("the key schedule");
-            assert_eq!(context.key, field(&map, tag, "KEY"), "{tag}: key");
+            assert_eq!(context.key, tagged_field(&map, tag, "KEY"), "{tag}: key");
             assert_eq!(
                 context.base_nonce,
-                field(&map, tag, "BASE_NONCE"),
+                tagged_field(&map, tag, "BASE_NONCE"),
                 "{tag}: base_nonce"
             );
             assert_eq!(
                 context.exporter_secret,
-                field(&map, tag, "EXPORTER_SECRET"),
+                tagged_field(&map, tag, "EXPORTER_SECRET"),
                 "{tag}: exporter_secret"
             );
         }
@@ -976,16 +962,16 @@ mod tests {
             let mut context = key_schedule(
                 case.aead,
                 case.mode,
-                &field(&map, tag, "SHARED_SECRET"),
-                &field(&map, tag, "INFO"),
-                &optional(&map, tag, "PSK"),
-                &optional(&map, tag, "PSK_ID"),
+                &tagged_field(&map, tag, "SHARED_SECRET"),
+                &tagged_field(&map, tag, "INFO"),
+                &tagged_field_or_empty(&map, tag, "PSK"),
+                &tagged_field_or_empty(&map, tag, "PSK_ID"),
             )
             .expect("the key schedule");
             for sequence in 0..2u64 {
                 assert_eq!(
                     context.nonce(),
-                    field(&map, tag, &format!("SEQ{sequence}_NONCE")),
+                    tagged_field(&map, tag, &format!("SEQ{sequence}_NONCE")),
                     "{tag}: nonce at sequence {sequence}"
                 );
                 context

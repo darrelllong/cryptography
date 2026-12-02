@@ -110,6 +110,27 @@ pub(crate) fn parse_vector_map(contents: &str) -> HashMap<&str, &str> {
     fields
 }
 
+/// The bytes of the field `<tag>_<name>` in a vector file whose keys carry
+/// the tag of their case as a prefix.
+///
+/// # Panics
+///
+/// Panics, naming the key, when the file has no such field.
+pub(crate) fn tagged_field(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
+    let key = format!("{tag}_{name}");
+    decode_hex(
+        map.get(key.as_str())
+            .unwrap_or_else(|| panic!("{key} in the vector file")),
+    )
+}
+
+/// [`tagged_field`] for a field only some cases have: an absent one is empty.
+pub(crate) fn tagged_field_or_empty(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
+    map.get(format!("{tag}_{name}").as_str())
+        .map(|hex| decode_hex(hex))
+        .unwrap_or_default()
+}
+
 /// One record of a known-answer file that groups its records by parameter
 /// set: the set it was made under, its number within that set, and its other
 /// fields by key.

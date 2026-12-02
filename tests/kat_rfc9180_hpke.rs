@@ -10,10 +10,9 @@
 
 mod common;
 
-use common::{decode_hex, parse_vector_map};
+use common::{parse_vector_map, tagged_field, tagged_field_or_empty};
 use cryptography::vt::{Hpke, HpkeAead, X25519PrivateKey, X25519PublicKey};
 use cryptography::Csprng;
-use std::collections::HashMap;
 
 const VECTORS: &str = include_str!("vectors/hpke_rfc9180.txt");
 
@@ -34,22 +33,6 @@ impl Csprng for FixedSource {
     }
 }
 
-fn field(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
-    let key = format!("{tag}_{name}");
-    decode_hex(
-        map.get(key.as_str())
-            .unwrap_or_else(|| panic!("{key} in the vector file")),
-    )
-}
-
-/// A field the mode may not have: the PSK and its identifier outside the PSK
-/// modes, the sender's key outside the auth modes.
-fn optional(map: &HashMap<&str, &str>, tag: &str, name: &str) -> Vec<u8> {
-    map.get(format!("{tag}_{name}").as_str())
-        .map(|hex| decode_hex(hex))
-        .unwrap_or_default()
-}
-
 fn private_key(bytes: &[u8]) -> X25519PrivateKey {
     X25519PrivateKey::from_raw_bytes(bytes.try_into().expect("a 32-byte scalar"))
 }
@@ -62,23 +45,23 @@ fn public_key(bytes: &[u8]) -> X25519PublicKey {
 /// the vector file spells them, for instance `AESGCM128_BASE`.
 fn case(tag: &str, aead: HpkeAead) {
     let map = parse_vector_map(VECTORS);
-    let info = field(&map, tag, "INFO");
-    let psk = optional(&map, tag, "PSK");
-    let psk_id = optional(&map, tag, "PSK_ID");
-    let sender_private = optional(&map, tag, "SKSM");
-    let expected_enc = field(&map, tag, "ENC");
+    let info = tagged_field(&map, tag, "INFO");
+    let psk = tagged_field_or_empty(&map, tag, "PSK");
+    let psk_id = tagged_field_or_empty(&map, tag, "PSK_ID");
+    let sender_private = tagged_field_or_empty(&map, tag, "SKSM");
+    let expected_enc = tagged_field(&map, tag, "ENC");
 
     // The recipient's key pair comes from the appendix's ikmR, so a wrong
     // derivation fails here rather than as a wrong ciphertext.
     let (recipient, recipient_public) =
-        Hpke::derive_key_pair(&field(&map, tag, "IKMR")).expect("the recipient key pair");
+        Hpke::derive_key_pair(&tagged_field(&map, tag, "IKMR")).expect("the recipient key pair");
     assert_eq!(
         recipient_public.to_raw_bytes().to_vec(),
-        field(&map, tag, "PKRM"),
+        tagged_field(&map, tag, "PKRM"),
         "{tag}: pkRm"
     );
 
-    let mut ephemeral = FixedSource(field(&map, tag, "SKEM"));
+    let mut ephemeral = FixedSource(tagged_field(&map, tag, "SKEM"));
     let (enc, mut sender) = match (psk.is_empty(), sender_private.is_empty()) {
         (true, true) => Hpke::setup_sender(aead, &recipient_public, &info, &mut ephemeral),
         (false, true) => Hpke::setup_sender_psk(
@@ -117,7 +100,7 @@ fn case(tag: &str, aead: HpkeAead) {
             &enc,
             &recipient,
             &info,
-            &public_key(&field(&map, tag, "PKSM")),
+            &public_key(&tagged_field(&map, tag, "PKSM")),
         ),
         (false, false) => Hpke::setup_receiver_auth_psk(
             aead,
@@ -126,7 +109,7 @@ fn case(tag: &str, aead: HpkeAead) {
             &info,
             &psk,
             &psk_id,
-            &public_key(&field(&map, tag, "PKSM")),
+            &public_key(&tagged_field(&map, tag, "PKSM")),
         ),
     }
     .unwrap_or_else(|| panic!("{tag}: the receiver context"));
@@ -134,9 +117,9 @@ fn case(tag: &str, aead: HpkeAead) {
     // The sequence number is part of the nonce, so the two records must be
     // sealed and opened in the order the appendix lists them.
     for sequence in 0..2u64 {
-        let plaintext = field(&map, tag, &format!("SEQ{sequence}_PT"));
-        let aad = field(&map, tag, &format!("SEQ{sequence}_AAD"));
-        let ciphertext = field(&map, tag, &format!("SEQ{sequence}_CT"));
+        let plaintext = tagged_field(&map, tag, &format!("SEQ{sequence}_PT"));
+        let aad = tagged_field(&map, tag, &format!("SEQ{sequence}_AAD"));
+        let ciphertext = tagged_field(&map, tag, &format!("SEQ{sequence}_CT"));
 
         assert_eq!(sender.sequence(), sequence, "{tag}: the sender's sequence");
         let sealed = sender
@@ -158,14 +141,14 @@ fn case(tag: &str, aead: HpkeAead) {
     // Exports are independent of the sequence number and both sides must agree
     // on them.
     for which in 0..3 {
-        let context = optional(&map, tag, &format!("EXPORT{which}_CONTEXT"));
+        let context = tagged_field_or_empty(&map, tag, &format!("EXPORT{which}_CONTEXT"));
         let key = format!("{tag}_EXPORT{which}_L");
         let len: usize = map
             .get(key.as_str())
             .unwrap_or_else(|| panic!("{key} in the vector file"))
             .parse()
             .expect("an export length");
-        let expected = field(&map, tag, &format!("EXPORT{which}_VALUE"));
+        let expected = tagged_field(&map, tag, &format!("EXPORT{which}_VALUE"));
 
         let exported = receiver
             .export(&context, len)
@@ -226,11 +209,11 @@ fn a_changed_field_refuses_to_open() {
     let map = parse_vector_map(VECTORS);
     let tag = "AESGCM128_BASE";
     let aead = HpkeAead::Aes128Gcm;
-    let info = field(&map, tag, "INFO");
-    let aad = field(&map, tag, "SEQ0_AAD");
-    let enc = field(&map, tag, "ENC");
-    let ciphertext = field(&map, tag, "SEQ0_CT");
-    let recipient = private_key(&field(&map, tag, "SKRM"));
+    let info = tagged_field(&map, tag, "INFO");
+    let aad = tagged_field(&map, tag, "SEQ0_AAD");
+    let enc = tagged_field(&map, tag, "ENC");
+    let ciphertext = tagged_field(&map, tag, "SEQ0_CT");
+    let recipient = private_key(&tagged_field(&map, tag, "SKRM"));
 
     assert!(Hpke::open(aead, &enc, &recipient, &info, &aad, &ciphertext).is_some());
 
@@ -262,11 +245,11 @@ fn a_low_order_encapsulation_is_refused() {
     let map = parse_vector_map(VECTORS);
     let tag = "AESGCM128_BASE";
     let aead = HpkeAead::Aes128Gcm;
-    let info = field(&map, tag, "INFO");
-    let recipient = private_key(&field(&map, tag, "SKRM"));
-    let sender_public = public_key(&field(&map, tag, "PKEM"));
-    let psk = field(&map, "AESGCM128_PSK", "PSK");
-    let psk_id = field(&map, "AESGCM128_PSK", "PSK_ID");
+    let info = tagged_field(&map, tag, "INFO");
+    let recipient = private_key(&tagged_field(&map, tag, "SKRM"));
+    let sender_public = public_key(&tagged_field(&map, tag, "PKEM"));
+    let psk = tagged_field(&map, "AESGCM128_PSK", "PSK");
+    let psk_id = tagged_field(&map, "AESGCM128_PSK", "PSK_ID");
 
     // The order-1 and order-2 u-coordinates of Curve25519, and the order-8
     // point RFC 7748 §6.1 lists first.
@@ -312,19 +295,19 @@ fn a_wrong_key_cannot_open() {
     let aead = HpkeAead::Aes128Gcm;
 
     let tag = "AESGCM128_BASE";
-    let info = field(&map, tag, "INFO");
-    let aad = field(&map, tag, "SEQ0_AAD");
-    let enc = field(&map, tag, "ENC");
-    let ciphertext = field(&map, tag, "SEQ0_CT");
+    let info = tagged_field(&map, tag, "INFO");
+    let aad = tagged_field(&map, tag, "SEQ0_AAD");
+    let enc = tagged_field(&map, tag, "ENC");
+    let ciphertext = tagged_field(&map, tag, "SEQ0_CT");
     let (other, _) = Hpke::derive_key_pair(b"a key that was not the recipient's").expect("a pair");
     assert!(Hpke::open(aead, &enc, &other, &info, &aad, &ciphertext).is_none());
 
     let tag = "AESGCM128_AUTH";
-    let info = field(&map, tag, "INFO");
-    let aad = field(&map, tag, "SEQ0_AAD");
-    let enc = field(&map, tag, "ENC");
-    let ciphertext = field(&map, tag, "SEQ0_CT");
-    let recipient = private_key(&field(&map, tag, "SKRM"));
+    let info = tagged_field(&map, tag, "INFO");
+    let aad = tagged_field(&map, tag, "SEQ0_AAD");
+    let enc = tagged_field(&map, tag, "ENC");
+    let ciphertext = tagged_field(&map, tag, "SEQ0_CT");
+    let recipient = private_key(&tagged_field(&map, tag, "SKRM"));
     let (_, wrong_sender) =
         Hpke::derive_key_pair(b"a key that was not the sender's").expect("a pair");
     let mut context = Hpke::setup_receiver_auth(aead, &enc, &recipient, &info, &wrong_sender)
