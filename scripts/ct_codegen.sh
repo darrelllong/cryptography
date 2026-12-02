@@ -83,6 +83,30 @@ release=$build/$target/release
 asm=$( { find "$release" -name 'ct_probe-*.s' | sort; find "$release" -name '*.s' -not -name 'ct_probe-*.s' | sort; } )
 [ -n "$asm" ] || { echo "no assembly emitted for $target" >&2; exit 1; }
 
+# LLVM emits a function whose code is identical to another's as an alias of
+# it, with no label and no body of its own: `_a = _b` on Mach-O and
+# `.set a, b` on ELF. A call to the alias runs the other function's code, so
+# a callee is looked up under the name `resolve` gives.
+aliases=$out/$target.aliases
+# shellcheck disable=SC2086
+awk '
+    /^[._A-Za-z0-9$]+[ \t]*=[ \t]*[._A-Za-z0-9$]+$/ {
+        split($0, side, /[ \t]*=[ \t]*/); print side[1], side[2]
+    }
+    /^[ \t]*\.set[ \t]+[._A-Za-z0-9$]+,[ \t]*[._A-Za-z0-9$]+$/ {
+        sub(/^[ \t]*\.set[ \t]+/, ""); split($0, side, /,[ \t]*/); print side[1], side[2]
+    }
+' $asm | sort -u > "$aliases"
+resolve() {
+    local name=$1 target
+    for _ in 1 2 3 4; do
+        target=$(awk -v name="$name" '$1 == name { print $2; exit }' "$aliases")
+        [ -n "$target" ] || break
+        name=$target
+    done
+    printf '%s\n' "$name"
+}
+
 # A wrapper's whole body is the register shuffling around one call, which is
 # tens of instructions at most; anything longer computes something itself.
 WRAPPER_INSTRUCTIONS=40
@@ -176,7 +200,12 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 # has accounted for. What those readings found:
 #
 #   tag comparison       the key length against the block, the tag length
-#                        against the digest
+#                        against the digest, and the message length through
+#                        SHA-256's block loop and padding
+#   DES                  the refusal of a weak or semi-weak key (SP 800-67
+#                        Rev. 2 section 3.3.2): the key is compared with all
+#                        sixteen without short-circuit, and the outcome is
+#                        the constructor's result
 #   CAST-128             the round count (12 or 16, from the key length), the
 #                        round index mod 3 selecting F1/F2/F3, and the flag
 #                        that selects the constant-time S-box path
@@ -283,6 +312,7 @@ for entry in "${claims[@]}"; do
         callee=$(grep -oE '^[[:space:]]+(b|bl|jmp|jmpq|call|callq)[[:space:]]+\*?[._a-zA-Z0-9$]+(@GOTPCREL\(%rip\))?$' "$body" \
                  | awk '{print $2}' | sed 's/@GOTPCREL(%rip)$//; s/^\*//' | sort -u || true)
         [ "$(printf '%s' "$callee" | grep -c .)" -eq 1 ] || break
+        callee=$(resolve "$callee")
         callee_file=$(grep -lE "^${callee}:" $asm | head -1 || true)
         [ -n "$callee_file" ] || break
         extract "$callee" "$callee_file" > "$body.next"
@@ -303,16 +333,18 @@ for entry in "${claims[@]}"; do
     seen=" $symbol "
     queue=$(callees_of "$body")
     hop=0
+    missing=""
     while [ "$hop" -lt "$depth" ]; do
         hop=$((hop + 1))
         next=""
         for callee in $queue; do
+            callee=$(resolve "$callee")
             case $seen in *" $callee "*) continue ;; esac
             seen="$seen$callee "
             callee_file=$(grep -lE "^${callee}:" $asm | head -1 || true)
-            [ -n "$callee_file" ] || continue
+            [ -n "$callee_file" ] || { missing="$missing $callee"; continue; }
             extract "$callee" "$callee_file" > "$body.part"
-            [ -s "$body.part" ] || continue
+            [ -s "$body.part" ] || { missing="$missing $callee"; continue; }
             cat "$body.part" >> "$body"
             next="$next $(callees_of "$body.part")"
         done
@@ -324,6 +356,12 @@ for entry in "${claims[@]}"; do
     echo
     echo "$claim: $(grep -cE '^[[:space:]]+[a-z]' "$body" || true) instructions in $symbol"
     [ "$reached" -eq 0 ] || echo "  with $reached function(s) it calls"
+    # A callee of this crate or of rump whose code was not found has not been
+    # read, and the claim cannot be made over code nobody saw.
+    if [ -n "$missing" ]; then
+        echo "$claim: no assembly found for the callee(s)$missing" >&2
+        exit 1
+    fi
     grep -nE "^[[:space:]]+$branches" "$body" | cut -d: -f1 > "$body.branches" || true
     if [ -s "$body.branches" ]; then
         classify "$body.branches" "$body" "$body.unread"
