@@ -26,21 +26,32 @@ from pathlib import Path
 from typing import Iterable
 
 
+# Each mode's key columns, which identify a row across platforms, and the
+# unit of its reading.
+MODES = {
+    "sym": (["Cipher", "Block", "Key"], "MB/s"),
+    "hash": (["Hash", "Out"], "MB/s"),
+    "pk": (["Operation"], "ms/op"),
+}
+# A table's header row is the one that opens with a mode's first key column.
+HEADER_OPENINGS = tuple(f"| {key_cols[0]}" for key_cols, _ in MODES.values())
+# Per platform: the reading, the width of its interval, and the rounds
+# pilot-bench needed to reach it.
+METRICS_PER_PLATFORM = 3
+
 # The confidence percent printed in an input table header, e.g. "CI width (95%)"
 # or, in tables written before 2026-09-28, "±CI (95%)".
 CI_HEADER = re.compile(r"(?:±CI|CI width) \((\d+)%\)")
-# Pseudo-section under which parse_sections records the percents it saw.
-CI_KEY = "__ci_percent__"
 
 
-def confidence_percent(tables: list, requested: int | None) -> int:
+def confidence_percent(percents: Iterable[str], requested: int | None) -> int:
     """The one confidence percent every input header carries.
 
     Headers that disagree with each other, or with ``--confidence-pct`` when
     it is given, are an error: the merged header must not relabel intervals
     it did not compute.
     """
-    seen = {pct for t in tables for pct in t.get(CI_KEY, [])}
+    seen = set(percents)
     if requested is not None:
         seen.add(str(requested))
     if len(seen) != 1:
@@ -48,27 +59,27 @@ def confidence_percent(tables: list, requested: int | None) -> int:
     return int(seen.pop())
 
 
-def parse_sections(path: Path) -> OrderedDict[str, list[list[str]]]:
-    """Return {section_title: [row_cells, ...]} preserving order."""
+def parse_sections(path: Path) -> tuple[OrderedDict[str, list[list[str]]], list[str]]:
+    """One input file: {section_title: [row_cells, ...]} in file order, and the
+    confidence percent of each table header that names one."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    out: OrderedDict[str, list[list[str]]] = OrderedDict()
+    sections: OrderedDict[str, list[list[str]]] = OrderedDict()
+    percents: list[str] = []
     section: str | None = None
     in_table = False
 
     for line in lines:
         if line.startswith("### "):
             section = line[4:].strip()
-            out.setdefault(section, [])
+            sections.setdefault(section, [])
             in_table = False
             continue
 
-        if line.startswith("|") and (
-            "| Cipher" in line or "| Operation" in line or "| Hash" in line
-        ):
+        if line.startswith("|") and any(opening in line for opening in HEADER_OPENINGS):
             in_table = True
             ci = CI_HEADER.search(line)
             if ci is not None:
-                out.setdefault(CI_KEY, []).append(ci.group(1))
+                percents.append(ci.group(1))
             continue
 
         if in_table and line.startswith("|---"):
@@ -78,30 +89,19 @@ def parse_sections(path: Path) -> OrderedDict[str, list[list[str]]]:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             if section is None:
                 section = "Ungrouped"
-                out.setdefault(section, [])
-            out[section].append(cells)
+                sections.setdefault(section, [])
+            sections[section].append(cells)
             continue
 
         if in_table and not line.strip():
             in_table = False
 
-    return out
-
-
-KEY_LEN = {"sym": 3, "hash": 2, "pk": 1}
-
-
-def row_key(cells: list[str], mode: str) -> tuple[str, ...]:
-    return tuple(cells[: KEY_LEN[mode]])
-
-
-def fmt(v: str | None) -> str:
-    return v if v is not None else "n/a"
+    return sections, percents
 
 
 def merge_rows(
     per_platform: list[list[list[str]]],
-    mode: str,
+    key_len: int,
 ) -> list[tuple[tuple[str, ...], list[list[str] | None]]]:
     """Rows keyed across platforms, in the order the first platform lists them.
 
@@ -109,7 +109,7 @@ def merge_rows(
     introduces it, so a platform that measured something the others did not
     still appears.
     """
-    maps = [{row_key(r, mode): r for r in rows} for rows in per_platform]
+    maps = [{tuple(r[:key_len]): r for r in rows} for rows in per_platform]
     keys: list[tuple[str, ...]] = []
     seen: set[tuple[str, ...]] = set()
     for table in maps:
@@ -124,7 +124,7 @@ def metric_cells(row: list[str] | None, key_len: int) -> tuple[str, str, str]:
     if row is None:
         return ("n/a", "n/a", "n/a")
     base = row[key_len:]
-    while len(base) < 3:
+    while len(base) < METRICS_PER_PLATFORM:
         base = base + ["n/a"]
     return (base[0], base[1].lstrip("±"), base[2])
 
@@ -136,25 +136,12 @@ def emit_table(
     confidence_pct: int,
 ) -> str:
     out: list[str] = []
-
-    if mode == "sym":
-        key_cols = ["Cipher", "Block", "Key"]
-        unit = "MB/s"
-    elif mode == "hash":
-        key_cols = ["Hash", "Out"]
-        unit = "MB/s"
-    else:
-        key_cols = ["Operation"]
-        unit = "ms/op"
-
-    # Three metric columns per platform: the reading, its interval, and the
-    # rounds pilot-bench needed to reach it.
-    metrics_per_platform = 3
+    key_cols, unit = MODES[mode]
+    ci_lbl = f"CI width ({confidence_pct}%)"
 
     for section, rows in sections:
         out.append(f"### {section}")
         out.append("")
-        ci_lbl = f"CI width ({confidence_pct}%)"
         head = (
             "| "
             + " | ".join(key_cols)
@@ -165,13 +152,12 @@ def emit_table(
             + " |"
         )
         out.append(head)
-        columns = len(key_cols) + metrics_per_platform * len(labels)
+        columns = len(key_cols) + METRICS_PER_PLATFORM * len(labels)
         out.append("|" + "|".join(["---"] * columns) + "|")
-        key_len = KEY_LEN[mode]
         for key, per_platform in rows:
             cells = list(key)
             for row in per_platform:
-                cells.extend(metric_cells(row, key_len))
+                cells.extend(metric_cells(row, len(key_cols)))
             out.append("| " + " | ".join(cells) + " |")
         out.append("")
     return "\n".join(out).rstrip() + "\n"
@@ -196,7 +182,7 @@ def main() -> None:
         help="a platform's raw bench output and the label its columns carry; "
         "repeat once per platform, in the column order wanted",
     )
-    parser.add_argument("--mode", choices=["sym", "hash", "pk"], required=True)
+    parser.add_argument("--mode", choices=list(MODES), required=True)
     parser.add_argument(
         "--confidence-pct",
         type=int,
@@ -210,10 +196,11 @@ def main() -> None:
     labels = [label for label, _ in args.input]
     if len(set(labels)) != len(labels):
         raise SystemExit(f"platform labels repeat: {labels}")
-    tables = [parse_sections(path) for _, path in args.input]
-    confidence_pct = confidence_percent(tables, args.confidence_pct)
-    for table in tables:
-        table.pop(CI_KEY, None)
+    parsed = [parse_sections(path) for _, path in args.input]
+    tables = [sections for sections, _ in parsed]
+    confidence_pct = confidence_percent(
+        (pct for _, percents in parsed for pct in percents), args.confidence_pct
+    )
 
     section_names: list[str] = []
     for table in tables:
@@ -221,8 +208,9 @@ def main() -> None:
             if name not in section_names:
                 section_names.append(name)
 
+    key_len = len(MODES[args.mode][0])
     merged = [
-        (name, merge_rows([table.get(name, []) for table in tables], args.mode))
+        (name, merge_rows([table.get(name, []) for table in tables], key_len))
         for name in section_names
     ]
 

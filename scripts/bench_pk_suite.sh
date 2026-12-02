@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
-# Shared public-key cases and table layout; PK_SUITE selects short or full.
+# Shared public-key cases; PK_SUITE selects short or full. Sourced by
+# bench_all_pk.sh and bench_all_pk_full.sh, which set ROOT_DIR and PK.
 
-measure() {
-    local name=$1
-    pilot_measure "$name" "ms/op,0,0,1" "$PK"
-    printf "| %-32s | %10s | %10s | %5s%s |\n" \
-           "$name" "$PILOT_MEAN" "$PILOT_CI" "$PILOT_ROUNDS" "$PILOT_MARK"
-}
-
-sep() { echo "|----------------------------------|------------|------------|-------|"; }
-
-hdr() {
-    echo ""
-    echo "### $1"
-    echo ""
-    echo "| Operation                        |   ms/op    | CI width (${CI_PCT}%)  | Runs  |"
-    sep
-}
+source "${ROOT_DIR}/scripts/bench_pk_table.sh"
 
 if [[ "$PK_SUITE" == full ]]; then
 hdr "Finite-field public key (1024-bit)"

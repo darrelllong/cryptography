@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Pilot-driven benchmark for vendored Dilithium reference code.
+# Pilot-driven timing baseline for the pq-crystals Dilithium reference code,
+# which scripts/fetch_mldsa_refs.sh fetches into the gitignored third_party/.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BENCH="${PILOT_BENCH_CLI:-$HOME/pilot-bench/build/cli/bench}"
-PILOT_PRESET="${PILOT_PRESET:-quick}"
+source "${ROOT_DIR}/scripts/bench_common.sh"
 REF_DIR="${REF_DIR:-$ROOT_DIR/third_party/ml-dsa/dilithium-ref/ref}"
 CC_BIN="${CC:-cc}"
 
@@ -13,8 +13,10 @@ if [[ ! -d "$REF_DIR" ]]; then
   exit 1
 fi
 
-TMP_C="$(mktemp -t mldsa_ref_wall)"
-trap 'rm -f "$TMP_C" /tmp/mldsa_ref_wall_2 /tmp/mldsa_ref_wall_3 /tmp/mldsa_ref_wall_5' EXIT
+# The harness source and the binaries built from it, one per parameter set.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mldsa_ref_wall.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+TMP_C="$WORK_DIR/mldsa_ref_wall.c"
 
 cat >"$TMP_C" <<'EOF'
 #include <stdint.h>
@@ -107,36 +109,27 @@ EOF
 
 build_ref_wall_bench() {
   local mode="$1"
-  local out="/tmp/mldsa_ref_wall_${mode}"
+  local out="$WORK_DIR/mldsa_ref_wall_${mode}"
   if ! (
     cd "$REF_DIR"
     "$CC_BIN" -O3 -fomit-frame-pointer "-DDILITHIUM_MODE=${mode}" -I"$REF_DIR" \
       sign.c packing.c polyvec.c poly.c ntt.c reduce.c rounding.c \
-      fips202.c symmetric-shake.c -x c "$TMP_C" -o "$out"
+      fips202.c symmetric-shake.c "$TMP_C" -o "$out"
   ); then
     return 1
   fi
   echo "$out"
 }
 
+# measure BINARY OPERATION ROUNDS SET
 measure() {
-  local bin="$1" op="$2" rounds="$3" set_name="$4" op_name="$5"
-  local out mean ci reps
-  out=$("$BENCH" run_program --preset "$PILOT_PRESET" \
-        --pi "${set_name}_${op_name},ms/op,0,0,1" \
-        -- "$bin" "$op" "$rounds" 2>&1)
-  mean=$(echo "$out" | awk '/Reading mean/{print $5}')
-  ci=$(echo "$out" | awk '/Reading CI/{print $5}')
-  reps=$(echo "$out" | awk '/^Rounds:/{print $2}')
-  if [[ -z "$mean" || -z "$ci" || -z "$reps" ]]; then
-    echo "pilot-bench output for ${set_name}_${op_name} carried no mean, CI or round count:" >&2
-    echo "$out" >&2
-    exit 1
-  fi
-  printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "$set_name" "${op_name}_ref" "$mean" "$ci" "$reps"
+  local bin="$1" op="$2" rounds="$3" set_name="$4"
+  pilot_run "${set_name}_${op}" "ms/op,0,0,1" "$bin" "$op" "$rounds"
+  printf "| %-16s | %-14s | %12s | %12s | %5s%s |\n" \
+    "$set_name" "${op}_ref" "$PILOT_MEAN" "$PILOT_CI" "$PILOT_ROUNDS" "$PILOT_MARK"
 }
 
-printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "Parameter Set" "Operation" "ms/op" "CI width (95%)" "Runs"
+printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "Parameter Set" "Operation" "ms/op" "CI width (${CI_PCT}%)" "Runs"
 printf "|------------------|----------------|-------------:|------------:|------:|\n"
 
 for mode in 2 3 5; do
@@ -150,7 +143,7 @@ for mode in 2 3 5; do
     5) name="mldsa87"; rounds=30 ;;
     *) echo "unexpected mode=$mode" >&2; exit 1 ;;
   esac
-  measure "$bin" keygen "$rounds" "$name" "keygen"
-  measure "$bin" sign "$rounds" "$name" "sign"
-  measure "$bin" verify "$rounds" "$name" "verify"
+  measure "$bin" keygen "$rounds" "$name"
+  measure "$bin" sign "$rounds" "$name"
+  measure "$bin" verify "$rounds" "$name"
 done

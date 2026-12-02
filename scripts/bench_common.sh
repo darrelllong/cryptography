@@ -7,15 +7,20 @@ PILOT_PRESET="${PILOT_PRESET:-quick}"
 PILOT_CONFIDENCE_LEVEL="${PILOT_CONFIDENCE_LEVEL:-}"
 # Preserve partial results when a noisy case reaches Pilot's time limit.
 PILOT_SESSION_LIMIT="${PILOT_SESSION_LIMIT:-600}"
+# pilot-bench's exit status for a case stopped by --session-limit
+# (ERR_STOPPED_BY_DURATION_LIMIT in its libpilot.h).
+PILOT_STATUS_SESSION_LIMIT=13
 CI_PCT=95
 if [[ -n "${PILOT_CONFIDENCE_LEVEL}" ]]; then
     CI_PCT=$(awk -v c="${PILOT_CONFIDENCE_LEVEL}" 'BEGIN { printf "%g", c * 100 }')
 fi
 
-# pilot_measure NAME METRIC-SPEC BINARY
+# pilot_run NAME METRIC-SPEC COMMAND [ARG...]
+# Measures COMMAND under Pilot as the performance index NAME.
 # Sets PILOT_MEAN, PILOT_CI, PILOT_ROUNDS and PILOT_MARK on success.
-pilot_measure() {
-    local name=$1 spec=$2 binary=$3
+pilot_run() {
+    local name=$1 spec=$2
+    shift 2
     local out status=0
     local extra=()
     if [[ -n "${PILOT_CONFIDENCE_LEVEL}" ]]; then
@@ -23,12 +28,12 @@ pilot_measure() {
     fi
     extra+=(--session-limit "${PILOT_SESSION_LIMIT}")
     out=$("$BENCH" run_program --preset "$PILOT_PRESET" "${extra[@]}" \
-          --pi "${name},${spec}" -- "$binary" "$name" 2>&1) || status=$?
+          --pi "${name},${spec}" -- "$@" 2>&1) || status=$?
     PILOT_MEAN=$(echo "$out" | awk '/Reading mean/{print $5}')
     PILOT_CI=$(echo "$out" | awk '/Reading CI/{print $5}')
     PILOT_ROUNDS=$(echo "$out" | awk '/^Rounds:/{print $2}')
     PILOT_MARK=""
-    if [[ "$status" -eq 13 ]]; then
+    if [[ "$status" -eq "$PILOT_STATUS_SESSION_LIMIT" ]]; then
         PILOT_MARK=" (limit)"
     elif [[ "$status" -ne 0 ]]; then
         echo "pilot-bench failed for $name with status $status:" >&2
@@ -40,4 +45,10 @@ pilot_measure() {
         echo "$out" >&2
         return 1
     fi
+}
+
+# pilot_measure NAME METRIC-SPEC BINARY
+# The workload binaries take the case name as their one argument.
+pilot_measure() {
+    pilot_run "$1" "$2" "$3" "$1"
 }

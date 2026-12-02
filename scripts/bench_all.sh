@@ -116,11 +116,7 @@ measure speck128_128 128 128
 measure speck128_192 128 192
 measure speck128_256 128 256
 
-echo ""
-echo "### Stream ciphers"
-echo ""
-echo "| Cipher               | Block |   Key |   MB/s   | CI width (${CI_PCT}%) | Runs  |"
-sep
+hdr "Stream ciphers"
 measure chacha20  stream 256
 measure xchacha20 stream 256
 measure salsa20   stream 256

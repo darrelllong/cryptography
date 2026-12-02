@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Pilot-driven benchmark for vendored Kyber reference code.
-# Uses deterministic *_derand APIs so no RNG backend is required.
+# Pilot-driven timing baseline for the pq-crystals Kyber reference code, which
+# scripts/fetch_mlkem_refs.sh fetches into the gitignored third_party/.
+# Uses the deterministic *_derand entry points, so no RNG backend is required.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BENCH="${PILOT_BENCH_CLI:-$HOME/pilot-bench/build/cli/bench}"
-PILOT_PRESET="${PILOT_PRESET:-quick}"
+source "${ROOT_DIR}/scripts/bench_common.sh"
 REF_DIR="${REF_DIR:-$ROOT_DIR/third_party/ml-kem/kyber-ref/ref}"
 CC_BIN="${CC:-cc}"
 
@@ -14,8 +14,10 @@ if [[ ! -d "$REF_DIR" ]]; then
   exit 1
 fi
 
-TMP_C="$(mktemp -t mlkem_ref_wall)"
-trap 'rm -f "$TMP_C" /tmp/mlkem_ref_wall_2 /tmp/mlkem_ref_wall_3 /tmp/mlkem_ref_wall_4' EXIT
+# The harness source and the binaries built from it, one per parameter set.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mlkem_ref_wall.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+TMP_C="$WORK_DIR/mlkem_ref_wall.c"
 
 cat >"$TMP_C" <<'EOF'
 #include <stdint.h>
@@ -93,14 +95,14 @@ EOF
 
 build_ref_wall_bench() {
   local k="$1"
-  local out="/tmp/mlkem_ref_wall_${k}"
+  local out="$WORK_DIR/mlkem_ref_wall_${k}"
   if ! (
     cd "$REF_DIR"
     "$CC_BIN" \
       -O3 -fomit-frame-pointer "-DKYBER_K=${k}" \
       -I"$REF_DIR" \
       kem.c indcpa.c polyvec.c poly.c ntt.c cbd.c reduce.c verify.c \
-      fips202.c symmetric-shake.c randombytes.c -x c "$TMP_C" \
+      fips202.c symmetric-shake.c randombytes.c "$TMP_C" \
       -o "$out"
   ); then
     return 1
@@ -108,24 +110,15 @@ build_ref_wall_bench() {
   echo "$out"
 }
 
+# measure BINARY OPERATION ROUNDS SET
 measure() {
-  local bin="$1" op="$2" rounds="$3" set_name="$4" op_name="$5"
-  local out mean ci reps
-  out=$("$BENCH" run_program --preset "$PILOT_PRESET" \
-        --pi "${set_name}_${op_name},ms/op,0,0,1" \
-        -- "$bin" "$op" "$rounds" 2>&1)
-  mean=$(echo "$out" | awk '/Reading mean/{print $5}')
-  ci=$(echo "$out" | awk '/Reading CI/{print $5}')
-  reps=$(echo "$out" | awk '/^Rounds:/{print $2}')
-  if [[ -z "$mean" || -z "$ci" || -z "$reps" ]]; then
-    echo "pilot-bench output for ${set_name}_${op_name} carried no mean, CI or round count:" >&2
-    echo "$out" >&2
-    exit 1
-  fi
-  printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "$set_name" "${op_name}_ref" "$mean" "$ci" "$reps"
+  local bin="$1" op="$2" rounds="$3" set_name="$4"
+  pilot_run "${set_name}_${op}" "ms/op,0,0,1" "$bin" "$op" "$rounds"
+  printf "| %-16s | %-14s | %12s | %12s | %5s%s |\n" \
+    "$set_name" "${op}_ref" "$PILOT_MEAN" "$PILOT_CI" "$PILOT_ROUNDS" "$PILOT_MARK"
 }
 
-printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "Parameter Set" "Operation" "ms/op" "CI width (95%)" "Runs"
+printf "| %-16s | %-14s | %12s | %12s | %5s |\n" "Parameter Set" "Operation" "ms/op" "CI width (${CI_PCT}%)" "Runs"
 printf "|------------------|----------------|-------------:|------------:|------:|\n"
 
 for k in 2 3 4; do
@@ -140,7 +133,7 @@ for k in 2 3 4; do
     *) echo "unexpected k=$k" >&2; exit 1 ;;
   esac
 
-  measure "$bin" keygen "$rounds" "$p" "keygen"
-  measure "$bin" encaps "$rounds" "$p" "encaps"
-  measure "$bin" decaps "$rounds" "$p" "decaps"
+  measure "$bin" keygen "$rounds" "$p"
+  measure "$bin" encaps "$rounds" "$p"
+  measure "$bin" decaps "$rounds" "$p"
 done
