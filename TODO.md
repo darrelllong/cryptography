@@ -7,7 +7,6 @@ Open work after 0.9.0. Completed changes are in [CHANGELOG.md](CHANGELOG.md).
 
 | Item | State | Evidence |
 |---|---|---|
-| X25519 and X448 on processors with `FEAT_DIT` | The Apple M4 Pro separates an all-zero scalar from a dense one, and two scalars by their swap counts, unless `PSTATE.DIT` is set. The library does not set it: that takes inline assembly, and production `unsafe` code is confined to volatile wiping and the optional SHA-3 path. | [RESULTS.md](scripts/ct_timing/RESULTS.md#x25519-on-the-m4-pro-is-the-processors-timing-mode) |
 | RSA decryption's conversion to octets | A rump integer holds no leading zero limbs, so `I2OSP` of the recovered integer handles one 64-bit limb fewer for each leading zero limb of the encoded message. For `k ≡ 1 (mod 8)` that limb is OAEP's `Y` or the first octet of a PKCS #1 v1.5 block. Removing it needs a fixed-width integer in rump. | [ASYMMETRIC.md](ASYMMETRIC.md#variable-time-operations) |
 
 ## Validation coverage

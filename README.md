@@ -6,8 +6,10 @@ The package is `cryptography-rs`; Rust code imports `cryptography`.
 
 The default library uses portable Rust and depends on the sibling
 [rump](https://github.com/darrelllong/rump) multiprecision crate. Production
-unsafe code is confined to volatile secret wiping and the optional,
-runtime-detected ARM SHA-3 path. There is no C or FFI in the library.
+unsafe code is confined to volatile secret wiping, the two instructions that
+set the processor's data-independent-timing bit around the X25519 and X448
+ladders on aarch64, and the optional, runtime-detected ARM SHA-3 path. There
+is no C or FFI in the library.
 
 [Build](#building) · [Examples](#howto) · [Algorithms](#implemented) ·
 [Timing](#timing-and-secret-handling) · [Validation](#how-to-verify-correctness) ·
@@ -236,7 +238,7 @@ Timing properties belong to particular operations and implementations:
 | Table-driven symmetric types such as `Aes128`, `Sm4`, and `Zuc128` | Variable-time; use their `Ct` alternatives when secret-dependent table access is unacceptable. |
 | `Ct` cipher round functions | Arithmetic or fixed-scan S-boxes; selected encryption paths are checked by `scripts/ct_codegen.sh`. DES/TDEA constructors branch on key rejection. |
 | `Gcm` / `Gmac` | Masked GHASH; the block cipher supplied by the caller must also meet the desired timing policy. `GcmVt` / `GmacVt` use variable-time GHASH. |
-| X25519, X448 | Fixed-width RFC 7748 ladders with masked swaps. |
+| X25519, X448 | Fixed-width RFC 7748 ladders with masked swaps, run with `PSTATE.DIT` set on aarch64 processors that have it. |
 | Ed25519 key generation and signing | Fixed-width comb and scalar arithmetic; verification and general Edwards APIs have separate, variable-time paths. |
 | ML-KEM and round-3 NTRU KEMs | Masked secret arithmetic and implicit rejection; the code-generation checks cover ML-KEM and NTRU-HPS-509 decapsulation. |
 | UOV signing | Masked field arithmetic and elimination; a singular system causes a retry with a new vinegar vector, as specified. |

@@ -66,14 +66,21 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   `sign_digest_with_nonce` return `None`. An empty digest stands for `z = 0`,
   under which `r = s = (y mod p) mod q` verifies from the public key alone.
   ECDSA already refused it.
+- The X25519 and X448 ladders set `PSTATE.DIT`, the data-independent-timing
+  bit of Armv8.4, for their own duration on aarch64 processors that report
+  FEAT_DIT, and restore it on return (`ct::DataIndependentTiming`). With the
+  bit clear an Apple M4 Pro separated an all-zero X25519 scalar from a dense
+  one at `|t|` of 17 to 40 in five runs of five and two scalars by their swap
+  counts in four; with it set, neither. The guard is two instructions of
+  inline assembly, and with volatile wiping it is the default build's
+  `unsafe` code.
 - The timing battery reads both of an experiment's fixtures on every iteration
   and keeps one under a `black_box` mask, so its preparation runs the same
   instructions on the same addresses for both classes. A preparation that
   branched on the class, or copied one of two fixtures chosen by address,
   separated identical inputs at up to `|t|` = 59. `scripts/ct_timing/RESULTS.md`
   has the measurements: no operation under test is flagged on the Ryzen AI
-  Max+ 395 or the Cortex-X925 in five runs each, and the Apple M4 Pro
-  separates two X25519 scalar pairs unless `PSTATE.DIT` is set.
+  Max+ 395 or the Cortex-X925 in five runs each.
 - The `Ct` types of AES, Grasshopper, Twofish and SNOW 3G take every run-time
   field product of a secret byte, key schedules included, through
   `ct::gf2_mul_ct` and `ct::gf2_mul_x_ct`, whose masks pass an optimization

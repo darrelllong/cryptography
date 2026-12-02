@@ -512,6 +512,11 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 #                        Branches: whole blocks and the tail.
 #   x25519-ladder,       Secret: the scalar. Public: the u-coordinate.
 #   x448-ladder          Branches: the ladder's loop over the scalar's bits.
+#                        On aarch64, the data-independent-timing guard: on
+#                        Linux whether std's feature cache is filled and
+#                        whether it reports FEAT_DIT, and on both systems
+#                        whether PSTATE.DIT was clear at entry, tested where
+#                        the guard is dropped, on return and on unwinding.
 #   x25519-agree,        Secret: the private key and the shared secret. The
 #   x448-agree           all-zero test of the shared secret (RFC 7748 §6.1,
 #                        §6.2) is the value the function returns.

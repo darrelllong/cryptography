@@ -26,6 +26,9 @@
 //!   `select_usize`): choose between two values under an all-ones or
 //!   all-zeros mask, with a barrier that keeps the optimizer from turning the
 //!   arithmetic back into a branch or a choice of address.
+//! - **Data-independent timing** (`DataIndependentTiming`): sets the
+//!   processor's `PSTATE.DIT` for the life of a guard, on aarch64 processors
+//!   that have it.
 //! - **Zeroization** (`zeroize_slice`, `zeroize_value`): volatile zero writes
 //!   over primitive integers, active in every build of this crate, and the
 //!   containers built on them (`SecretVec`, `boxed_secret`).
@@ -364,6 +367,96 @@ pub trait Zeroable: sealed::Sealed + Copy {
     const ZERO: Self;
 }
 
+/// Data-independent timing for the life of the guard, on the processors
+/// that have the mode.
+///
+/// Armv8.4 `FEAT_DIT` adds the bit `PSTATE.DIT`. With it clear the
+/// architecture leaves the time of an instruction free to depend on its
+/// operands; with it set, the instructions it lists, the integer arithmetic,
+/// logic, shifts, multiplications and conditional selects among them, take
+/// time independent of their operands (Arm Architecture Reference Manual for
+/// A-profile, "Data Independent Timing"). An Apple M4 Pro with the bit clear
+/// separates two X25519 scalars by how often the ladder's swap fires, and
+/// with it set does not (`scripts/ct_timing/RESULTS.md`).
+///
+/// [`Self::enable`] sets the bit when the processor reports the feature and
+/// the bit is clear, and dropping the guard clears it again; a bit the caller
+/// had set stays set. The bit belongs to the thread. On a processor without
+/// the feature, on another architecture and under Miri, which does not
+/// execute inline assembly, the guard does nothing.
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+pub(crate) struct DataIndependentTiming {
+    /// Whether this guard set the bit, and so clears it when dropped.
+    set_here: bool,
+}
+
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+impl DataIndependentTiming {
+    /// `PSTATE.DIT` in the `DIT` system register, which holds that bit and
+    /// no other (Arm ARM, "DIT, Data Independent Timing").
+    const PSTATE_DIT: u64 = 1 << 24;
+
+    /// Set `PSTATE.DIT` until the guard is dropped.
+    #[must_use]
+    #[allow(unsafe_code)] // audited exception: reads and sets PSTATE.DIT
+    pub(crate) fn enable() -> Self {
+        if !std::arch::is_aarch64_feature_detected!("dit") {
+            return Self { set_here: false };
+        }
+        let found: u64;
+        // SAFETY: the processor has FEAT_DIT, under which the DIT register,
+        // `S3_3_C4_C2_5`, is readable and writable at EL0. The two
+        // instructions touch no memory, no stack and no flag other than
+        // `PSTATE.DIT`, which changes how long instructions take and nothing
+        // they compute.
+        unsafe {
+            core::arch::asm!(
+                "mrs {found}, S3_3_C4_C2_5",
+                "msr S3_3_C4_C2_5, {set}",
+                found = out(reg) found,
+                set = in(reg) Self::PSTATE_DIT,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        Self {
+            set_here: found & Self::PSTATE_DIT == 0,
+        }
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+impl Drop for DataIndependentTiming {
+    #[allow(unsafe_code)] // audited exception: clears PSTATE.DIT
+    fn drop(&mut self) {
+        if self.set_here {
+            // SAFETY: `enable` found FEAT_DIT and set the bit; this writes
+            // the register back to the zero it read, under the same
+            // conditions.
+            unsafe {
+                core::arch::asm!(
+                    "msr S3_3_C4_C2_5, {clear}",
+                    clear = in(reg) 0u64,
+                    options(nomem, nostack, preserves_flags),
+                );
+            }
+        }
+    }
+}
+
+/// The guard where there is no `PSTATE.DIT` to set: see the aarch64
+/// definition.
+#[cfg(not(all(target_arch = "aarch64", not(miri))))]
+pub(crate) struct DataIndependentTiming;
+
+#[cfg(not(all(target_arch = "aarch64", not(miri))))]
+impl DataIndependentTiming {
+    /// Nothing to set on this target.
+    #[must_use]
+    pub(crate) fn enable() -> Self {
+        Self
+    }
+}
+
 mod sealed {
     /// Supertrait no code outside `ct` can name, so the set of
     /// [`super::Zeroable`] types is fixed here.
@@ -414,7 +507,7 @@ impl<T: Zeroable, const N: usize> Zeroable for [T; N] {
 ///
 /// Called by `Drop` implementations and `new_wiping` constructors to ensure
 /// expanded round keys do not linger in memory.
-#[allow(unsafe_code)] // sole audited exception to the crate-wide deny: volatile scrub
+#[allow(unsafe_code)] // audited exception to the crate-wide deny: volatile scrub
 pub fn zeroize_slice<T: Zeroable>(slice: &mut [T]) {
     for item in slice.iter_mut() {
         // SAFETY: `item` is a valid, aligned, exclusively borrowed `T`, and

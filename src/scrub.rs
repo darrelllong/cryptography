@@ -122,10 +122,11 @@ mod tests {
     fn unsafe_code_stays_confined_to_audited_sites() {
         // Policy gate:
         // - the crate root must deny unsafe_code;
-        // - ct.rs may contain exactly one unsafe block (zeroize_slice), active
-        //   in every build;
+        // - ct.rs may contain exactly three unsafe blocks: zeroize_slice,
+        //   active in every build, and the two of DataIndependentTiming,
+        //   compiled for aarch64;
         // - sha3.rs unsafe is allowed only behind the opt-in `arm-sha3`
-        //   feature, so a default build is entirely safe Rust.
+        //   feature.
         let lib = include_str!("lib.rs");
         assert!(
             lib.contains("#![deny(unsafe_code)]"),
@@ -135,8 +136,9 @@ mod tests {
         let ct = include_str!("ct.rs");
         assert_eq!(
             ct.matches("unsafe {").count(),
-            1,
-            "ct.rs must contain exactly one unsafe block (zeroize_slice)"
+            3,
+            "ct.rs must contain exactly three unsafe blocks: zeroize_slice, and \
+             DataIndependentTiming's enable and drop"
         );
         assert!(!ct.contains("unsafe fn"), "ct.rs must not add unsafe fns");
 

@@ -297,8 +297,11 @@ the X448 ladder and the same all-zero test; `Ed25519::generate` and
 [scripts/ct_timing/RESULTS.md](scripts/ct_timing/RESULTS.md) records
 two-class timing experiments on `X25519::scalar_mult` and
 `Ed25519::sign_message`, host by host, with the runs that separated two input
-classes and the runs that did not. For X25519 it records one processor that
-separates scalars by how often the ladder's conditional swap fires.
+classes and the runs that did not. For X25519 it records one processor, an
+Apple M4 Pro, that separates scalars by how often the ladder's conditional
+swap fires while its `PSTATE.DIT` bit is clear, and not while it is set. The
+X25519 and X448 ladders set that bit for their own duration on aarch64
+processors that report FEAT_DIT (`ct::DataIndependentTiming`).
 
 Three smaller pieces use masks: OAEP decoding folds its three failure
 conditions into one mask over a full scan of the data block (RFC 8017 §7.1.2

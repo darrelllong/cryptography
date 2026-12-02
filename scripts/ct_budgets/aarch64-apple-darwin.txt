@@ -123,7 +123,7 @@ snow3g-ct-new 0 0
 snow3g-ct-fill 13 0
 zuc128-ct-new 0 0
 zuc128-ct-fill 13 0
-x25519-ladder 1 0
+x25519-ladder 2 0
 x448-ladder 3 0
 x25519-agree 1 0
 x448-agree 1 0

@@ -10,6 +10,9 @@ macro_rules! define_ladder {
                 fe_add, fe_cswap, fe_from_bytes, fe_invert, fe_mul, fe_sq, fe_sub, fe_to_bytes, Fe,
             };
             use $field as field;
+            // The ladder's time must not follow the scalar, on processors
+            // whose instruction timing is data-dependent by default as well.
+            let _timing = $crate::ct::DataIndependentTiming::enable();
             let mut k = *scalar;
             ($clamp)(&mut k);
 

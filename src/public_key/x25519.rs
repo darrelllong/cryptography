@@ -16,17 +16,15 @@
 //! digits of the public exponent `p − 2`. None takes the scalar or `u` as
 //! input.
 //!
-//! Measurement is the other half, and it shows something the machine code
-//! does not explain. `scripts/ct_timing` runs the interleaved two-class
-//! experiment over this ladder; its `RESULTS.md` records that one host, an
-//! Apple M4 Pro, separates scalars by how often the conditional swap fires
+//! Measurement is the other half. `scripts/ct_timing` runs the interleaved
+//! two-class experiment over this ladder, and its `RESULTS.md` records that
+//! an Apple M4 Pro separates scalars by how often the conditional swap fires
 //! (an all-zero scalar from a dense one, and alternating bits from long
-//! runs), while an idle x86-64 host separates neither and no host separates
-//! two scalars whose swap counts are alike. The swap count is a property of
-//! the secret: the number of positions where consecutive bits differ,
-//! aggregated over the whole scalar. Making every limb's store change its
-//! value halves the statistic at an 11% cost and does not remove it, so
-//! `fe_cswap` keeps its plain form; `RESULTS.md` has the numbers.
+//! runs) when the processor's `PSTATE.DIT` is clear, and not when it is set.
+//! The architecture leaves instruction timing free to depend on operands
+//! unless that bit is set, so the ladder sets it for its own duration
+//! (`ct::DataIndependentTiming`) on the aarch64 processors that
+//! have it. A Ryzen AI Max+ 395 and a Cortex-X925 separate none of the pairs.
 //!
 //! Unlike the rest of `crate::vt`, X25519 here is intended to be
 //! constant-time. It is exposed under `crate::vt` because the surrounding

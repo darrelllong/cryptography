@@ -37,9 +37,11 @@
 //!   additive, so any build that includes this crate wipes every rump value.
 //! - Wiping is best effort: copies, reallocations, registers and swap are not
 //!   all covered. It does not change the variable-time public-key algorithms.
-//! - `#![deny(unsafe_code)]` holds crate-wide. The only exception in a default
-//!   build is the audited volatile-write helper [`zeroize_slice`], which safe
-//!   Rust cannot express; the opt-in `arm-sha3` feature adds the
+//! - `#![deny(unsafe_code)]` holds crate-wide. The exceptions in a default
+//!   build are two audited sites in `ct`, neither of which safe Rust can
+//!   express: the volatile-write helper [`zeroize_slice`], and the guard that
+//!   sets `PSTATE.DIT` around the X25519 and X448 ladders on aarch64
+//!   processors with FEAT_DIT. The opt-in `arm-sha3` feature adds the
 //!   runtime-detected aarch64 FEAT_SHA3 Keccak path.
 
 #![deny(unsafe_code)]

@@ -389,9 +389,8 @@ RFC 7748's function is unchanged for every input, twist points included. The
 cswap variant and the scalar blinding weighed above address a property of the
 code, and the cause is not there.
 
-The library does not set the bit: doing so takes two instructions of inline
-assembly, and the library's only `unsafe` code is its volatile wipe. A process
-that needs X25519 or X448 to run in time independent of the scalar on an Apple
-M-series processor sets `PSTATE.DIT` on the thread before calling them.
-`hw.optional.arm.FEAT_DIT` reports the feature on macOS and the `dit` flag of
-`/proc/cpuinfo` on Linux; the Cortex-X925 has it and the Cortex-A76 does not.
+The X25519 and X448 ladders set the bit for their own duration on aarch64
+processors that report the feature and restore it on return
+(`ct::DataIndependentTiming`). `hw.optional.arm.FEAT_DIT` reports the feature
+on macOS and the `dit` flag of `/proc/cpuinfo` on Linux; the Cortex-X925 has
+it and the Cortex-A76 does not.
