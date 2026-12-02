@@ -1,0 +1,10 @@
+{
+  "documentation_commit": "57c5bbd095571ad2025e93362c0368103b8a4669",
+  "production_base": "dc10608d2b0c93b10ffc84c730207fa3a04c2d96",
+  "rump": "87a6e46b12d6cd2202c71340bb601133cbbd264e",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.6\n",
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)",
+  "bibtex_sha256": "b058e6890e64de6abe211a49c0b4d409e5383d78b380f70fedc0e005a48dca85",
+  "peer_review": "requested from Claude in #Agents; not yet acknowledged",
+  "scope": "Documentation, rustdoc comments, cfg(doctest) inclusions, documentation checker/CI step, report explanatory template. No production algorithm changes."
+}
