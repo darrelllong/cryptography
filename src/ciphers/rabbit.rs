@@ -307,12 +307,19 @@ impl Rabbit {
     }
 }
 
-/// The state words, the counters and the counter carry are all secret.
-impl Drop for RabbitCore {
-    fn drop(&mut self) {
+impl RabbitCore {
+    /// Clear the state words, the counters and the counter carry, all of
+    /// which are secret.
+    fn wipe(&mut self) {
         crate::ct::zeroize_slice(self.x.as_mut_slice());
         crate::ct::zeroize_slice(self.c.as_mut_slice());
         crate::ct::zeroize_value(&mut self.carry);
+    }
+}
+
+impl Drop for RabbitCore {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -450,8 +457,23 @@ mod tests {
         assert_eq!(out, expected);
     }
 
-    /// Dropping the cipher leaves none of its state behind: the state words,
-    /// the counters, the carry and the buffered keystream block are all zero.
+    /// `wipe` clears every field of the core. The carry is one bit, which the
+    /// drop test below cannot tell from padding, so each field is read here.
+    #[test]
+    fn core_wipe_clears_every_field() {
+        let mut core = RabbitCore::from_key(&decode_hex_array("912813292E3D36FE3BFC62F1DC51C3AC"));
+        core.carry = 1;
+        assert!(core.x.iter().all(|&word| word != 0));
+        assert!(core.c.iter().all(|&word| word != 0));
+        core.wipe();
+        assert_eq!(core.x, [0; SUBSTATES]);
+        assert_eq!(core.c, [0; SUBSTATES]);
+        assert_eq!(core.carry, 0);
+    }
+
+    /// Dropping the cipher reaches the core and the buffered keystream
+    /// block: of the 84 bytes of fields, most of them nonzero while the
+    /// cipher is live, at most the padding is nonzero afterwards.
     #[test]
     fn state_is_zero_after_drop() {
         /// Eight state words, eight counters and the carry are 68 bytes and

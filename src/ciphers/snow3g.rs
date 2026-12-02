@@ -332,17 +332,24 @@ struct Snow3gCore {
     r3: u32,
 }
 
-/// The LFSR stages, the FSM registers R1, R2 and R3 and the pending keystream
-/// bytes are all secret, so the core wipes itself: `Snow3g` and `Snow3gCt`
-/// need no `Drop` of their own.
-impl Drop for Snow3gCore {
-    fn drop(&mut self) {
+impl Snow3gCore {
+    /// Clear the LFSR stages, the FSM registers R1, R2 and R3 and the pending
+    /// keystream bytes, all of which are secret.
+    fn wipe(&mut self) {
         crate::ct::zeroize_slice(self.s.as_mut_slice());
         crate::ct::zeroize_slice(self.ks.as_mut_slice());
         crate::ct::zeroize_value(&mut self.ks_len);
         for register in [&mut self.r1, &mut self.r2, &mut self.r3] {
             crate::ct::zeroize_value(register);
         }
+    }
+}
+
+/// The core wipes itself, so `Snow3g` and `Snow3gCt` need no `Drop` of their
+/// own.
+impl Drop for Snow3gCore {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -447,6 +454,25 @@ mod tests {
     use super::*;
 
     crate::ciphers::word_stream::byte_stream_tests!(Snow3g, Snow3gCt);
+
+    /// `wipe` clears every field of the core. A register is four bytes at
+    /// most, which the drop test cannot always tell from the core's three
+    /// bytes of padding, so each field is read here.
+    #[test]
+    fn core_wipe_clears_every_field() {
+        let mut cipher = Snow3g::new(&[0xAB; 16], &[0xCD; 16]);
+        // Leave three bytes of a word pending.
+        cipher.fill(&mut [0u8; 5]);
+        let core = &mut cipher.core;
+        assert_ne!(core.ks_len, 0);
+        assert!([core.r1, core.r2, core.r3].iter().all(|&r| r != 0));
+        core.wipe();
+        assert_eq!(
+            (core.s, core.ks, core.ks_len),
+            ([0; LFSR_STAGES], [0; 4], 0)
+        );
+        assert_eq!((core.r1, core.r2, core.r3), (0, 0, 0));
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct TraceRow {

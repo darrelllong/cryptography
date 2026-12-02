@@ -744,7 +744,9 @@ mod tests {
     use crate::public_key::pkix::{
         pem_decode, AlgorithmIdentifier, OneAsymmetricKey, PRIVATE_KEY_LABEL,
     };
-    use crate::test_utils::{decode_hex, decode_hex_array, openssl3, ScratchFile};
+    use crate::test_utils::{
+        bytes_before_and_after_drop, decode_hex, decode_hex_array, openssl3, ScratchFile,
+    };
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
@@ -1234,10 +1236,24 @@ mod tests {
         assert!(!public.verify_message_bytes(b"tamper", &sig));
     }
 
-    /// `Drop` runs `wipe_secrets`, after which the seed, the clamped scalar in
-    /// both its forms and the nonce prefix are zero. The live key holds each.
+    /// Dropping a key runs `wipe_secrets`: the seed, the clamped scalar bytes
+    /// and the nonce prefix are each in the key's storage while it is live,
+    /// and none of them is there after the drop.
     #[test]
-    fn drop_wipes_every_secret_field() {
+    fn drop_leaves_no_secret_bytes_in_the_key() {
+        let (_, private) = Ed25519::from_seed([0x6d; 32]);
+        let secrets = [private.seed, private.scalar_bytes, private.prefix];
+        let (before, after) = bytes_before_and_after_drop(private);
+        for secret in secrets {
+            assert!(before.windows(32).any(|window| window == secret));
+            assert!(!after.windows(32).any(|window| window == secret));
+        }
+    }
+
+    /// `wipe_secrets` clears the seed, the clamped scalar in both its forms
+    /// and the nonce prefix. The live key holds each.
+    #[test]
+    fn wipe_secrets_clears_every_secret_field() {
         let (_, mut private) = Ed25519::from_seed([0x6d; 32]);
         assert_eq!(private.seed, [0x6d; 32]);
         assert_ne!(private.scalar_bytes, [0u8; 32]);

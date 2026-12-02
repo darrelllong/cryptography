@@ -191,17 +191,24 @@ struct ZucCore {
     r2: u32,
 }
 
-/// The LFSR cells, the registers R1 and R2 and the pending keystream bytes are
-/// all secret, so the core wipes itself: `Zuc128` and `Zuc128Ct` need no
-/// `Drop` of their own.
-impl Drop for ZucCore {
-    fn drop(&mut self) {
+impl ZucCore {
+    /// Clear the LFSR cells, the registers R1 and R2 and the pending
+    /// keystream bytes, all of which are secret.
+    fn wipe(&mut self) {
         crate::ct::zeroize_slice(self.s.as_mut_slice());
         crate::ct::zeroize_slice(self.ks.as_mut_slice());
         crate::ct::zeroize_value(&mut self.ks_len);
         for register in [&mut self.r1, &mut self.r2] {
             crate::ct::zeroize_value(register);
         }
+    }
+}
+
+/// The core wipes itself, so `Zuc128` and `Zuc128Ct` need no `Drop` of their
+/// own.
+impl Drop for ZucCore {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -419,6 +426,22 @@ mod tests {
     use super::*;
 
     crate::ciphers::word_stream::byte_stream_tests!(Zuc128, Zuc128Ct);
+
+    /// `wipe` clears every field of the core. A register is four bytes at
+    /// most, which the drop test cannot always tell from the core's three
+    /// bytes of padding, so each field is read here.
+    #[test]
+    fn core_wipe_clears_every_field() {
+        let mut cipher = Zuc128::new(&[0xAB; 16], &[0xCD; 16]);
+        // Leave three bytes of a word pending.
+        cipher.fill(&mut [0u8; 5]);
+        let core = &mut cipher.core;
+        assert_ne!(core.ks_len, 0);
+        assert!([core.r1, core.r2].iter().all(|&r| r != 0));
+        core.wipe();
+        assert_eq!((core.s, core.ks, core.ks_len), ([0; LFSR_CELLS], [0; 4], 0));
+        assert_eq!((core.r1, core.r2), (0, 0));
+    }
 
     #[test]
     fn ct_sboxes_match_tables() {

@@ -226,8 +226,9 @@ macro_rules! byte_stream_tests {
             }
         }
 
-        /// Dropping a cipher leaves none of its state behind: the LFSR, the
-        /// FSM registers and the pending keystream bytes are all zero.
+        /// Dropping a cipher reaches its core: most of the core's bytes are
+        /// nonzero while it is live, and at most the padding afterwards.
+        /// Each core's own test reads its fields one by one.
         #[test]
         fn state_is_zero_after_drop() {
             /// `ks` and `ks_len` are five bytes among 32-bit words, so the
