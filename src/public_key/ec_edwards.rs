@@ -970,7 +970,7 @@ impl TwistedEdwardsCurve {
     /// set bit between the length of `p` and the sign bit, since such a `y`
     /// exceeds `p`), for a `y` whose `x²` has no square root on this curve
     /// (step 3), and for `x = 0` with the sign bit set (step 4). The root
-    /// comes from `rump::mod_sqrt`, so every odd prime field decodes.
+    /// comes from `rump::modular::mod_sqrt`, so every odd prime field decodes.
     #[must_use]
     pub fn decode_point(&self, bytes: &[u8]) -> Option<EdwardsPoint> {
         if bytes.len() != self.coord_len {
