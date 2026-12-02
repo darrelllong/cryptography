@@ -18,7 +18,19 @@ use crate::zeroize_slice;
 use crate::Csprng;
 use rump::BigUint;
 
-// RFC 8017's `k`: the octet length of the RSA modulus `n`.
+/// The octet that ends the zero padding `PS` of a data block:
+/// `DB = lHash ‖ PS ‖ 0x01 ‖ M` in EME-OAEP (RFC 8017 §7.1.1 step 2c) and
+/// `DB = PS ‖ 0x01 ‖ salt` in EMSA-PSS (§9.1.1 step 8).
+const DB_SEPARATOR: u8 = 0x01;
+
+/// RFC 8017 §9.1.1 step 5: `M′` opens with eight zero octets.
+const PSS_M_PRIME_PADDING: [u8; 8] = [0; 8];
+
+/// RFC 8017 §9.1.1 step 12: the trailer field, the last octet of an EMSA-PSS
+/// encoded message.
+const PSS_TRAILER: u8 = 0xbc;
+
+/// RFC 8017's `k`: the length in octets of the RSA modulus `n`.
 fn modulus_len_bytes(modulus: &BigUint) -> usize {
     modulus.bits().div_ceil(8)
 }
@@ -37,37 +49,41 @@ fn mgf1<H: Digest>(seed: &[u8], out_len: usize) -> Option<Vec<u8>> {
         u32::try_from(last).ok()?;
     }
     let mut out = Vec::with_capacity(out_len);
-    for counter in 0..blocks {
-        let counter = u32::try_from(counter).ok()?;
-        let mut digest_input = Vec::with_capacity(seed.len() + 4);
-        digest_input.extend_from_slice(seed);
-        digest_input.extend_from_slice(&counter.to_be_bytes());
-        let mut block = H::digest(&digest_input);
-        let take = (out_len - out.len()).min(block.len());
+    let mut block = vec![0u8; h_len];
+    for counter in (0..=u32::MAX).take(blocks) {
+        // The seed is OAEP's secret randomness (or a PSS hash). It is
+        // absorbed where it lies: the hash state wipes itself, and the
+        // surplus mask octets left in `block` are wiped below.
+        let mut hash = H::new();
+        hash.update(seed);
+        hash.update(&counter.to_be_bytes());
+        hash.finalize_into(&mut block);
+        let take = (out_len - out.len()).min(h_len);
         out.extend_from_slice(&block[..take]);
-        // The seed is OAEP's secret randomness (or a PSS hash); neither the
-        // hash input nor the surplus mask bytes may linger.
-        zeroize_slice(digest_input.as_mut_slice());
-        zeroize_slice(block.as_mut_slice());
     }
+    zeroize_slice(block.as_mut_slice());
     Some(out)
 }
 
+/// `target ⊕ mask`, octet by octet, in place: how RFC 8017 applies an MGF1
+/// mask to a seed or a data block of the mask's length.
+fn xor_mask(target: &mut [u8], mask: &[u8]) {
+    for (byte, mask) in target.iter_mut().zip(mask) {
+        *byte ^= *mask;
+    }
+}
+
+/// RFC 8017 §4.1 I2OSP: the `len`-octet big-endian encoding of `value`, or
+/// `None` ("integer too large") when `value ≥ 256^len`. rump writes the
+/// octets straight into the returned buffer, so no second copy of a secret
+/// representative is left in freed memory.
 fn i2osp(value: &BigUint, len: usize) -> Option<Vec<u8>> {
-    // RFC 8017 Integer-to-Octet-String Primitive (I2OSP): fixed-width
-    // big-endian integer encoding.
-    let bytes = value.to_be_bytes();
-    if bytes.len() > len {
-        return None;
-    }
-    let mut out = vec![0u8; len];
-    out[len - bytes.len()..].copy_from_slice(&bytes);
-    Some(out)
+    (value.bits().div_ceil(8) <= len).then(|| value.to_be_bytes_padded(len))
 }
 
+/// RFC 8017 §4.2 OS2IP: the non-negative integer a big-endian octet string
+/// encodes.
 fn os2ip(bytes: &[u8]) -> BigUint {
-    // RFC 8017 Octet-String-to-Integer Primitive (OS2IP): big-endian octet
-    // string to non-negative integer.
     BigUint::from_be_bytes(bytes)
 }
 
@@ -83,11 +99,13 @@ fn ct_eq_u8_mask(a: u8, b: u8) -> u8 {
     low
 }
 
+/// `0xff` when `x != 0`, `0x00` otherwise.
 #[inline]
 fn ct_nonzero_u8_mask(x: u8) -> u8 {
     ct_eq_u8_mask(x, 0) ^ u8::MAX
 }
 
+/// The octet mask `0xff` or `0x00` widened to a `usize` of all ones or zero.
 #[inline]
 fn ct_mask_to_usize(mask: u8) -> usize {
     0usize.wrapping_sub(usize::from(mask >> 7))
@@ -117,26 +135,22 @@ impl<H: Digest> RsaOaep<H> {
 
         let l_hash = H::digest(label);
         let mut db = Vec::with_capacity(k - h_len - 1);
-        // RFC 8017: DB = lHash || PS || 0x01 || M, with PS sized so the full
-        // encoded message fits into `k` octets.
+        // §7.1.1 step 2c: DB = lHash ‖ PS ‖ 0x01 ‖ M, with PS sized so the
+        // full encoded message fits into `k` octets.
         db.extend_from_slice(&l_hash);
         db.resize(k - h_len - message.len() - 2, 0);
-        db.push(0x01);
+        db.push(DB_SEPARATOR);
         db.extend_from_slice(message);
 
         // OAEP cross-masks the two halves so neither the seed nor the data
         // block can be recovered independently.
         let mut db_mask = mgf1::<H>(seed, k - h_len - 1)?;
         let mut masked_db = db;
-        for (byte, mask) in masked_db.iter_mut().zip(db_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(&mut masked_db, &db_mask);
 
         let mut seed_mask = mgf1::<H>(&masked_db, h_len)?;
         let mut masked_seed = seed.to_vec();
-        for (byte, mask) in masked_seed.iter_mut().zip(seed_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(&mut masked_seed, &seed_mask);
 
         let mut encoded = Vec::with_capacity(k);
         // RFC 8017 requires a leading zero octet so the encoded message is
@@ -162,11 +176,10 @@ impl<H: Digest> RsaOaep<H> {
         i2osp(&ciphertext, k)
     }
 
-    /// Encrypt one message using `RSAES-OAEP` with a caller-supplied CSPRNG.
+    /// Encrypt one message using `RSAES-OAEP` with a seed drawn from `rng`.
     ///
-    /// The deterministic `encrypt(..., seed)` entry point remains useful for
-    /// KATs and differential testing; this helper is the ergonomic path for
-    /// normal use.
+    /// [`Self::encrypt`] takes the seed from the caller, for known-answer and
+    /// differential tests; this is the entry point for ordinary use.
     #[must_use]
     pub fn encrypt_rng<R: Csprng>(
         public: &RsaPublicKey,
@@ -231,7 +244,7 @@ impl<H: Digest> RsaOaep<H> {
 
     /// RFC 8017 §7.1.2 step 3, EME-OAEP decoding of the recovered integer,
     /// shared by the blinded and unblinded decrypt paths. Step 3g's three
-    /// conditions — no `0x01` separator, `lHash′ ≠ lHash`, `Y ≠ 0` — are
+    /// conditions (no `0x01` separator, `lHash′ ≠ lHash`, `Y ≠ 0`) are
     /// folded into one mask over a full scan of `DB`, so that, as the note
     /// under step 3g requires, which of them failed is not distinguishable
     /// by timing (Manger's attack).
@@ -248,16 +261,12 @@ impl<H: Digest> RsaOaep<H> {
         // Steps 3c–3d.
         let mut seed_mask = mgf1::<H>(masked_db, h_len)?;
         let mut seed = masked_seed.to_vec();
-        for (byte, mask) in seed.iter_mut().zip(seed_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(&mut seed, &seed_mask);
 
         // Steps 3e–3f.
         let mut db_mask = mgf1::<H>(&seed, k - h_len - 1)?;
         let mut db = masked_db.to_vec();
-        for (byte, mask) in db.iter_mut().zip(db_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(&mut db, &db_mask);
         // Only the recovered message leaves this function; the encoded
         // message, seed, masks and data block are wiped on every path.
         zeroize_slice(encoded.as_mut_slice());
@@ -273,7 +282,7 @@ impl<H: Digest> RsaOaep<H> {
         let mut msg_idx = 0usize;
         for (idx, &byte) in db[h_len..].iter().enumerate() {
             let is_zero = ct_eq_u8_mask(byte, 0);
-            let is_one = ct_eq_u8_mask(byte, 0x01);
+            let is_one = ct_eq_u8_mask(byte, DB_SEPARATOR);
             let before_separator = saw_separator ^ u8::MAX;
             bad_padding |= before_separator & (is_zero ^ u8::MAX) & (is_one ^ u8::MAX);
 
@@ -319,22 +328,15 @@ impl<H: Digest> RsaPss<H> {
             return None;
         }
 
-        let m_hash = H::digest(message);
-        // RFC 8017 §9.1.1 step 5 prefixes eight zero octets before hashing the
-        // message hash and salt into `H`.
-        let mut m_prime = vec![0u8; 8];
-        m_prime.extend_from_slice(&m_hash);
-        m_prime.extend_from_slice(salt);
-        let h = H::digest(&m_prime);
+        let h = Self::salted_hash(&H::digest(message), salt);
 
+        // Steps 7–8: DB = PS ‖ 0x01 ‖ salt.
         let mut db = vec![0u8; em_len - salt.len() - h_len - 2];
-        db.push(0x01);
+        db.push(DB_SEPARATOR);
         db.extend_from_slice(salt);
 
         let db_mask = mgf1::<H>(&h, em_len - h_len - 1)?;
-        for (byte, mask) in db.iter_mut().zip(db_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(&mut db, &db_mask);
 
         let unused_bits = (8 * em_len) - em_bits;
         if unused_bits != 0 {
@@ -343,11 +345,21 @@ impl<H: Digest> RsaPss<H> {
 
         let mut encoded = db;
         encoded.extend_from_slice(&h);
-        // RFC 8017 §9.1.1 ends the encoded message with the fixed trailer
-        // field 0xbc.
-        encoded.push(0xbc);
+        encoded.push(PSS_TRAILER);
 
         Some(os2ip(&encoded))
+    }
+
+    /// RFC 8017 §9.1.1 steps 5–6 and §9.1.2 steps 12–13: `H = Hash(M′)` with
+    /// `M′ = (0x)00 00 00 00 00 00 00 00 ‖ mHash ‖ salt`.
+    fn salted_hash(m_hash: &[u8], salt: &[u8]) -> Vec<u8> {
+        let mut hash = H::new();
+        hash.update(&PSS_M_PRIME_PADDING);
+        hash.update(m_hash);
+        hash.update(salt);
+        let mut h = vec![0u8; H::OUTPUT_LEN];
+        hash.finalize_into(&mut h);
+        h
     }
 
     /// Sign one message using `RSASSA-PSS` with the given salt; its length
@@ -370,9 +382,9 @@ impl<H: Digest> RsaPss<H> {
     ///
     /// `salt_len` is the scheme's `sLen`; `H::OUTPUT_LEN` is the usual
     /// choice (RFC 8017 §8.1 and RFC 4055 §3.1 recommend `sLen = hLen`), and
-    /// the verifier must be given the same value. The deterministic
-    /// `sign(..., salt)` variant remains for fixed-vector testing; this is
-    /// the production signing path (fresh salt + blinding).
+    /// the verifier must be given the same value. [`Self::sign`] takes the
+    /// salt from the caller, for fixed vectors; this is the production
+    /// signing path, with a fresh salt and a blinded private operation.
     #[must_use]
     pub fn sign_rng<R: Csprng>(
         private: &RsaPrivateKey,
@@ -392,11 +404,11 @@ impl<H: Digest> RsaPss<H> {
     /// Verify one `RSASSA-PSS` signature made with a salt of `salt_len`
     /// octets (RFC 8017 §8.1.2, with EMSA-PSS-VERIFY of §9.1.2).
     ///
-    /// Every check of §9.1.2 is applied — the `0xbc` trailer (step 4), the
+    /// Every check of §9.1.2 is applied: the `0xbc` trailer (step 4), the
     /// zero high bits of `maskedDB` (step 6), the `emLen − hLen − sLen − 2`
     /// zero octets and the `0x01` separator (step 10), and `H = H′`
-    /// (step 14) — and they are accumulated into one mask over the whole
-    /// encoded message rather than reported one at a time.
+    /// (step 14). They are accumulated into one mask over the whole encoded
+    /// message rather than reported one at a time.
     #[must_use]
     pub fn verify(
         public: &RsaPublicKey,
@@ -420,13 +432,15 @@ impl<H: Digest> RsaPss<H> {
             return false;
         }
         let encoded_int = public.encrypt_raw(&signature_int);
-        // Always `Some`: raw RSA encryption returns a value in `[0, n)`, and
-        // the modulus is chosen so that the encoded message fits into `em_len`.
+        // §8.1.2 step 2c: "If I2OSP outputs 'integer too large', output
+        // 'invalid signature'". That can happen only when `modBits − 1` is a
+        // multiple of eight, where `emLen = k − 1` and a representative below
+        // `n` may still need `k` octets.
         let Some(mut encoded) = i2osp(&encoded_int, em_len) else {
             return false;
         };
-        // Step 4.
-        let mut bad_padding = ct_eq_u8_mask(encoded.last().copied().unwrap_or(0), 0xbc) ^ u8::MAX;
+        // Step 4. `emLen ≥ hLen + sLen + 2`, so the last octet exists.
+        let mut bad_padding = ct_eq_u8_mask(encoded[em_len - 1], PSS_TRAILER) ^ u8::MAX;
 
         // Step 5.
         let h_index = em_len - h_len - 1;
@@ -443,9 +457,7 @@ impl<H: Digest> RsaPss<H> {
         let Some(db_mask) = mgf1::<H>(&h, h_index) else {
             return false;
         };
-        for (byte, mask) in masked_db.iter_mut().zip(db_mask.iter()) {
-            *byte ^= *mask;
-        }
+        xor_mask(masked_db, &db_mask);
         if unused_bits != 0 {
             masked_db[0] &= 0xff_u8 >> unused_bits;
         }
@@ -459,16 +471,12 @@ impl<H: Digest> RsaPss<H> {
         for &byte in &db[..separator] {
             bad_padding |= ct_nonzero_u8_mask(byte);
         }
-        bad_padding |= ct_eq_u8_mask(db[separator], 0x01) ^ u8::MAX;
+        bad_padding |= ct_eq_u8_mask(db[separator], DB_SEPARATOR) ^ u8::MAX;
         // Step 11.
         let salt = &db[separator + 1..];
 
         // Steps 12–14.
-        let m_hash = H::digest(message);
-        let mut m_prime = vec![0u8; 8];
-        m_prime.extend_from_slice(&m_hash);
-        m_prime.extend_from_slice(salt);
-        let expected_h = H::digest(&m_prime);
+        let expected_h = Self::salted_hash(&H::digest(message), salt);
         bad_padding |= crate::ct::constant_time_eq_mask(&h, &expected_h) ^ u8::MAX;
         bad_padding == 0
     }
@@ -485,9 +493,11 @@ mod tests {
 
     /// Not a published vector. p = 2^184 + 27 is the smallest prime above
     /// 2^184 and q = 2^184 + 277 is another prime just above it, chosen so the
-    /// modulus is wide enough for OAEP and PSS encodings. The tests that use
-    /// this key check round trips and the RFC 8017 encoding rules, not known
-    /// answers.
+    /// modulus is wide enough for OAEP and PSS encodings. `n` is just above
+    /// 2^368, so `modBits = 369`, `k = 47` and `emLen = 46`: the case RFC 8017
+    /// §8.1.2 step 2c notes, where `emLen` is one less than `k`. The tests
+    /// that use this key check round trips and the RFC 8017 encoding rules,
+    /// not known answers.
     fn large_reference_key() -> (RsaPublicKey, RsaPrivateKey) {
         let p = BigUint::from_be_bytes(&[
             0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -498,6 +508,20 @@ mod tests {
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x15,
         ]);
         Rsa::from_primes(&p, &q).expect("valid larger RSA key")
+    }
+
+    /// RFC 8017 §4.1: I2OSP writes exactly `xLen` octets, most significant
+    /// first, and reports "integer too large" for `x ≥ 256^xLen`.
+    #[test]
+    fn i2osp_pads_to_the_requested_length_and_refuses_an_integer_too_large() {
+        let x = BigUint::from_u64(0x0102);
+        assert_eq!(i2osp(&x, 2), Some(vec![0x01, 0x02]));
+        assert_eq!(i2osp(&x, 4), Some(vec![0x00, 0x00, 0x01, 0x02]));
+        assert_eq!(i2osp(&x, 1), None);
+        assert_eq!(i2osp(&BigUint::from_u64(255), 1), Some(vec![0xff]));
+        assert_eq!(i2osp(&BigUint::from_u64(256), 1), None);
+        assert_eq!(i2osp(&BigUint::zero(), 3), Some(vec![0x00; 3]));
+        assert_eq!(os2ip(&[0x00, 0x00, 0x01, 0x02]), x);
     }
 
     #[test]
@@ -568,7 +592,7 @@ mod tests {
     }
 
     /// §9.1.1 step 3 and §9.1.2 step 3: `emLen ≥ hLen + sLen + 2`. The
-    /// 368-bit key has `emLen = 46` and SHA-1 `hLen = 20`, so `sLen ≤ 24`.
+    /// 369-bit key has `emLen = 46` and SHA-1 `hLen = 20`, so `sLen ≤ 24`.
     #[test]
     fn pss_rejects_bad_lengths() {
         let (public, private) = large_reference_key();
@@ -577,6 +601,33 @@ mod tests {
         assert!(RsaPss::<Sha1>::verify(&public, b"abc", &signature, 24));
         assert!(!RsaPss::<Sha1>::verify(&public, b"abc", &signature, 25));
         assert!(!RsaPss::<Sha1>::verify(&public, b"abc", &[0u8; 3], 20));
+    }
+
+    /// RFC 8017 §8.1.2 step 2c: the message representative is converted
+    /// with `I2OSP(m, emLen)`, and "integer too large" there is an invalid
+    /// signature. Under the 369-bit key `emLen = k − 1 = 46`, so the
+    /// representative `m = 2^368 + 0xbc`, which is below `n` and ends in the
+    /// trailer octet, needs 47 octets; its signature `m^d mod n` passes the
+    /// range check of step 2b and is refused at step 2c.
+    #[test]
+    fn pss_verify_rejects_a_representative_too_large_for_em_len() {
+        let (public, private) = large_reference_key();
+        assert_eq!(public.modulus().bits(), 369);
+        let k = 47;
+        let em_len = 46;
+        let mut representative = BigUint::from_u64(0xbc);
+        representative.set_bit(8 * em_len);
+        assert!(&representative < public.modulus());
+        assert_eq!(i2osp(&representative, em_len), None);
+
+        let signature = i2osp(&private.decrypt_raw(&representative), k).expect("fits in k octets");
+        assert_eq!(public.encrypt_raw(&os2ip(&signature)), representative);
+        for salt_len in [0, 20, 24] {
+            assert!(
+                !RsaPss::<Sha1>::verify(&public, b"abc", &signature, salt_len),
+                "sLen = {salt_len}"
+            );
+        }
     }
 
     /// RFC 8017 B.2.1 step 1: `maskLen > 2^32 · hLen` is "mask too long".
@@ -673,10 +724,10 @@ mod tests {
 
     /// RFC 8017 §7.1.2 step 3g, through the public API on a key whose
     /// modulus is a whole number of octets (384 bits, so `k = 48` and a
-    /// nonzero `Y` still leaves `EM < n`): each of the three conditions —
-    /// `Y ≠ 0`, `lHash′ ≠ lHash`, no `0x01` separator (a nonzero octet in PS
-    /// counts) — is a decryption error on both the unblinded and the blinded
-    /// path, and the untampered control decrypts.
+    /// nonzero `Y` still leaves `EM < n`): each of the three conditions
+    /// (`Y ≠ 0`, `lHash′ ≠ lHash`, no `0x01` separator, for which a nonzero
+    /// octet in PS counts) is a decryption error on both the unblinded and
+    /// the blinded path, and the untampered control decrypts.
     #[test]
     fn oaep_decrypt_rejects_each_step_3g_condition() {
         let (public, private) = full_width_key();
