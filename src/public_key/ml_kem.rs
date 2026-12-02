@@ -774,8 +774,8 @@ impl MlKemCiphertext {
 }
 
 impl MlKemSharedSecret {
-    /// Return the 32-byte shared secret. This is keying material — feed it
-    /// to a KDF or cipher and avoid persisting it; the containing struct
+    /// Return the 32-byte shared secret. This is keying material: feed it
+    /// to a KDF or cipher and avoid persisting it. The containing struct
     /// zeroizes itself on drop, but the returned copy is the caller's to
     /// scrub.
     #[must_use]
@@ -845,11 +845,10 @@ impl MlKem {
     /// FIPS 203 §7.1 step 4 gives it and on the two values this function
     /// returns: encapsulate to the public key under a 32-byte message from
     /// `rng`, decapsulate with the private key, and compare the two shared
-    /// keys. `rng` therefore supplies 96
-    /// bytes per call. `None` means the generated pair failed that test,
-    /// which a correct implementation on working hardware never produces; a
-    /// caller that sees it should treat the module as faulty rather than
-    /// retry.
+    /// keys. `rng` therefore supplies 96 bytes per call. `None` means the
+    /// generated pair failed that test, which a correct implementation on
+    /// working hardware never produces; a caller that sees it should treat
+    /// the module as faulty rather than retry.
     #[must_use]
     pub fn keygen<R: Csprng>(
         params: MlKemParameterSet,
@@ -982,9 +981,7 @@ impl fmt::Debug for MlKemPrivateKey {
 
 impl Drop for MlKemPrivateKey {
     fn drop(&mut self) {
-        // WHAT: wipe the packed secret-key buffer on drop.
-        // WHY: ML-KEM private keys are stored as raw bytes and should not stay
-        // resident after the owner goes out of scope.
+        // `bytes` is dk itself, and a retained seed regenerates it.
         crate::ct::zeroize_slice(self.bytes.as_mut_slice());
         if let Some(seed) = self.seed.as_mut() {
             crate::ct::zeroize_slice(seed.as_mut_slice());
@@ -1042,8 +1039,8 @@ fn hash_j(data: &[u8]) -> [u8; SS_BYTES] {
 //   Word sizes: x·m < 2^25 · 2^14 = 2^39 fits a u64; Q̃·q ≤ x < 2^25 fits a
 //   u32, and the subtraction cannot underflow.
 //
-//   Why s = 25: it is the least power of two above the largest value any
-//   caller reduces, 2(q − 1)^2 = 22 151 168 — BaseCaseMultiply's
+//   Why s = 25: 2^25 is the least power of two above the largest value any
+//   caller reduces, 2(q − 1)^2 = 22 151 168, the bound on BaseCaseMultiply's
 //   a0·b0 + (a1·b1 mod q)·γ and a0·b1 + a1·b0 with every operand in [0, q).
 //   Debug builds assert the precondition at every call (so every KAT exercises
 //   it), and `barrett_reduction_is_exact_on_its_whole_domain` checks both
@@ -1279,9 +1276,9 @@ fn byte_decode(d: usize, bytes: &[u8]) -> ZqArray {
 /// grows with `s`. The largest dividend here is `(q − 1)·2^11 + 1664 =
 /// 6 817 408`; `s = 33` is the smallest shift whose `m = 2 580 335` is exact
 /// for every integer `x < 13 788 717`, which covers all `d` at once, and the
-/// product stays below 2^44. Both facts were established by exhaustive
-/// search, and `compress_rounding_matches_division_for_every_input` re-checks
-/// the pair against the rounding division for every `v` and every `d`.
+/// product stays below 2^44. Both facts come from an exhaustive search, and
+/// `compress_rounding_matches_division_for_every_input` checks the pair
+/// against the rounding division for every `v` and every `d`.
 fn compress_rounding(v: u32, d: usize) -> u32 {
     const DIV_Q_MUL: u64 = 2_580_335;
     const DIV_Q_SHIFT: u32 = 33;
@@ -1995,18 +1992,18 @@ mod tests {
 
     #[test]
     fn ml_kem_512_acvp_keygen_encaps_and_implicit_rejection_decaps() {
-        // Source: NIST ACVP-Server ML-KEM keyGen and encapDecap FIPS203 files
-        // at RELEASE/v1.1.0.40: keyGen tgId 1 tcId 1, encapsulation tgId 1
+        // NIST ACVP-Server ML-KEM keyGen and encapDecap FIPS203 files at
+        // RELEASE/v1.1.0.40: keyGen tgId 1 tcId 1, encapsulation tgId 1
         // tcId 1, and decapsulation tgId 4 tcId 76 (the file header gives the
         // commit).
         //
-        // What this pins: ML-KEM-512 keyGen (ek only), one honest
-        // encapsulation (c and K), and one decapsulation whose ciphertext does
-        // NOT re-encrypt to itself, so the expected K is the implicit-rejection
-        // value J(z || c) — asserted below. The successful-decapsulation path
-        // and the other parameter sets are pinned by the reference KATs in
-        // `ml_kem_*_matches_reference_kat_for_every_parameter_set` and by the
-        // current ACVP release in `ml_kem_*_nist_acvp_*`.
+        // The cases pin ML-KEM-512 key generation (ek only), one honest
+        // encapsulation (c and K), and one decapsulation whose ciphertext
+        // does not re-encrypt to itself, so that the expected K is the
+        // implicit-rejection value J(z || c), which the last assertion
+        // checks. Successful decapsulation and the other parameter sets are
+        // pinned by the reference known answers (`ml_kem_*_reference_kat_*`)
+        // and by a later ACVP release (`ml_kem_*_nist_acvp_*`).
         let vectors = parse_vector_map(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/vectors/ml_kem_fips203_subset.txt"

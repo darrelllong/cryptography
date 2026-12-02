@@ -997,8 +997,8 @@ fn pke_decrypt(p: Profile, y: &[u64], ciphertext: &[u8]) -> SecretVec<u8> {
 // HQC-KEM (§3.7)
 // ===========================================================================
 
-/// The XOF of lines 3–5 of HQC-KEM.Keygen and HQC-KEM.Decaps: SHAKE256 of
-/// seed_KEM ‖ k/8, read first as seed_PKE and then as σ.
+/// The XOF of HQC-KEM.Keygen (lines 3–5) and HQC-KEM.Decaps (lines 2–4 and
+/// 6): SHAKE256 of seed_KEM ‖ k/8, read first as seed_PKE and then as σ.
 fn kem_xof(p: Profile, seed_kem: &[u8]) -> Shake256 {
     let mut xof = Shake256::new();
     xof.update(seed_kem);

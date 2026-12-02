@@ -144,15 +144,16 @@ use crate::public_key::pkix::{
 };
 use crate::Csprng;
 
-/// n = 256, the number of coefficients of a polynomial in R and R_q (§2.3).
 /// Bits in a byte, the width every packing here fills.
 const BYTE_BITS: u32 = 8;
 
 /// CoeffFromHalfByte (FIPS 204 Algorithm 15) rejects a half-byte at or above
-/// `5⌈(2η + 1)/5⌉` for η = 2, and at or above `2η + 1` for η = 4.
+/// 15 for η = 2 (line 1), so that each residue modulo 2η + 1 = 5 has three of
+/// the fifteen values kept, and at or above 2η + 1 = 9 for η = 4 (line 3).
 const ETA2_REJECT_BOUND: i32 = 15;
 const ETA4_REJECT_BOUND: i32 = 9;
 
+/// n = 256, the number of coefficients of a polynomial in R and R_q (§2.3).
 const N: usize = 256;
 /// Algorithms 2 and 3 refuse context strings longer than 255 bytes.
 const MAX_CONTEXT_BYTES: usize = u8::MAX as usize;
@@ -193,7 +194,9 @@ const T0_A: u32 = (1 << (D - 1)) - 1;
 const T0_B: u32 = 1 << (D - 1);
 /// One BitPack'd t0 polynomial: 32·bitlen(a + b) = 32·d bytes.
 const T0_PACKED_BYTES: usize = 32 * bitlen(T0_A + T0_B) as usize;
-/// Longest BitPack'd z polynomial, 32·(1 + bitlen(γ1 − 1)), over Table 1.
+/// Longest BitPack'd z polynomial, 32·(1 + bitlen(γ1 − 1)), over Table 1:
+/// 32·20 bytes for γ1 = 2^19. `Profile::from_table_1` checks that no
+/// parameter set exceeds it.
 const MAX_Z_PACKED_BYTES: usize = 32 * 20;
 /// Longest w1Encode output, 32·k·bitlen((q − 1)/(2γ2) − 1), over Table 1:
 /// ML-DSA-87's 32·8·bitlen(15) = 1024 bytes (ML-DSA-44 and -65 both encode
@@ -569,7 +572,7 @@ struct CachedPublicKey {
     a_hat: MatrixNtt,
 }
 
-/// Signing state that depends only on the private key (Algorithm 7, lines 1-5).
+/// Signing state that depends only on the private key (Algorithm 7, lines 1–5).
 struct CachedPrivateKey {
     tr: [u8; TR_BYTES],
     key: [u8; SEED_BYTES],
@@ -792,7 +795,7 @@ impl MlDsaPublicKey {
 }
 
 impl MlDsaPrivateKey {
-    /// Algorithm 7, lines 1-5 (skDecode, the NTTs of s1, s2 and t0, and
+    /// Algorithm 7, lines 1–5 (skDecode, the NTTs of s1, s2 and t0, and
     /// ExpandA), built on the first call and kept for every later signature
     /// under this key; the values are deterministic in the key, and Â may be
     /// stored (§3.6.3, case 2). `None` for a key with s1 or s2 outside
@@ -1169,7 +1172,7 @@ impl MlDsa {
         randomness: &[u8; RND_BYTES],
         context: &[u8],
     ) -> Option<MlDsaSignature> {
-        // Algorithm 2, lines 1-3.
+        // Algorithm 2, lines 1–3.
         if context.len() > MAX_CONTEXT_BYTES {
             return None;
         }
@@ -1194,7 +1197,8 @@ impl MlDsa {
     /// supplied by the caller instead of drawn from an RNG: the output is a
     /// deterministic function of `(private_key, message, rnd)`, which is what
     /// known-answer tests need, but it is the standard's *deterministic
-    /// variant* only when `rnd` is all zeros — see [`Self::sign_deterministic`].
+    /// variant* only when `rnd` is all zeros, as [`Self::sign_deterministic`]
+    /// sets it.
     #[must_use]
     pub fn sign_with_randomness(
         private_key: &MlDsaPrivateKey,
@@ -1253,7 +1257,7 @@ impl MlDsa {
         signature: &MlDsaSignature,
         context: &[u8],
     ) -> Option<bool> {
-        // Algorithm 3, lines 1-3.
+        // Algorithm 3, lines 1–3.
         if context.len() > MAX_CONTEXT_BYTES {
             return None;
         }
@@ -1355,7 +1359,7 @@ fn keygen_internal(p: Profile, xi: &[u8; SEED_BYTES]) -> (Vec<u8>, Vec<u8>) {
         (*t1_j, *t0_j) = power2_round(t_j);
     }
 
-    // Lines 8-10.
+    // Lines 8–10.
     let pk = pk_encode(p, &rho, &t1);
     let mut tr = [0u8; TR_BYTES];
     hash_h(&[&pk], &mut tr);
@@ -1399,7 +1403,7 @@ const SIGN_ATTEMPT_LIMIT: usize = 814;
 
 /// ML-DSA.Sign_internal (Algorithm 7) on M′ = `m_prime[0]` ‖ `m_prime[1]`,
 /// returning σ together with its decoded components, or ⊥ once
-/// `attempt_limit` attempts have all been rejected. Lines 1-5 arrive
+/// `attempt_limit` attempts have all been rejected. Lines 1–5 arrive
 /// precomputed in `key`.
 fn sign_internal(
     p: Profile,
@@ -1415,7 +1419,7 @@ fn sign_internal(
     let mut rho_double_prime = [0u8; CRH_BYTES];
     hash_h(&[&key.key, rnd, &mu], &mut rho_double_prime);
 
-    // Lines 8-32, with κ = attempt·ℓ (line 31). Each attempt wipes its
+    // Lines 8–32, with κ = attempt·ℓ (line 31). Each attempt wipes its
     // scratch on exit, whether it was accepted or rejected.
     let mut scratch = SigningScratch::new(p);
     let decoded = (0..attempt_limit).find_map(|attempt| {
@@ -1494,7 +1498,7 @@ impl Drop for WipeOnDrop<'_> {
 }
 
 /// One round of the FIPS 204 signing rejection loop (Algorithm 7, lines
-/// 11-30) for counter κ: computes the commitment, challenge, response `z`, and
+/// 11–30) for counter κ: computes the commitment, challenge, response `z`, and
 /// hint, and returns the decoded signature if every bound holds. Returns
 /// `None` if the candidate must be rejected. Secret-derived intermediates
 /// (`y`, `NTT(y)`, `w`, `w1`, `c~`, `c`, `c·s1`, `z`, `w − c·s2`, `c·t0`, `h`)
@@ -1523,7 +1527,7 @@ fn sign_attempt(
     let w1_tilde = &mut s.w1_tilde[..p.w1_encoded_len()];
     w1_encode(p, &s.w1, w1_tilde);
     hash_h(&[mu, w1_tilde], &mut s.c_tilde[..p.ctilde_bytes]);
-    // Lines 16-17: c ← SampleInBall(c̃), ĉ ← NTT(c).
+    // Lines 16–17: c ← SampleInBall(c̃), ĉ ← NTT(c).
     sample_in_ball(p, &s.c_tilde[..p.ctilde_bytes], &mut s.c);
     for (c_hat_j, &c_j) in s.c_hat.iter_mut().zip(s.c.iter()) {
         *c_hat_j = to_mod_q(c_j);
@@ -1566,7 +1570,7 @@ fn sign_attempt(
         *h_j = make_hint(p, sub_mod_q(0, ct0_j), add_mod_q(d_j, ct0_j));
     }
 
-    // Lines 23 and 28. Algorithm 7 skips lines 25-28 once line 23 rejects;
+    // Lines 23 and 28. Algorithm 7 skips lines 25–28 once line 23 rejects;
     // computing them regardless reaches the same verdict, and every attempt
     // then does the same work, so timing shows that an attempt was rejected
     // but not which test rejected it.
@@ -1623,7 +1627,7 @@ fn response_within_bound(p: Profile, z: &PolyVec) -> bool {
 }
 
 /// ML-DSA.Verify_internal (Algorithm 8) on M′ = `m_prime[0]` ‖ `m_prime[1]`.
-/// Lines 1, 5 and 6 arrive precomputed in `key`; lines 2-4 ran when the
+/// Lines 1, 5 and 6 arrive precomputed in `key`; lines 2–4 ran when the
 /// signature was parsed. The intermediates are functions of the message,
 /// signature and public key, which some applications keep confidential, and
 /// §3.6.3 has each destroyed as soon as it is no longer needed.
@@ -2085,7 +2089,7 @@ impl<'a> BitStringReader<'a> {
 /// CoeffFromThreeBytes (Algorithm 14). Only the public seed ρ reaches it.
 #[inline(always)]
 fn coeff_from_three_bytes(b0: u8, b1: u8, b2: u8) -> Option<i32> {
-    // Lines 1-4 clear the top bit of b2; line 5 forms 2^16·b2′ + 2^8·b1 + b0.
+    // Lines 1–4 clear the top bit of b2; line 5 forms 2^16·b2′ + 2^8·b1 + b0.
     let z = (i32::from(b2 & 0x7f) << 16) | (i32::from(b1) << 8) | i32::from(b0);
     (z < Q).then_some(z)
 }
@@ -2428,14 +2432,14 @@ fn g_stream(rho: &[u8]) -> XofBytes<Shake128, { Shake128::BLOCK_LEN }> {
 /// SampleInBall (Algorithm 29): c ∈ B_τ from the seed ρ = c̃.
 ///
 /// While signing, c̃ is derived from the secret w, and the challenge of a
-/// rejected iteration must stay hidden. Lines 11-12 therefore never index
+/// rejected iteration must stay hidden. Lines 11–12 therefore never index
 /// memory by j: every position below i is visited and updated through a mask.
-/// The loop of lines 8-10 does branch, but only to discard bytes above i,
+/// The loop of lines 8–10 does branch, but only to discard bytes above i,
 /// which carries no information about the j finally accepted.
 fn sample_in_ball(p: Profile, rho: &[u8], c: &mut Poly) {
     c.fill(0);
     let mut stream = h_stream(rho);
-    // Lines 4-5: s is the first eight bytes; bit i of h = BytesToBits(s) is
+    // Lines 4–5: s is the first eight bytes; bit i of h = BytesToBits(s) is
     // bit i of s read as a little-endian integer.
     let mut s = [0u8; 8];
     for s_i in s.iter_mut() {
@@ -2855,7 +2859,7 @@ mod tests {
                 };
                 let reason = vectors[format!("{prefix}_{case}_REASON").as_str()];
                 // A modified hint may already be sigDecode's ⊥ (Algorithm 8,
-                // lines 2-4), which the parser reports; that is a refusal too.
+                // lines 2–4), which the parser reports; that is a refusal too.
                 let verdict = MlDsaSignature::from_wire_bytes(params, &sigma).is_some_and(|sig| {
                     MlDsa::verify_with_context(&pk, &msg, &sig, &ctx) == Some(true)
                 });
@@ -2991,7 +2995,7 @@ mod tests {
                         let mut bad = good.clone();
                         bad[offset] ^= bit;
                         // A flip that breaks the hint encoding is refused by
-                        // the parser (Algorithm 8, lines 2-4); every other one
+                        // the parser (Algorithm 8, lines 2–4); every other one
                         // must be refused by verification.
                         let refused = match MlDsaSignature::from_wire_bytes(params, &bad) {
                             None => true,

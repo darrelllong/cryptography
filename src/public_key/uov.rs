@@ -60,7 +60,7 @@
 //! signature's entries, and skips the coefficients of monomials whose product
 //! is zero. `scripts/ct_codegen.sh` lists every conditional branch the
 //! compiler emits for signing (`uov-sign-gf16` and `uov-sign-gf256`) on
-//! three targets, and its budget files record what each turned out to test.
+//! three targets, and its budget files record what each one tests.
 //!
 //! # ExpandP
 //!
