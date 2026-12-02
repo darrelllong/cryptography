@@ -464,6 +464,22 @@ impl MlDsaParameterSet {
         }
     }
 
+    /// This crate's self-describing framing of `wire`, an encoding under this
+    /// parameter set: the one-byte tag `id`, then `wire`.
+    fn key_blob(self, wire: &[u8]) -> Vec<u8> {
+        let mut blob = Vec::with_capacity(1 + wire.len());
+        blob.push(self.id());
+        blob.extend_from_slice(wire);
+        blob
+    }
+
+    /// The parameter set a key blob's tag names, and the encoding after the
+    /// tag; `None` for an empty blob or an unknown tag.
+    fn split_key_blob(blob: &[u8]) -> Option<(Self, &[u8])> {
+        let (&id, wire) = blob.split_first()?;
+        Some((Self::from_id(id)?, wire))
+    }
+
     /// The RFC 9881 §2 identifier of this parameter set.
     const fn algorithm(self) -> &'static ObjectIdentifier {
         match self {
@@ -481,34 +497,22 @@ impl MlDsaParameterSet {
             .find(|params| algorithm.matches(params.algorithm(), None))
     }
 
-    /// Public-key byte length.
+    /// Public-key byte length (FIPS 204 Table 2).
     #[must_use]
     pub const fn public_key_len(self) -> usize {
-        match self {
-            Self::MlDsa44 => 1312,
-            Self::MlDsa65 => 1952,
-            Self::MlDsa87 => 2592,
-        }
+        self.profile().public_key_len()
     }
 
-    /// Secret-key byte length.
+    /// Secret-key byte length (FIPS 204 Table 2).
     #[must_use]
     pub const fn private_key_len(self) -> usize {
-        match self {
-            Self::MlDsa44 => 2560,
-            Self::MlDsa65 => 4032,
-            Self::MlDsa87 => 4896,
-        }
+        self.profile().private_key_len()
     }
 
-    /// Signature byte length.
+    /// Signature byte length (FIPS 204 Table 2).
     #[must_use]
     pub const fn signature_len(self) -> usize {
-        match self {
-            Self::MlDsa44 => 2420,
-            Self::MlDsa65 => 3309,
-            Self::MlDsa87 => 4627,
-        }
+        self.profile().signature_len()
     }
 }
 
@@ -754,10 +758,7 @@ impl MlDsaPublicKey {
     /// the parameter set out of band.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.bytes.len());
-        out.push(self.params.id());
-        out.extend_from_slice(&self.bytes);
-        out
+        self.params.key_blob(&self.bytes)
     }
 
     /// Parse a blob produced by [`Self::to_key_blob`]. Returns `None` on an
@@ -765,9 +766,8 @@ impl MlDsaPublicKey {
     /// does not match the tagged parameter set.
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {
-        let (&id, rest) = blob.split_first()?;
-        let params = MlDsaParameterSet::from_id(id)?;
-        Self::from_wire_bytes(params, rest)
+        let (params, wire) = MlDsaParameterSet::split_key_blob(blob)?;
+        Self::from_wire_bytes(params, wire)
     }
 
     /// Encode as the RFC 9881 §4 `SubjectPublicKeyInfo` in DER: the parameter
@@ -901,10 +901,7 @@ impl MlDsaPrivateKey {
     /// result contains raw secret key material; handle it accordingly.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.bytes.len());
-        out.push(self.params.id());
-        out.extend_from_slice(&self.bytes);
-        out
+        self.params.key_blob(&self.bytes)
     }
 
     /// Parse a blob produced by [`Self::to_key_blob`]. Returns `None` on an
@@ -912,9 +909,8 @@ impl MlDsaPrivateKey {
     /// [`Self::from_wire_bytes`] refuses for the tagged parameter set.
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {
-        let (&id, rest) = blob.split_first()?;
-        let params = MlDsaParameterSet::from_id(id)?;
-        Self::from_wire_bytes(params, rest)
+        let (params, wire) = MlDsaParameterSet::split_key_blob(blob)?;
+        Self::from_wire_bytes(params, wire)
     }
 
     /// Encode as the RFC 9881 §6 `OneAsymmetricKey` (PKCS #8) in DER: version
@@ -1110,10 +1106,7 @@ impl MlDsaSignature {
     /// the key-blob format used by the key types.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.bytes.len());
-        out.push(self.params.id());
-        out.extend_from_slice(&self.bytes);
-        out
+        self.params.key_blob(&self.bytes)
     }
 
     /// Parse a blob produced by [`Self::to_key_blob`]. Returns `None` on an
@@ -1121,9 +1114,8 @@ impl MlDsaSignature {
     /// [`Self::from_wire_bytes`] (wrong length or malformed hint encoding).
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {
-        let (&id, rest) = blob.split_first()?;
-        let params = MlDsaParameterSet::from_id(id)?;
-        Self::from_wire_bytes(params, rest)
+        let (params, wire) = MlDsaParameterSet::split_key_blob(blob)?;
+        Self::from_wire_bytes(params, wire)
     }
 }
 
@@ -1970,12 +1962,7 @@ fn ntt_inverse_vector(v: &mut PolyVec) {
 /// Writes `short` mod q into `canonical`, a vector of the same length,
 /// coordinate by coordinate, for signed coefficients in (−q, q).
 fn vector_to_mod_q(short: &PolyVec, canonical: &mut PolyVec) {
-    debug_assert_eq!(canonical.len(), short.len());
-    for (dst, src) in canonical.polys_mut().iter_mut().zip(short.polys()) {
-        for (d, &s) in dst.iter_mut().zip(src.iter()) {
-            *d = to_mod_q(s);
-        }
-    }
+    map_coefficients(short, canonical, to_mod_q);
 }
 
 /// MultiplyNTT (Algorithm 45): c_hat = a_hat ∘ b_hat.
@@ -2673,15 +2660,8 @@ mod tests {
 
     #[test]
     fn parameter_lengths_match_known_profiles() {
-        // The public `*_len` literals and the `Profile` arithmetic are two
-        // statements of the same FIPS 204 Table 2 sizes; they must agree.
-        for params in ALL_PARAMS {
-            let p = params.profile();
-            assert_eq!(params.public_key_len(), p.public_key_len(), "{params:?}");
-            assert_eq!(params.private_key_len(), p.private_key_len(), "{params:?}");
-            assert_eq!(params.signature_len(), p.signature_len(), "{params:?}");
-        }
-
+        // The sizes of FIPS 204 Table 2, which the public lengths derive from
+        // each profile by the formulas of Algorithms 22, 24 and 26.
         assert_eq!(MlDsaParameterSet::MlDsa44.public_key_len(), 1312);
         assert_eq!(MlDsaParameterSet::MlDsa44.private_key_len(), 2560);
         assert_eq!(MlDsaParameterSet::MlDsa44.signature_len(), 2420);
@@ -3765,14 +3745,12 @@ mod tests {
             for start in [s1_start, s2_start] {
                 let mut sk_bytes = valid.clone();
                 sk_bytes[start] = (sk_bytes[start] & !field_mask) | first_out_of_range;
-                let mut blob = vec![params.id()];
-                blob.extend_from_slice(&sk_bytes);
                 assert!(
                     MlDsaPrivateKey::from_wire_bytes(params, &sk_bytes).is_none(),
                     "{params:?}, byte {start}"
                 );
                 assert!(
-                    MlDsaPrivateKey::from_key_blob(&blob).is_none(),
+                    MlDsaPrivateKey::from_key_blob(&params.key_blob(&sk_bytes)).is_none(),
                     "{params:?}, byte {start}, blob"
                 );
             }
@@ -3806,10 +3784,8 @@ mod tests {
                     MlDsaPrivateKey::from_wire_bytes(params, &sk).is_none(),
                     "{params:?}: {what}"
                 );
-                let mut blob = vec![params.id()];
-                blob.extend_from_slice(&sk);
                 assert!(
-                    MlDsaPrivateKey::from_key_blob(&blob).is_none(),
+                    MlDsaPrivateKey::from_key_blob(&params.key_blob(&sk)).is_none(),
                     "{params:?}: {what}, blob"
                 );
             }

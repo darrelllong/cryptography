@@ -209,14 +209,12 @@ impl MlKemParameterSet {
         2 * POLY_BYTES * self.k() + 3 * SYM_BYTES
     }
 
-    /// Ciphertext byte length.
+    /// Ciphertext byte length, 32·(d_u·k + d_v): the output size of
+    /// FIPS 203 Algorithm 14.
     #[must_use]
     pub const fn ciphertext_len(self) -> usize {
-        match self {
-            Self::MlKem512 => 768,
-            Self::MlKem768 => 1088,
-            Self::MlKem1024 => 1568,
-        }
+        let p = self.profile();
+        32 * (p.du * p.k + p.dv)
     }
 
     /// Shared-secret length in bytes.
@@ -243,6 +241,22 @@ impl MlKemParameterSet {
             0x04 => Some(Self::MlKem1024),
             _ => None,
         }
+    }
+
+    /// This crate's self-describing framing of `wire`, an encoding under this
+    /// parameter set: the one-byte tag `id`, then `wire`.
+    fn key_blob(self, wire: &[u8]) -> Vec<u8> {
+        let mut blob = Vec::with_capacity(1 + wire.len());
+        blob.push(self.id());
+        blob.extend_from_slice(wire);
+        blob
+    }
+
+    /// The parameter set a key blob's tag names, and the encoding after the
+    /// tag; `None` for an empty blob or an unknown tag.
+    fn split_key_blob(blob: &[u8]) -> Option<(Self, &[u8])> {
+        let (&id, wire) = blob.split_first()?;
+        Some((Self::from_id(id)?, wire))
     }
 
     /// The RFC 9935 §3 identifier of this parameter set.
@@ -429,10 +443,7 @@ impl MlKemPublicKey {
     /// the parameter set out of band.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.bytes.len());
-        out.push(self.params.id());
-        out.extend_from_slice(&self.bytes);
-        out
+        self.params.key_blob(&self.bytes)
     }
 
     /// Parse a blob produced by [`Self::to_key_blob`]. Returns `None` on an
@@ -440,9 +451,8 @@ impl MlKemPublicKey {
     /// [`Self::from_wire_bytes`] (wrong length or non-canonical encoding).
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {
-        let (&id, rest) = blob.split_first()?;
-        let params = MlKemParameterSet::from_id(id)?;
-        Self::from_wire_bytes(params, rest)
+        let (params, wire) = MlKemParameterSet::split_key_blob(blob)?;
+        Self::from_wire_bytes(params, wire)
     }
 
     /// Encode as the RFC 9935 §4 `SubjectPublicKeyInfo` in DER: the parameter
@@ -556,10 +566,7 @@ impl MlKemPrivateKey {
     /// contains raw secret key material; handle it accordingly.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(1 + self.bytes.len());
-        out.push(self.params.id());
-        out.extend_from_slice(&self.bytes);
-        out
+        self.params.key_blob(&self.bytes)
     }
 
     /// Parse a blob produced by [`Self::to_key_blob`]. Returns `None` on an
@@ -569,9 +576,8 @@ impl MlKemPrivateKey {
     /// whose 32-byte message is drawn from `rng`).
     #[must_use]
     pub fn from_key_blob<R: Csprng>(blob: &[u8], rng: &mut R) -> Option<Self> {
-        let (&id, rest) = blob.split_first()?;
-        let params = MlKemParameterSet::from_id(id)?;
-        Self::from_wire_bytes(params, rest, rng)
+        let (params, wire) = MlKemParameterSet::split_key_blob(blob)?;
+        Self::from_wire_bytes(params, wire, rng)
     }
 
     /// Encode as the RFC 9935 §6 `OneAsymmetricKey` (PKCS #8) in DER: version
@@ -1902,17 +1908,8 @@ mod tests {
 
     #[test]
     fn ml_kem_parameter_lengths_match_profiles() {
-        // The ciphertext literal must agree with the FIPS 203 formula
-        // 32·(d_u·k + d_v) evaluated on the profile.
-        for params in ALL_PARAMS {
-            let p = params.profile();
-            assert_eq!(
-                params.ciphertext_len(),
-                32 * (p.du * p.k + p.dv),
-                "{params:?}"
-            );
-        }
-
+        // The sizes of FIPS 203 Table 3, which the public lengths derive from
+        // each profile's k, d_u and d_v.
         assert_eq!(MlKemParameterSet::MlKem512.public_key_len(), 800);
         assert_eq!(MlKemParameterSet::MlKem512.private_key_len(), 1632);
         assert_eq!(MlKemParameterSet::MlKem512.ciphertext_len(), 768);
@@ -3341,9 +3338,7 @@ mod tests {
             assert_eq!(ek.len(), params.public_key_len());
             assert!(!modulus_check(k, &ek), "{params:?}");
             assert!(MlKemPublicKey::from_wire_bytes(params, &ek).is_none());
-            let mut blob = vec![params.id()];
-            blob.extend_from_slice(&ek);
-            assert!(MlKemPublicKey::from_key_blob(&blob).is_none());
+            assert!(MlKemPublicKey::from_key_blob(&params.key_blob(&ek)).is_none());
             let spki =
                 SubjectPublicKeyInfo::new(AlgorithmIdentifier::new(params.algorithm(), None), &ek)
                     .to_der();
