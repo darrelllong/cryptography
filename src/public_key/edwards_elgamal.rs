@@ -79,30 +79,54 @@ impl EdwardsElGamalPublicKey {
         Some(Self { curve, q, q_table })
     }
 
+    /// Whether `message` may be a plaintext: the neutral element, or a valid
+    /// public point ([`TwistedEdwardsCurve::is_valid_public_point`]:
+    /// canonical, on the curve, in the subgroup of order `n`).
+    fn admits_plaintext(&self, message: &EdwardsPoint) -> bool {
+        message.is_neutral() || self.curve.is_valid_public_point(message)
+    }
+
+    /// `(k·G, M + k·Q)`, for `M` in the subgroup of order `n` and
+    /// `k ∈ [1, n)`.
+    fn cipher(&self, message: &EdwardsPoint, nonce: &BigUint) -> EdwardsElGamalCiphertext {
+        let c1 = self.curve.scalar_mul_base(nonce);
+        let shared = self.curve.scalar_mul_cached(&self.q_table, nonce);
+        let c2 = self.curve.add(message, &shared);
+        EdwardsElGamalCiphertext { c1, c2 }
+    }
+
     /// Encrypt a point with a freshly sampled nonce.
+    ///
+    /// Returns `None` if `message` is neither the neutral element nor a
+    /// valid public point of the key's curve.
     #[must_use]
     pub fn encrypt_point<R: Csprng>(
         &self,
         message: &EdwardsPoint,
         rng: &mut R,
-    ) -> EdwardsElGamalCiphertext {
-        let k = self.curve.random_scalar(rng);
-        self.encrypt_point_with_nonce(message, &k)
+    ) -> Option<EdwardsElGamalCiphertext> {
+        if !self.admits_plaintext(message) {
+            return None;
+        }
+        Some(self.cipher(message, &self.curve.random_scalar(rng)))
     }
 
     /// Encrypt a point with an explicit nonce `k`.
     ///
     /// Reusing `k` for two messages under one key leaks the point difference.
+    ///
+    /// Returns `None` if `k ∉ [1, n)` or if `message` is neither the neutral
+    /// element nor a valid public point of the key's curve.
     #[must_use]
     pub fn encrypt_point_with_nonce(
         &self,
         message: &EdwardsPoint,
         nonce: &BigUint,
-    ) -> EdwardsElGamalCiphertext {
-        let c1 = self.curve.scalar_mul_base(nonce);
-        let shared = self.curve.scalar_mul_cached(&self.q_table, nonce);
-        let c2 = self.curve.add(message, &shared);
-        EdwardsElGamalCiphertext { c1, c2 }
+    ) -> Option<EdwardsElGamalCiphertext> {
+        if nonce.is_zero() || nonce >= &self.curve.n || !self.admits_plaintext(message) {
+            return None;
+        }
+        Some(self.cipher(message, nonce))
     }
 
     /// Encrypt a small non-negative integer by embedding it as `m·G`.
@@ -112,7 +136,7 @@ impl EdwardsElGamalPublicKey {
     #[must_use]
     pub fn encrypt_int<R: Csprng>(&self, message: u64, rng: &mut R) -> EdwardsElGamalCiphertext {
         let point = int_to_point(&self.curve, message);
-        self.encrypt_point(&point, rng)
+        self.cipher(&point, &self.curve.random_scalar(rng))
     }
 
     /// Homomorphically add two ciphertexts.
@@ -175,6 +199,11 @@ impl EdwardsElGamalPrivateKey {
     }
 
     /// Decrypt a point ciphertext.
+    ///
+    /// A ciphertext holds points of the subgroup of order `n` and no others:
+    /// the encryptors refuse any other plaintext, the decoders refuse any
+    /// other point, and the sum of two ciphertexts stays in the subgroup. So
+    /// no point is validated here.
     #[must_use]
     pub fn decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> EdwardsPoint {
         let shared = self.curve.scalar_mul(&ciphertext.c1, &self.d);
@@ -441,7 +470,9 @@ mod tests {
             q: curve.scalar_mul_base(&BigUint::from_u64(7)),
         };
         let message = curve.decode_point(&message_bytes).expect("message");
-        let ciphertext = public.encrypt_point_with_nonce(&message, &BigUint::from_u64(11));
+        let ciphertext = public
+            .encrypt_point_with_nonce(&message, &BigUint::from_u64(11))
+            .expect("a subgroup point and a nonce in range");
 
         assert_eq!(
             curve.encode_point(ciphertext.c1()),
@@ -644,6 +675,38 @@ mod tests {
         assert!(EdwardsElGamalCiphertext::from_xml(&curve, &ciphertext_xml(&coords)).is_none());
     }
 
+    /// The point encryptors accept the neutral element and the points of the
+    /// subgroup of order `n` as plaintexts and nonces in `[1, n)`, and refuse
+    /// everything else: a point off the curve, the point `(0, −1)` of order
+    /// 2, and the nonces 0 and `n`.
+    #[test]
+    fn point_encryption_refuses_a_plaintext_outside_the_subgroup_and_a_nonce_out_of_range() {
+        let curve = ed25519();
+        let (public, private) = EdwardsElGamal::generate(curve.clone(), &mut rng(0x6a));
+        let k = BigUint::from_u64(0x2468_ace0);
+        let m = curve.scalar_mul_base(&BigUint::from_u64(42));
+
+        let neutral = public
+            .encrypt_point_with_nonce(&EdwardsPoint::neutral(), &k)
+            .expect("the neutral element is a plaintext");
+        assert!(private.decrypt_point(&neutral).is_neutral());
+        let sealed = public
+            .encrypt_point(&m, &mut rng(0x6b))
+            .expect("a subgroup point is a plaintext");
+        assert_eq!(private.decrypt_point(&sealed), m);
+
+        let off_curve = EdwardsPoint::new(m.x.clone(), m.y.add(&BigUint::one()));
+        let order_two = EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one()));
+        assert!(curve.is_on_curve(&order_two) && !curve.is_on_curve(&off_curve));
+        for refused in [&off_curve, &order_two] {
+            assert!(public.encrypt_point_with_nonce(refused, &k).is_none());
+            assert!(public.encrypt_point(refused, &mut rng(0x6c)).is_none());
+        }
+        for nonce in [BigUint::zero(), curve.n.clone()] {
+            assert!(public.encrypt_point_with_nonce(&m, &nonce).is_none());
+        }
+    }
+
     /// `M = −k·Q` under the nonce `k` gives `C2 = M + k·Q`, the neutral
     /// element: an ordinary ciphertext. It crosses the blob, PEM and XML
     /// encodings intact and decrypts to `M`.
@@ -653,7 +716,9 @@ mod tests {
         let (public, private) = EdwardsElGamal::generate(curve.clone(), &mut rng(0x69));
         let k = BigUint::from_u64(0x1357_9bdf);
         let m = curve.negate(&curve.scalar_mul(public.public_point(), &k));
-        let ct = public.encrypt_point_with_nonce(&m, &k);
+        let ct = public
+            .encrypt_point_with_nonce(&m, &k)
+            .expect("a subgroup point and a nonce in range");
         assert!(ct.c2().is_neutral());
         assert_eq!(private.decrypt_point(&ct), m);
 
