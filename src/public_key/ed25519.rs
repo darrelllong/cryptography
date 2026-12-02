@@ -510,18 +510,22 @@ impl fmt::Debug for Ed25519PrivateKey {
     }
 }
 
+impl Ed25519PrivateKey {
+    /// Wipe the seed and what it derives that is secret: the clamped scalar
+    /// in both its forms and the nonce prefix. The public key stays.
+    fn wipe_secrets(&mut self) {
+        crate::ct::zeroize_slice(self.seed.as_mut_slice());
+        crate::ct::zeroize_slice(self.scalar_bytes.as_mut_slice());
+        crate::ct::zeroize_slice(self.prefix.as_mut_slice());
+        // The big-integer scalar's limbs are on the heap; the value dropped
+        // here wipes them (rump's `wipe` feature).
+        self.scalar = BigUint::zero();
+    }
+}
+
 impl Drop for Ed25519PrivateKey {
     fn drop(&mut self) {
-        // WHAT: wipe seed-derived secret material that lives in fixed arrays.
-        // WHY: Ed25519 keys are long-lived, and these buffers otherwise remain
-        // in process memory until allocator reuse.
-        crate::ct::zeroize_slice(self.seed.as_mut_slice());
-        crate::ct::zeroize_slice(self.prefix.as_mut_slice());
-
-        // WHAT: force-drop the old scalar now, then leave a benign zero value.
-        // WHY: scalar is heap-backed bigint state and should not survive longer
-        // than this private key object.
-        self.scalar = BigUint::zero();
+        self.wipe_secrets();
     }
 }
 
@@ -1245,6 +1249,23 @@ mod tests {
         let mut sig = private.sign_message_bytes(b"tamper");
         sig[63] ^= 0x01;
         assert!(!public.verify_message_bytes(b"tamper", &sig));
+    }
+
+    /// `Drop` runs `wipe_secrets`, after which the seed, the clamped scalar in
+    /// both its forms and the nonce prefix are zero. The live key holds each.
+    #[test]
+    fn drop_wipes_every_secret_field() {
+        let (_, mut private) = Ed25519::from_seed([0x6d; 32]);
+        assert_eq!(private.seed, [0x6d; 32]);
+        assert_ne!(private.scalar_bytes, [0u8; 32]);
+        assert_ne!(private.prefix, [0u8; 32]);
+        assert!(!private.scalar.is_zero());
+
+        private.wipe_secrets();
+        assert_eq!(private.seed, [0u8; 32]);
+        assert_eq!(private.scalar_bytes, [0u8; 32]);
+        assert_eq!(private.prefix, [0u8; 32]);
+        assert!(private.scalar.is_zero());
     }
 
     #[test]
