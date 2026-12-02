@@ -14,9 +14,9 @@ use crate::ct::{select_u64, zeroize_slice};
 
 /// Limbs in a scalar, and the encoded width RFC 8032 §5.1.6 uses.
 const LIMBS: usize = 4;
-pub(crate) const SC_BYTES: usize = 32;
+const SC_BYTES: usize = 32;
 /// The digest width the reduction takes, which is SHA-512's.
-pub(crate) const WIDE_BYTES: usize = 64;
+const WIDE_BYTES: usize = 64;
 
 /// `L = 2^252 + 27742317777372353535851937790883648493` (RFC 8032 §5.1), in
 /// four 64-bit limbs, least significant first. The tests recompute these from

@@ -13,7 +13,7 @@
 use crate::ct::zeroize_slice;
 
 /// Five limbs of 51 bits, which is `5 × 51 = 255`, the width of the field.
-pub(crate) const LIMBS: usize = 5;
+const LIMBS: usize = 5;
 const LIMB_BITS: u32 = 51;
 
 /// A field element's encoded width, which is also a scalar's (RFC 7748 §5,
@@ -127,7 +127,7 @@ pub(crate) fn fe_sq(a: &Fe) -> Fe {
     fe_mul(a, a)
 }
 
-pub(crate) fn fe_pow2k(a: &Fe, k: u32) -> Fe {
+fn fe_pow2k(a: &Fe, k: u32) -> Fe {
     let mut t = *a;
     for _ in 0..k {
         t = fe_sq(&t);
