@@ -43,7 +43,8 @@ fixtures.
 
 ### Where the names live
 
-The types in the table are re-exported from `cryptography::vt`, together with
+Except for the `ec_edwards` row, the table's types are re-exported from
+`cryptography::vt`, together with
 rump's `BigUint`, `BigInt`, `Sign`, `MontgomeryContext`, `MontgomeryResidue`
 and `MontgomeryScratch`. `vt` is a namespace. It selects no implementation and
 changes no timing: X25519, X448 and Ed25519 are exported from it beside the
@@ -71,12 +72,16 @@ arithmetic of their own.
 
 The crate has no operating-system entropy source. Every randomized operation
 takes a `&mut R` with `R: cryptography::Csprng`, and the caller seeds it.
-Samplers that draw an integer below a bound use rejection sampling
-(`primes::random_nonzero_below` and its relatives, over
-`rump::random`). They panic after 256 consecutive rejected draws, which a
-working generator reaches with probability at most $2^{-256}$ and a generator
-stuck on a rejected value reaches at once. The signers and encryptors built on
-them inherit that panic.
+The integer samplers in `public_key::primes` delegate to `rump::random`:
+
+| Sampler | Panic condition |
+|---|---|
+| `random_below` | 256 consecutive rejected draws |
+| `random_nonzero_below` | 256 consecutive zero results from `random_below`, or that sampler's panic |
+| `random_coprime_below` | 256 consecutive repetitions of the same rejected candidate, or a panic from `random_nonzero_below`; distinct rejected candidates do not exhaust a draw limit |
+| `random_probable_prime` | `64 * bits` candidates without a prime, or 256 consecutive repetitions of the same composite candidate |
+
+Signers and encryptors that call these samplers propagate their panics.
 
 ### Method names
 

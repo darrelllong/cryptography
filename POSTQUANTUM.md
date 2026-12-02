@@ -101,10 +101,11 @@ caller owns; `cryptography::zeroize_slice` wipes them.
 
 `scripts/ct_codegen.sh` builds the probe crate `scripts/ct_probe` for one
 target, extracts the release assembly of each claimed operation, and lists its
-conditional branches as loop back-edges, failure guards or unclassified. A
-person reads the unclassified branches, `scripts/ct_budgets/<triple>.txt`
-records how many a reading accounted for, and the script fails when a build
-shows more. Budgets exist for `aarch64-apple-darwin`,
+conditional branches as loop back-edges, failure guards or unclassified.
+Review every changed branch, including those classified as loops or failure
+guards: the classification does not determine whether its condition is secret.
+`scripts/ct_budgets/<triple>.txt` records the reviewed unclassified counts,
+and the script fails when a build shows more. Budgets exist for `aarch64-apple-darwin`,
 `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`. The script
 classifies branches, not memory addresses, and a reading holds for the
 compiler and target it was made on.
