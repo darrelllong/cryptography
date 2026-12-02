@@ -11,10 +11,11 @@
 //!   all-ones or all-zeros answer for `x ≠ 0` and `a < b`.
 //! - **Counter increment** (`increment_be`): add one to a big-endian counter,
 //!   visiting every byte whatever the carry does.
-//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`):
-//!   multiplication and inversion in GF(2^k) for k ≤ 8 with barriers on
-//!   secret masks. Const variants share the arithmetic for table generation,
-//!   the table-driven cipher types and products of public values.
+//! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`,
+//!   `gf2_mul_by_public_ct`): multiplication and inversion in GF(2^k) for
+//!   k ≤ 8 with barriers on secret masks. Const variants share the arithmetic
+//!   for table generation, the table-driven cipher types and products of
+//!   public values.
 //! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`): index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
@@ -323,12 +324,54 @@ macro_rules! define_binary_field_mul {
 // The const form serves compile-time table generation, the run-time
 // arithmetic of the table-driven cipher types and products of public values.
 // Every run-time product that involves a secret in HQC, in UOV and in a `Ct`
-// cipher type, its key schedule included, takes the barrier form: without the
-// barrier LLVM turned the mask into a branch on b's bits in UOV
-// back-substitution on aarch64-unknown-linux-gnu. scripts/ct_codegen.sh reads
-// the emitted code of the callers its claims table names.
+// cipher type, its key schedule included, takes a barrier form, these or
+// `gf2_mul_by_public_ct` below: without the barrier LLVM turned the mask into
+// a branch on b's bits in UOV back-substitution on aarch64-unknown-linux-gnu.
+// scripts/ct_codegen.sh reads the emitted code of the callers its claims
+// table names.
 define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
 define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
+
+/// The value 1 in each byte of a word.
+const EACH_BYTE: u64 = u64::MAX / 0xff;
+/// Bit `i` of byte `i`, for `i` in 0..8.
+const BIT_OF_BYTE: u64 = 0x8040_2010_0804_0201;
+
+/// The multiples `c·x^i`, `i` in 0..8, of an element of the field of
+/// [`gf2_mul`], one to a byte with `c` in the lowest.
+pub(crate) const fn gf2_multiples(mut c: u8, bits: u32, reduction: u8) -> u64 {
+    let mut multiples = 0u64;
+    let mut i = 0;
+    while i < u8::BITS {
+        multiples |= (c as u64) << (u8::BITS * i);
+        c = gf2_mul_x(c, bits, reduction);
+        i += 1;
+    }
+    multiples
+}
+
+/// `c·b` for a public `c`, given as [`gf2_multiples`], and a secret `b`: the
+/// sum of the multiples `c·x^i` at the set bits of `b`.
+///
+/// The eight selecting masks are one word, computed from `b` by arithmetic
+/// on all its bits at once and passed through the barrier once, where
+/// [`gf2_mul_ct`] passes a mask for each bit and for each doubling. The
+/// doublings are of the public operand and are done when the multiples are
+/// built.
+#[inline]
+pub(crate) fn gf2_mul_by_public_ct(multiples: u64, b: u8) -> u8 {
+    // Byte i holds bit i of `b`, in place: `b` copied to every byte, and one
+    // bit kept of each copy.
+    let spread = (u64::from(b) * EACH_BYTE) & BIT_OF_BYTE;
+    // A byte of `spread` is 0 or 2^i. Adding 0x7f sets its top bit exactly
+    // when it is not 0 and carries nothing out of it, since 0x80 + 0x7f is
+    // 0xff; the top bits, moved down, are a 1 in each byte whose bit is set.
+    let set = ((spread + EACH_BYTE * 0x7f) & (EACH_BYTE * 0x80)) >> 7;
+    let selected = multiples & black_box(set * 0xff);
+    let folded = selected ^ (selected >> 32);
+    let folded = folded ^ (folded >> 16);
+    (folded ^ (folded >> 8)) as u8
+}
 
 /// a^(2^bits − 2) in the field of [`gf2_mul_ct`]: the inverse of a nonzero
 /// `a`, and 0 for 0, with no test on `a`. The exponent chain e ← 2e + 2 from
@@ -991,6 +1034,25 @@ pub(crate) fn eval_nibble_sbox(coeffs: [u16; 4], input: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every product of two bytes in the AES field and in the Kuznyechik
+    /// field: the multiples of one operand, selected by the other, give what
+    /// shift-and-add gives.
+    #[test]
+    fn product_by_a_public_operand_matches_shift_and_add_for_every_pair() {
+        for reduction in [0x1b, 0xc3] {
+            for c in 0..=u8::MAX {
+                let multiples = gf2_multiples(c, u8::BITS, reduction);
+                for b in 0..=u8::MAX {
+                    assert_eq!(
+                        gf2_mul_by_public_ct(multiples, b),
+                        gf2_mul(c, b, u8::BITS, reduction),
+                        "{c:#04x}·{b:#04x} modulo {reduction:#04x}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn subset_mask8_zero_and_all_ones() {

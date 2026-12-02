@@ -129,9 +129,9 @@ Keep key scheduling separate from rounds when reading known-answer vectors;
 a correct encryption/decryption round trip can hide a shared byte-order error.
 The `Ct` variants must match the plain variants for every key size. The `Ct`
 types of AES, Grasshopper, Twofish and SNOW 3G take every run-time field
-product of a secret byte, key schedule included, through `gf2_mul_ct` and
-`gf2_mul_x_ct` in [ct.rs](../ct.rs), whose masks pass an optimization barrier,
-as HQC and UOV do. The const forms `gf2_mul` and `gf2_mul_x` build tables and
+product of a secret byte, key schedule included, through
+`gf2_mul_by_public_ct` and `gf2_mul_x_ct` in [ct.rs](../ct.rs), whose masks
+pass an optimization barrier. The const forms `gf2_mul` and `gf2_mul_x` build tables and
 serve the table-driven types. CAST-128, Camellia, Twofish, SNOW 3G and ZUC
 compile the table-driven and `Ct` paths as separate instances of one generic
 function, so a `Ct` type's machine code holds no table-driven arm. Run the

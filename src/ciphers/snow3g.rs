@@ -68,14 +68,15 @@ const SQ_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&SQ);
 // (16, 39, 6, 64) for DIVα. The constant 0xA9 = 1010_1001 spells
 // x^8 + x^7 + x^5 + x^3 + 1 (Annex 1 §1.5). The tables serve the fast path.
 // Because MULxPOW(c, e, 0xA9) = c·β^e (Annex 1 §1.1), the constant-time path
-// instead multiplies c by the factors β^e = MULxPOW(1, e, 0xA9) bit by bit.
+// instead multiplies the public factors β^e = MULxPOW(1, e, 0xA9) by c
+// (`ct::gf2_mul_by_public_ct`).
 const ALPHA_POLY: u8 = 0xA9;
 const MUL_ALPHA_EXPONENTS: [u8; 4] = [23, 245, 48, 239];
 const DIV_ALPHA_EXPONENTS: [u8; 4] = [16, 39, 6, 64];
 const MUL_ALPHA: [u32; 256] = build_alpha_table(MUL_ALPHA_EXPONENTS);
 const DIV_ALPHA: [u32; 256] = build_alpha_table(DIV_ALPHA_EXPONENTS);
-const MUL_ALPHA_FACTORS: [u8; 4] = alpha_factors(MUL_ALPHA_EXPONENTS);
-const DIV_ALPHA_FACTORS: [u8; 4] = alpha_factors(DIV_ALPHA_EXPONENTS);
+const MUL_ALPHA_FACTORS: [u64; 4] = alpha_factors(MUL_ALPHA_EXPONENTS);
+const DIV_ALPHA_FACTORS: [u64; 4] = alpha_factors(DIV_ALPHA_EXPONENTS);
 
 // ── MULx and MULxPOW (Document 2 §3.1.1, §3.1.2) ─────────────────────────────
 
@@ -125,13 +126,14 @@ const S2_MIX_POLY: u8 = 0x69;
 /// With `CT`, `MULx` takes the barrier form of [`crate::ct::gf2_mul_x_ct`].
 #[inline]
 fn mix_substituted<const CT: bool>(a: [u8; 4], c: u8) -> u32 {
-    let x = a.map(|byte| {
+    let times_x = |byte: u8| {
         if CT {
             crate::ct::gf2_mul_x_ct(byte, u8::BITS, c)
         } else {
             mul_x(byte, c)
         }
-    });
+    };
+    let x = [times_x(a[0]), times_x(a[1]), times_x(a[2]), times_x(a[3])];
     u32::from_be_bytes([
         x[0] ^ a[1] ^ a[2] ^ x[3] ^ a[3],
         x[0] ^ a[0] ^ x[1] ^ a[2] ^ a[3],
@@ -300,22 +302,24 @@ const fn build_alpha_table(pows: [u8; 4]) -> [u32; 256] {
     table
 }
 
-const fn alpha_factors(pows: [u8; 4]) -> [u8; 4] {
-    [
-        mul_x_pow(1, pows[0], ALPHA_POLY),
-        mul_x_pow(1, pows[1], ALPHA_POLY),
-        mul_x_pow(1, pows[2], ALPHA_POLY),
-        mul_x_pow(1, pows[3], ALPHA_POLY),
-    ]
+/// The factors β^e of MULα or DIVα, each as its multiples by the powers of
+/// x (`ct::gf2_multiples`).
+const fn alpha_factors(pows: [u8; 4]) -> [u64; 4] {
+    let mut factors = [0u64; 4];
+    let mut i = 0;
+    while i < pows.len() {
+        let factor = mul_x_pow(1, pows[i], ALPHA_POLY);
+        factors[i] = crate::ct::gf2_multiples(factor, u8::BITS, ALPHA_POLY);
+        i += 1;
+    }
+    factors
 }
 
-/// MULα or DIVα of the secret byte `input` (§3.4.2, §3.4.3): its four
-/// products by the constant `factors`, each in the barrier form.
+/// MULα or DIVα of the secret byte `input` (§3.4.2, §3.4.3): the four public
+/// `factors` times it, each under the barrier.
 #[inline]
-fn alpha_word_ct(input: u8, factors: [u8; 4]) -> u32 {
-    u32::from_be_bytes(
-        factors.map(|factor| crate::ct::gf2_mul_ct(input, factor, u8::BITS, ALPHA_POLY)),
-    )
+fn alpha_word_ct(input: u8, factors: [u64; 4]) -> u32 {
+    u32::from_be_bytes(factors.map(|factor| crate::ct::gf2_mul_by_public_ct(factor, input)))
 }
 
 #[inline]

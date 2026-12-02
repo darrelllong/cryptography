@@ -71,9 +71,14 @@ is implicit. For example, multiplying 0x80 by x in the AES field produces
 `gf2_mul` and `gf2_mul_x` are const-evaluable. They build the public tables,
 serve the table-driven cipher types at run time and multiply public values.
 `gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct` pass each mask through an
-optimization barrier. HQC, UOV and the `Ct` types of AES, Grasshopper, Twofish
-and SNOW 3G use them for every run-time product of a secret, key schedules
-included. Without the barrier the compiler may turn a mask into a branch on
+optimization barrier, and HQC and UOV use them for products of two secrets.
+`gf2_mul_by_public_ct` multiplies a public constant by a secret: the
+constant's multiples by the powers of x are built at compile time
+(`gf2_multiples`), and one mask word computed from the secret selects among
+them behind one barrier. The `Ct` types of Grasshopper, Twofish and SNOW 3G
+take their matrix and α products that way, and those of AES and SNOW 3G
+double a secret with `gf2_mul_x_ct`, key schedules included. Without the
+barrier the compiler may turn a mask into a branch on
 the multiplier's bits: it did so in UOV back-substitution on
 `aarch64-unknown-linux-gnu` and in Twofish's MDS product on
 `x86_64-unknown-linux-gnu`. One macro in `ct.rs` generates both forms, and in

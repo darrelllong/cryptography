@@ -82,11 +82,16 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   has the measurements: no operation under test is flagged on the Ryzen AI
   Max+ 395 or the Cortex-X925 in five runs each.
 - The `Ct` types of AES, Grasshopper, Twofish and SNOW 3G take every run-time
-  field product of a secret byte, key schedules included, through
-  `ct::gf2_mul_ct` and `ct::gf2_mul_x_ct`, whose masks pass an optimization
-  barrier, as HQC and UOV do. In AES one macro generates `xtime`, MixColumns
-  and InvMixColumns over the const form, which builds the tables, and over
-  the barrier form. CAST-128, Camellia, Twofish and SNOW 3G select the
+  field product of a secret byte, key schedules included, behind an
+  optimization barrier. A public constant times a secret byte, the shape of
+  Grasshopper's linear transformation, Twofish's RS and MDS matrices and
+  SNOW 3G's MULα and DIVα, is `ct::gf2_mul_by_public_ct`: the constant's
+  multiples by the powers of x are built at compile time and one mask word
+  computed from the secret selects among them behind one barrier. A doubling
+  of a secret, in AES and in SNOW 3G's S-box mixing, is `ct::gf2_mul_x_ct`.
+  In AES one macro generates `xtime`, MixColumns and InvMixColumns over the
+  const form, which builds the tables, and over the barrier form. CAST-128,
+  Camellia, Twofish and SNOW 3G select the
   table-driven or `Ct` path by a const generic, so a `Ct` type's machine code
   holds no table-driven arm.
 - `scripts/ct_codegen.sh` reads the key schedule and both block directions of

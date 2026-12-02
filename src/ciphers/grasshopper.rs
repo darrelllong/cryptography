@@ -37,7 +37,8 @@ const GF_REDUCTION: u8 = 0xC3;
 
 /// The product for the tables built at compile time: it stops once `b` has
 /// no bits left, which keeps their construction within the const-evaluation
-/// budget. `GrasshopperCt` takes its products at run time through [`gf_mul`].
+/// budget. `GrasshopperCt` takes its products at run time from
+/// [`L_MULTIPLES`].
 const fn gf_mul_const(mut a: u8, mut b: u8) -> u8 {
     let mut r = 0u8;
     while b != 0 {
@@ -48,13 +49,6 @@ const fn gf_mul_const(mut a: u8, mut b: u8) -> u8 {
         b >>= 1;
     }
     r
-}
-
-/// The run-time product of `GrasshopperCt`, on secret state bytes: the
-/// barrier form, which visits every bit of `b` under an opaque mask.
-#[inline]
-fn gf_mul(a: u8, b: u8) -> u8 {
-    crate::ct::gf2_mul_ct(a, b, u8::BITS, GF_REDUCTION)
 }
 
 // ── S-box and inverse (RFC 7801 §4.1) ────────────────────────────────────────
@@ -123,6 +117,18 @@ const PI_INV_ANF: [[u128; 2]; 8] = build_pi_anf(&PI_INV);
 const L_COEFF: [u8; BLOCK_BYTES] = [
     148, 32, 133, 16, 194, 192, 1, 251, 1, 192, 194, 16, 133, 32, 148, 1,
 ];
+
+/// Each coefficient's multiples by the powers of x, the form in which
+/// `GrasshopperCt` multiplies it by a secret byte.
+const L_MULTIPLES: [u64; BLOCK_BYTES] = {
+    let mut multiples = [0u64; BLOCK_BYTES];
+    let mut i = 0;
+    while i < BLOCK_BYTES {
+        multiples[i] = crate::ct::gf2_multiples(L_COEFF[i], u8::BITS, GF_REDUCTION);
+        i += 1;
+    }
+    multiples
+};
 
 const fn build_l_tables() -> [[u8; 256]; BLOCK_BYTES] {
     let mut t = [[0u8; 256]; BLOCK_BYTES];
@@ -375,7 +381,7 @@ fn l_func_ct(block: &[u8; BLOCK_BYTES]) -> u8 {
     // directly instead of indexing `L_TABLES` with secret bytes.
     let mut r = 0u8;
     for i in 0..BLOCK_BYTES {
-        r ^= gf_mul(L_COEFF[i], block[i]);
+        r ^= crate::ct::gf2_mul_by_public_ct(L_MULTIPLES[i], block[i]);
     }
     r
 }
@@ -389,7 +395,9 @@ fn r_step_ct(block: &mut [u8; BLOCK_BYTES]) {
 
 #[inline]
 fn r_inv_step_ct(block: &mut [u8; BLOCK_BYTES]) {
-    let sum: u8 = (0..BLOCK_BYTES - 1).fold(0u8, |acc, i| acc ^ gf_mul(L_COEFF[i], block[i + 1]));
+    let sum: u8 = (0..BLOCK_BYTES - 1).fold(0u8, |acc, i| {
+        acc ^ crate::ct::gf2_mul_by_public_ct(L_MULTIPLES[i], block[i + 1])
+    });
     let new_last = block[0] ^ sum;
     block.copy_within(1..BLOCK_BYTES, 0);
     block[BLOCK_BYTES - 1] = new_last;

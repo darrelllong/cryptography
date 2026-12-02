@@ -173,17 +173,28 @@ fn q_perm<const CT: bool>(x: u8, which: usize) -> u8 {
     }
 }
 
-/// A product in the MDS or RS field. With `CT` it is the barrier form, which
-/// the `Ct` types use for every product of a secret byte; the table-driven
-/// types take the const form.
-#[inline]
-fn gf_mul<const CT: bool>(a: u8, b: u8, reduction: u8) -> u8 {
-    if CT {
-        crate::ct::gf2_mul_ct(a, b, FIELD_BITS, reduction)
-    } else {
-        crate::ct::gf2_mul(a, b, FIELD_BITS, reduction)
+/// A matrix's entries as their multiples by the powers of x in the field of
+/// `reduction`, the form in which the `Ct` types multiply an entry by a
+/// secret byte.
+const fn matrix_multiples<const ROWS: usize, const COLS: usize>(
+    matrix: [[u8; COLS]; ROWS],
+    reduction: u8,
+) -> [[u64; COLS]; ROWS] {
+    let mut multiples = [[0u64; COLS]; ROWS];
+    let mut row = 0;
+    while row < ROWS {
+        let mut col = 0;
+        while col < COLS {
+            multiples[row][col] = crate::ct::gf2_multiples(matrix[row][col], FIELD_BITS, reduction);
+            col += 1;
+        }
+        row += 1;
     }
+    multiples
 }
+
+const RS_MULTIPLES: [[u64; 8]; 4] = matrix_multiples(RS, RS_GF_POLY);
+const MDS_MULTIPLES: [[u64; 4]; 4] = matrix_multiples(MDS, MDS_GF_POLY);
 
 fn rs_encode<const CT: bool>(bytes: [u8; 8]) -> u32 {
     // The RS matrix compresses each 64-bit key chunk into one S-box key word.
@@ -193,7 +204,13 @@ fn rs_encode<const CT: bool>(bytes: [u8; 8]) -> u32 {
         let mut acc = 0u8;
         let mut col = 0usize;
         while col < 8 {
-            acc ^= gf_mul::<CT>(RS[row][col], bytes[col], RS_GF_POLY);
+            // The `Ct` types take the product under the barrier; without it
+            // the compiler made the mask a branch on the secret byte's bits.
+            acc ^= if CT {
+                crate::ct::gf2_mul_by_public_ct(RS_MULTIPLES[row][col], bytes[col])
+            } else {
+                crate::ct::gf2_mul(RS[row][col], bytes[col], FIELD_BITS, RS_GF_POLY)
+            };
             col += 1;
         }
         out[row] = acc;
@@ -215,7 +232,11 @@ fn mds_multiply<const CT: bool>(y: [u8; 4]) -> u32 {
         let mut acc = 0u8;
         let mut col = 0usize;
         while col < 4 {
-            acc ^= gf_mul::<CT>(MDS[row][col], y[col], MDS_GF_POLY);
+            acc ^= if CT {
+                crate::ct::gf2_mul_by_public_ct(MDS_MULTIPLES[row][col], y[col])
+            } else {
+                crate::ct::gf2_mul(MDS[row][col], y[col], FIELD_BITS, MDS_GF_POLY)
+            };
             col += 1;
         }
         out[row] = acc;
@@ -234,7 +255,7 @@ fn mds_column(col: usize, val: u8) -> u32 {
     let mut out = [0u8; 4];
     let mut row = 0usize;
     while row < 4 {
-        out[row] = gf_mul::<false>(MDS[row][col], val, MDS_GF_POLY);
+        out[row] = crate::ct::gf2_mul(MDS[row][col], val, FIELD_BITS, MDS_GF_POLY);
         row += 1;
     }
     u32::from_le_bytes(out)
@@ -374,7 +395,7 @@ impl TwofishKey {
 
     /// Expand a 16-, 24-, or 32-byte key into this schedule, evaluating `h()`
     /// through the constant-time q-permutations and taking the RS and MDS
-    /// products in their barrier form when `CT` is set. Subkeys
+    /// products under the barrier when `CT` is set. Subkeys
     /// and `S` are written straight into `self`; the key's even and odd words
     /// `Me`/`Mo` are wiped before returning.
     fn expand<const N: usize, const CT: bool>(&mut self, key: &[u8; N]) {
