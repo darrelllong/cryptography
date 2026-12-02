@@ -243,20 +243,32 @@ pub(crate) fn lt_mask_u64(a: u64, b: u64) -> u64 {
 // Counter increment
 // ---------------------------------------------------------------------------
 
+/// Bytes of the words [`increment_be`] adds in.
+const INCREMENT_WORD_BYTES: usize = 8;
+
 /// `counter = (counter + 1) mod 2^(8·len)` for a big-endian counter of any
 /// length.
 ///
-/// Every byte is visited whatever the carry does, so the time this takes
-/// says nothing about the counter: a `CTR_DRBG`'s `V` and a `Hash_DRBG`'s
-/// Hashgen input are secret state, and so is a GCM pre-counter block that
-/// came from GHASH.
+/// Every byte is read and written whatever the carry does, so the time this
+/// takes says nothing about the counter: a `CTR_DRBG`'s `V` and a
+/// `Hash_DRBG`'s Hashgen input are secret state, and so is a GCM pre-counter
+/// block that came from GHASH. The carry runs through 64-bit words from the
+/// low end, two additions for a 128-bit counter block, and through single
+/// bytes over what is left at the high end.
 #[inline]
 pub(crate) fn increment_be(counter: &mut [u8]) {
-    let mut carry = 1u16;
-    for byte in counter.iter_mut().rev() {
-        let sum = u16::from(*byte) + carry;
-        *byte = sum as u8;
-        carry = sum >> 8;
+    let mut carry = true;
+    let mut words = counter.rchunks_exact_mut(INCREMENT_WORD_BYTES);
+    for word in &mut words {
+        let value = u64::from_be_bytes((&*word).try_into().expect("an 8-byte chunk"));
+        let (sum, overflow) = value.overflowing_add(u64::from(carry));
+        word.copy_from_slice(&sum.to_be_bytes());
+        carry = overflow;
+    }
+    for byte in words.into_remainder().iter_mut().rev() {
+        let (sum, overflow) = byte.overflowing_add(u8::from(carry));
+        *byte = sum;
+        carry = overflow;
     }
 }
 
@@ -1082,6 +1094,31 @@ mod tests {
             assert_eq!(u128::from_be_bytes(counter), value.wrapping_add(1));
         }
         increment_be(&mut []);
+    }
+
+    /// The same against a byte-at-a-time addition, at every length up to
+    /// three words and with every number of trailing `0xff` bytes, so the
+    /// carry stops at each position in turn: inside a word, at a word
+    /// boundary, in the bytes left at the high end, and off the end.
+    #[test]
+    fn increment_be_carries_to_every_position_at_every_length() {
+        for len in 0..=24 {
+            for ones in 0..=len {
+                let mut counter = vec![0x5a_u8; len];
+                counter[len - ones..].fill(0xff);
+
+                let mut expected = counter.clone();
+                let mut carry = 1u16;
+                for byte in expected.iter_mut().rev() {
+                    let sum = u16::from(*byte) + carry;
+                    *byte = sum.to_le_bytes()[0];
+                    carry = sum >> 8;
+                }
+
+                increment_be(&mut counter);
+                assert_eq!(counter, expected, "length {len}, {ones} trailing 0xff");
+            }
+        }
     }
 
     /// The exhaustive check of `byte_sbox_anf_matches_direct_lookup_all_inputs`
