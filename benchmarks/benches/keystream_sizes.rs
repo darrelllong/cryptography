@@ -49,7 +49,7 @@ fn one_call(c: &mut Criterion) {
 }
 
 /// The same bytes, asked for a word at a time: one cipher, many calls, so the
-/// per-call cost shows against the per-byte one. The megabyte is left out —
+/// per-call cost shows against the per-byte one. The megabyte is left out:
 /// its answer is the 4 KiB answer, a quarter of a million times over.
 fn word_at_a_time(c: &mut Criterion) {
     let mut g = c.benchmark_group("ChaCha20/word at a time");

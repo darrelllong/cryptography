@@ -16,12 +16,13 @@ use std::hint::black_box;
 const ENTROPY: [u8; 32] = [0x5a; 32];
 const NONCE: [u8; 16] = [0xa5; 16];
 
-/// Request sizes: one SHA-256 block, an HMAC_DRBG refill, a Hash_DRBG refill.
-const SIZES: [usize; 3] = [32, 32, 256];
+/// Request sizes in bytes: 32 is one SHA-256 output block and the HMAC_DRBG
+/// refill, 256 the Hash_DRBG refill. Both mechanisms are measured at both.
+const SIZES: [usize; 2] = [32, 256];
 
 fn bench_hash_drbg(c: &mut Criterion) {
     let mut group = c.benchmark_group("Hash_DRBG-SHA-256");
-    for size in [SIZES[0], SIZES[2]] {
+    for size in SIZES {
         let mut drbg = HashDrbg::instantiate(&ENTROPY, &NONCE, &[]).expect("valid seed");
         let mut out = vec![0u8; size];
         group.throughput(Throughput::Bytes(size as u64));
@@ -36,7 +37,7 @@ fn bench_hash_drbg(c: &mut Criterion) {
 
 fn bench_hmac_drbg(c: &mut Criterion) {
     let mut group = c.benchmark_group("HMAC_DRBG-SHA-256");
-    for size in [SIZES[1], SIZES[2]] {
+    for size in SIZES {
         let mut drbg = HmacDrbg::instantiate(&ENTROPY, &NONCE, &[]).expect("valid seed");
         let mut out = vec![0u8; size];
         group.throughput(Throughput::Bytes(size as u64));

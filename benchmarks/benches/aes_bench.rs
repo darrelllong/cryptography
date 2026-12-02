@@ -24,102 +24,70 @@
 //!       --features libsodium
 //! HTML reports land in target/criterion/.
 
-use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use cryptography::{Aes128, Aes128Ct, Aes192, Aes192Ct, Aes256, Aes256Ct};
 use std::hint::black_box;
 
 // ── Our AES implementation ────────────────────────────────────────────────────
 
+/// The AES block, in bytes.
+const BLOCK: usize = 16;
+/// The multi-block message: 64 blocks, which shows amortised throughput.
+const KIB: usize = 1024;
+
+/// One group over an AES family: a single block under each key size, then
+/// one kibibyte, block by block, under the 256-bit key. The two families
+/// share no trait that carries `encrypt_block`, so the body is a macro.
+macro_rules! bench_aes_family {
+    ($c:expr, $group:literal, $aes128:ty, $aes192:ty, $aes256:ty) => {{
+        let mut group = $c.benchmark_group($group);
+
+        group.throughput(Throughput::Bytes(BLOCK as u64));
+
+        let aes128 = <$aes128>::new(&[0u8; 16]);
+        group.bench_function("AES-128/block", |b| {
+            let blk = black_box([0u8; BLOCK]);
+            b.iter(|| aes128.encrypt_block(&blk))
+        });
+
+        let aes192 = <$aes192>::new(&[0u8; 24]);
+        group.bench_function("AES-192/block", |b| {
+            let blk = black_box([0u8; BLOCK]);
+            b.iter(|| aes192.encrypt_block(&blk))
+        });
+
+        let aes256 = <$aes256>::new(&[0u8; 32]);
+        group.bench_function("AES-256/block", |b| {
+            let blk = black_box([0u8; BLOCK]);
+            b.iter(|| aes256.encrypt_block(&blk))
+        });
+
+        group.throughput(Throughput::Bytes(KIB as u64));
+        group.bench_with_input(
+            BenchmarkId::new("AES-256/1KiB", "64 blocks"),
+            &[0u8; KIB],
+            |b, msg| {
+                b.iter(|| {
+                    msg.chunks_exact(BLOCK).fold([0u8; BLOCK], |acc, chunk| {
+                        let block = <&[u8; BLOCK]>::try_from(chunk).unwrap();
+                        let out = black_box(aes256.encrypt_block(block));
+                        let mut next = acc;
+                        for (n, o) in next.iter_mut().zip(out.iter()) {
+                            *n ^= o;
+                        }
+                        next
+                    })
+                })
+            },
+        );
+
+        group.finish();
+    }};
+}
+
 fn bench_our_aes(c: &mut Criterion) {
-    let mut group = c.benchmark_group("our-AES-software");
-
-    // ── Single 16-byte block ──
-    group.throughput(Throughput::Bytes(16));
-
-    let aes128 = Aes128::new(&[0u8; 16]);
-    group.bench_function("AES-128/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes128.encrypt_block(&blk))
-    });
-
-    let aes192 = Aes192::new(&[0u8; 24]);
-    group.bench_function("AES-192/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes192.encrypt_block(&blk))
-    });
-
-    let aes256 = Aes256::new(&[0u8; 32]);
-    group.bench_function("AES-256/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes256.encrypt_block(&blk))
-    });
-
-    // ── 1 KiB (64 blocks) — shows amortised throughput ──
-    let aes256 = Aes256::new(&[0u8; 32]);
-    group.throughput(Throughput::Bytes(1024));
-    group.bench_with_input(
-        BenchmarkId::new("AES-256/1KiB", "64 blocks"),
-        &[0u8; 1024usize],
-        |b, msg| {
-            b.iter(|| {
-                msg.chunks_exact(16).fold([0u8; 16], |acc, chunk| {
-                    let block = <&[u8; 16]>::try_from(chunk).unwrap();
-                    let out = black_box(aes256.encrypt_block(block));
-                    let mut next = acc;
-                    for (n, o) in next.iter_mut().zip(out.iter()) {
-                        *n ^= o;
-                    }
-                    next
-                })
-            })
-        },
-    );
-
-    group.finish();
-
-    let mut group = c.benchmark_group("our-AESCt-software");
-
-    group.throughput(Throughput::Bytes(16));
-
-    let aes128 = Aes128Ct::new(&[0u8; 16]);
-    group.bench_function("AES-128/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes128.encrypt_block(&blk))
-    });
-
-    let aes192 = Aes192Ct::new(&[0u8; 24]);
-    group.bench_function("AES-192/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes192.encrypt_block(&blk))
-    });
-
-    let aes256 = Aes256Ct::new(&[0u8; 32]);
-    group.bench_function("AES-256/block", |b| {
-        let blk = black_box([0u8; 16]);
-        b.iter(|| aes256.encrypt_block(&blk))
-    });
-
-    let aes256 = Aes256Ct::new(&[0u8; 32]);
-    group.throughput(Throughput::Bytes(1024));
-    group.bench_with_input(
-        BenchmarkId::new("AES-256/1KiB", "64 blocks"),
-        &[0u8; 1024usize],
-        |b, msg| {
-            b.iter(|| {
-                msg.chunks_exact(16).fold([0u8; 16], |acc, chunk| {
-                    let block = <&[u8; 16]>::try_from(chunk).unwrap();
-                    let out = black_box(aes256.encrypt_block(block));
-                    let mut next = acc;
-                    for (n, o) in next.iter_mut().zip(out.iter()) {
-                        *n ^= o;
-                    }
-                    next
-                })
-            })
-        },
-    );
-
-    group.finish();
+    bench_aes_family!(c, "our-AES-software", Aes128, Aes192, Aes256);
+    bench_aes_family!(c, "our-AESCt-software", Aes128Ct, Aes192Ct, Aes256Ct);
 }
 
 // ── NaCl / libsodium ─────────────────────────────────────────────────────────
@@ -136,7 +104,7 @@ fn bench_nacl(c: &mut Criterion) {
     // ── XSalsa20-Poly1305 (NaCl secretbox) ──
     {
         use sodiumoxide::crypto::secretbox;
-        let key   = secretbox::gen_key();
+        let key = secretbox::gen_key();
         let nonce = secretbox::gen_nonce();
         let msg16 = [0u8; 16];
         let msg1k = [0u8; 1024];
