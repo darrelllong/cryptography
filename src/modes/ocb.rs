@@ -444,28 +444,8 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
 #[cfg(test)]
 mod tests {
     use super::{nonce_block_from_bytes, offset_from_stretch, Ocb, OcbOffsets};
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
     use crate::Aes128;
-    use core::mem::MaybeUninit;
-
-    /// The count of non-zero bytes in `T`'s storage before and after it is
-    /// dropped in place.
-    #[allow(unsafe_code)] // observes the bytes a `Drop` leaves behind
-    fn nonzero_bytes_before_and_after_drop<T>(value: T) -> (usize, usize) {
-        let mut slot = MaybeUninit::new(value);
-        let size = core::mem::size_of::<T>();
-        // SAFETY: `slot` is initialised and the byte view covers exactly its
-        // storage, which stays allocated (holding initialised bytes) until
-        // `slot` goes out of scope; nothing uses the value after the drop
-        // except this byte-level inspection.
-        unsafe {
-            let bytes = core::slice::from_raw_parts(slot.as_ptr().cast::<u8>(), size);
-            let before = bytes.iter().filter(|&&b| b != 0).count();
-            core::ptr::drop_in_place(slot.as_mut_ptr());
-            let after = bytes.iter().filter(|&&b| b != 0).count();
-            (before, after)
-        }
-    }
 
     /// `L_*`, `L_$` and every `L_i` that was derived are wiped on drop; the
     /// only bytes left are the `filled` count, which is not secret.

@@ -197,6 +197,7 @@ pub(crate) fn mul_add(a: &Scalar, b: &Scalar, c: &Scalar) -> Scalar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::Xorshift64Star;
     use crate::vt::BigUint;
 
     fn order() -> BigUint {
@@ -281,17 +282,9 @@ mod tests {
             assert_eq!(mine, from_le(&case).rem(&modulus), "reduce_wide");
         }
 
-        let mut state = 0x243f_6a88_85a3_08d3u64;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
+        let mut rng = Xorshift64Star::new(0x243f_6a88_85a3_08d3);
         for _ in 0..64 {
-            for chunk in wide.chunks_exact_mut(8) {
-                chunk.copy_from_slice(&next().to_le_bytes());
-            }
+            rng.fill(&mut wide);
             let reduced = reduce_wide(&wide);
             assert_eq!(
                 as_biguint(&reduced),
@@ -303,9 +296,7 @@ mod tests {
             let mut b_bytes = [0u8; WIDE_BYTES];
             let mut c_bytes = [0u8; WIDE_BYTES];
             for buffer in [&mut a_bytes, &mut b_bytes, &mut c_bytes] {
-                for chunk in buffer.chunks_exact_mut(8) {
-                    chunk.copy_from_slice(&next().to_le_bytes());
-                }
+                rng.fill(buffer);
             }
             let a = reduce_wide(&a_bytes);
             let b = reduce_wide(&b_bytes);

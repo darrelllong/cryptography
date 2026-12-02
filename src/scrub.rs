@@ -151,25 +151,16 @@ mod tests {
         //   or relax the lint. `fast/` is the exception: its two crates are
         //   the platform-intrinsics experiments (AES-NI, ARMv8 AES, SHA and
         //   SHA-3 instructions), unsafe by nature and outside the published
-        //   package. `tests/wipe_behaviour.rs` is the other: it observes
-        //   drop-time wiping by reading a dropped value's storage back, which
-        //   only raw pointers can express.
+        //   package. `src/test_utils/drop_probe.rs` is the other: the one
+        //   instrument, shared by the unit and integration tests, that
+        //   observes drop-time wiping by reading a dropped value's storage
+        //   back, which only raw pointers can express.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let audited = [
             root.join("src").join("ct.rs"),
             root.join("src").join("hash").join("sha3.rs"),
             root.join("src").join("scrub.rs"),
-            root.join("tests").join("wipe_behaviour.rs"),
-            // Drop-observation tests on private types (`SubkeyTable`,
-            // `TagState`, `NonceKeys`): `#[cfg(test)]` modules that read a
-            // dropped value's storage back, the same instrument as
-            // tests/wipe_behaviour.rs, kept in-tree because the types they
-            // observe are private.
-            root.join("src").join("modes").join("ghash.rs"),
-            root.join("src").join("modes").join("poly1305.rs"),
-            root.join("src").join("modes").join("gcm_siv.rs"),
-            root.join("src").join("modes").join("ocb.rs"),
-            root.join("tests").join("wipe_modes.rs"),
+            root.join("src").join("test_utils").join("drop_probe.rs"),
         ];
         let markers = [
             concat!("unsafe", " {"),

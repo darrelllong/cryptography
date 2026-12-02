@@ -203,27 +203,9 @@ pub(super) fn polyval(h: &[u8; BLOCK_BYTES], input: &[u8]) -> [u8; BLOCK_BYTES] 
 #[cfg(test)]
 mod tests {
     use super::{polyval, times_u, HashSubkey, SubkeyTable, VariableTimeSubkey, R};
-    use crate::test_utils::decode_hex_array;
-    use core::mem::MaybeUninit;
-
-    /// The count of non-zero bytes in `T`'s storage before and after it is
-    /// dropped in place.
-    #[allow(unsafe_code)] // observes the bytes a `Drop` leaves behind
-    fn nonzero_bytes_before_and_after_drop<T>(value: T) -> (usize, usize) {
-        let mut slot = MaybeUninit::new(value);
-        let size = core::mem::size_of::<T>();
-        // SAFETY: `slot` is initialised and the byte view covers exactly its
-        // storage, which stays allocated (holding initialised bytes) until
-        // `slot` goes out of scope; nothing uses the value after the drop
-        // except this byte-level inspection.
-        unsafe {
-            let bytes = core::slice::from_raw_parts(slot.as_ptr().cast::<u8>(), size);
-            let before = bytes.iter().filter(|&&b| b != 0).count();
-            core::ptr::drop_in_place(slot.as_mut_ptr());
-            let after = bytes.iter().filter(|&&b| b != 0).count();
-            (before, after)
-        }
-    }
+    use crate::test_utils::{
+        decode_hex_array, nonzero_bytes_before_and_after_drop, Xorshift64Star,
+    };
 
     /// The 128 multiples of `H` are key material: none survives the drop.
     #[test]
@@ -282,19 +264,13 @@ mod tests {
         low.reverse_bits()
     }
 
-    fn next(state: &mut u64) -> u128 {
-        let mut half = || {
-            *state ^= *state << 13;
-            *state ^= *state >> 7;
-            *state ^= *state << 17;
-            *state
-        };
-        (u128::from(half()) << 64) | u128::from(half())
+    fn next(rng: &mut Xorshift64Star) -> u128 {
+        (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64())
     }
 
     #[test]
     fn matches_schoolbook_oracle() {
-        let mut state = 0x0123_4567_89ab_cdefu64;
+        let mut rng = Xorshift64Star::new(0x0123_4567_89ab_cdef);
         let corners = [0, 1, 2, 1 << 63, 1 << 64, 1 << 127, R, u128::MAX];
         for &a in &corners {
             for &b in &corners {
@@ -302,10 +278,10 @@ mod tests {
             }
         }
         for _ in 0..5_000 {
-            let h = next(&mut state);
+            let h = next(&mut rng);
             let table = SubkeyTable::new(h);
             for _ in 0..4 {
-                let x = next(&mut state);
+                let x = next(&mut rng);
                 assert_eq!(table.multiply(x), schoolbook_product(x, h), "{x:x} {h:x}");
             }
         }
@@ -313,7 +289,7 @@ mod tests {
 
     #[test]
     fn constant_time_and_variable_time_paths_agree() {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         let corners = [0, 1, 1 << 127, R, u128::MAX];
         for &h in &corners {
             for &x in &corners {
@@ -324,7 +300,7 @@ mod tests {
             }
         }
         for _ in 0..2_000 {
-            let (h, x) = (next(&mut state), next(&mut state));
+            let (h, x) = (next(&mut rng), next(&mut rng));
             assert_eq!(
                 SubkeyTable::new(h).multiply(x),
                 VariableTimeSubkey::new(h).multiply(x),
@@ -342,9 +318,9 @@ mod tests {
         assert_eq!(product(u, u127), R, "u·u^127 = u^128 = R");
         assert_eq!(times_u(u127), R);
 
-        let mut state = 0xfeed_beef_cafe_f00du64;
+        let mut rng = Xorshift64Star::new(0xfeed_beef_cafe_f00d);
         for _ in 0..200 {
-            let (a, b, c) = (next(&mut state), next(&mut state), next(&mut state));
+            let (a, b, c) = (next(&mut rng), next(&mut rng), next(&mut rng));
             assert_eq!(product(a, one), a);
             assert_eq!(product(a, b), product(b, a));
             assert_eq!(product(product(a, b), c), product(a, product(b, c)));
@@ -353,7 +329,7 @@ mod tests {
         }
 
         // a^(2^128 − 2) is a^-1: square-and-multiply over 127 ones then a 0.
-        let a = next(&mut state) | 1;
+        let a = next(&mut rng) | 1;
         let a_table = SubkeyTable::new(a);
         let mut power = one;
         for bit in (0..128).rev() {

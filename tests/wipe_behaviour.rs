@@ -6,53 +6,16 @@
 //! place, and the storage is read back. Before the drop the storage holds the
 //! secret; after it, every byte must be zero.
 //!
-//! The reads go through raw pointers, which is why this is the one file under
-//! `tests/` the unsafe gate in `src/scrub.rs` admits.
+//! The instrument is `src/test_utils/drop_probe.rs`, which the unit tests
+//! use as well.
 
-use core::mem::{size_of, MaybeUninit};
-use core::ptr;
+mod common;
 
+use core::mem::size_of;
+
+use common::bytes_before_and_after_drop;
 use cryptography::vt::{MlKemSharedSecret, X25519PrivateKey};
 use cryptography::{Aes256, Aes256Ct, ChaCha20, CtrDrbgAes256, Hmac, Poly1305, Sha256};
-
-/// The bytes of a `T`'s storage before and after `drop_in_place`.
-///
-/// The storage is zero-filled before the value is moved in, so every byte of
-/// it, padding included, holds an initialised value that the read-back may
-/// observe. Each type this file inspects also has `size_of` equal to the sum
-/// of its fields, which the callers assert, so there is no padding for the
-/// typed write to leave in an unspecified state.
-fn bytes_before_and_after_drop<T>(value: T) -> (Vec<u8>, Vec<u8>) {
-    let mut slot = MaybeUninit::<T>::uninit();
-    // SAFETY: `slot` is `size_of::<T>()` bytes of storage this function owns;
-    // filling it with zero bytes and then writing a `T` into it are both
-    // in-bounds writes to memory `MaybeUninit` allows to hold anything.
-    unsafe {
-        ptr::write_bytes(slot.as_mut_ptr().cast::<u8>(), 0, size_of::<T>());
-        slot.as_mut_ptr().write(value);
-    }
-    let before = read_back(&slot);
-    // SAFETY: `slot` holds a valid `T` written just above, and nothing reads
-    // it as a `T` again; the storage stays allocated until `slot` goes out
-    // of scope, so the byte reads below stay in bounds.
-    unsafe { ptr::drop_in_place(slot.as_mut_ptr()) };
-    let after = read_back(&slot);
-    (before, after)
-}
-
-/// Every byte of the storage, read one volatile byte at a time so the reads
-/// happen as written and are not reasoned about from the value's history.
-fn read_back<T>(slot: &MaybeUninit<T>) -> Vec<u8> {
-    let base = slot.as_ptr().cast::<u8>();
-    (0..size_of::<T>())
-        .map(|offset| {
-            // SAFETY: `offset` is below `size_of::<T>()`, so the read is
-            // inside `slot`, and every byte of `slot` was initialised by the
-            // zero fill in `bytes_before_and_after_drop`.
-            unsafe { ptr::read_volatile(base.add(offset)) }
-        })
-        .collect()
-}
 
 /// Assert the experiment's two halves: the secret was there, and it is gone.
 ///

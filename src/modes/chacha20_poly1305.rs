@@ -208,7 +208,7 @@ impl Drop for ChaCha20Poly1305 {
 #[cfg(test)]
 mod tests {
     use super::{poly1305_mac, ChaCha20Poly1305};
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, Xorshift64Star};
 
     #[test]
     fn roundtrip_with_aad() {
@@ -291,33 +291,22 @@ mod tests {
 
     #[test]
     fn property_roundtrip_and_tamper_detection() {
-        let mut state = 0x1234_5678_9abc_def0u64;
-        fn next_u8(state: &mut u64) -> u8 {
-            *state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            (*state >> 32) as u8
-        }
+        // Lengths up to three Poly1305 blocks of associated data and six of
+        // message, so empty, partial-block and multi-block inputs all occur.
+        const AAD_LEN_BOUND: u64 = 48;
+        const MSG_LEN_BOUND: u64 = 96;
+        let mut rng = Xorshift64Star::new(0x1234_5678_9abc_def0);
 
         for _case in 0..64 {
             let mut key = [0u8; 32];
             let mut nonce = [0u8; 12];
-            for b in key.iter_mut() {
-                *b = next_u8(&mut state);
-            }
-            for b in nonce.iter_mut() {
-                *b = next_u8(&mut state);
-            }
+            rng.fill(&mut key);
+            rng.fill(&mut nonce);
 
-            let aad_len = usize::from(next_u8(&mut state) % 48);
-            let msg_len = usize::from(next_u8(&mut state) % 96);
-
-            let mut aad = vec![0u8; aad_len];
-            let mut msg = vec![0u8; msg_len];
-            for b in aad.iter_mut() {
-                *b = next_u8(&mut state);
-            }
-            for b in msg.iter_mut() {
-                *b = next_u8(&mut state);
-            }
+            let mut aad = vec![0u8; rng.below(AAD_LEN_BOUND) as usize];
+            let mut msg = vec![0u8; rng.below(MSG_LEN_BOUND) as usize];
+            rng.fill(&mut aad);
+            rng.fill(&mut msg);
 
             let aead = ChaCha20Poly1305::new(&key);
             let (mut ct, tag) = aead.encrypt(&nonce, &aad, &msg);

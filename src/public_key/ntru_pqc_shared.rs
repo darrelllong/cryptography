@@ -2329,19 +2329,19 @@ pub(crate) fn coins_sampling_zero_g(n: usize, family: Family) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::Xorshift64Star;
 
-    /// xorshift64* (Marsaglia's xorshift with a multiplicative output
-    /// scramble): deterministic test data without the crate's CSPRNG.
-    struct TestRng(u64);
+    /// Test data for the polynomial arithmetic, drawn from the crate's test
+    /// generator rather than the CSPRNGs the schemes use.
+    struct TestRng(Xorshift64Star);
 
     impl TestRng {
+        fn new(seed: u64) -> Self {
+            Self(Xorshift64Star::new(seed))
+        }
+
         fn next_u64(&mut self) -> u64 {
-            let mut x = self.0;
-            x ^= x >> 12;
-            x ^= x << 25;
-            x ^= x >> 27;
-            self.0 = x;
-            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+            self.0.next_u64()
         }
 
         fn next_u32(&mut self) -> u32 {
@@ -2349,11 +2349,13 @@ mod tests {
         }
 
         fn below(&mut self, bound: u32) -> u32 {
-            (self.next_u64() % u64::from(bound)) as u32
+            self.0.below(u64::from(bound)) as u32
         }
 
         fn bytes(&mut self, len: usize) -> Vec<u8> {
-            (0..len).map(|_| (self.next_u64() >> 56) as u8).collect()
+            let mut out = vec![0u8; len];
+            self.0.fill(&mut out);
+            out
         }
 
         fn residues<const N: usize>(&mut self, modulus: u32) -> [u16; N] {
@@ -2434,7 +2436,7 @@ mod tests {
 
     #[test]
     fn ct_mask_nonzero_u32_matches_definition() {
-        let mut rng = TestRng(0x0123_4567_89ab_cdef);
+        let mut rng = TestRng::new(0x0123_4567_89ab_cdef);
         let randoms: Vec<u32> = (0..100_000).map(|_| rng.next_u32()).collect();
         for x in (0..=u32::from(u16::MAX)).chain(EDGE_U32).chain(randoms) {
             assert_eq!(ct_mask_nonzero_u32(x), mask(x != 0), "x = {x:#x}");
@@ -2453,7 +2455,7 @@ mod tests {
                 assert_eq!(ct_mask_lt_u32(a, b), mask(a < b));
             }
         }
-        let mut rng = TestRng(2);
+        let mut rng = TestRng::new(2);
         for _ in 0..100_000 {
             let (a, b) = (rng.next_u32(), rng.next_u32());
             assert_eq!(ct_mask_lt_u32(a, b), mask(a < b));
@@ -2471,7 +2473,7 @@ mod tests {
                 assert_eq!(ct_reduce_once(x, m), reference(x, m), "x = {x}, m = {m}");
             }
         }
-        let mut rng = TestRng(3);
+        let mut rng = TestRng::new(3);
         for _ in 0..100_000 {
             let m = rng.below(1 << 31) + 1;
             let x = (u64::from(rng.next_u32()) % (2 * u64::from(m))) as u32;
@@ -2554,7 +2556,7 @@ mod tests {
 
     #[test]
     fn ct_compare_exchange_orders_every_pair() {
-        let mut rng = TestRng(4);
+        let mut rng = TestRng::new(4);
         let mut pairs: Vec<(u32, u32)> = EDGE_U32
             .iter()
             .flat_map(|&a| EDGE_U32.iter().map(move |&b| (a, b)))
@@ -2569,7 +2571,7 @@ mod tests {
 
     #[test]
     fn sort_u32_constant_time_matches_std_sort() {
-        let mut rng = TestRng(5);
+        let mut rng = TestRng::new(5);
         for len in (0..=70).chain([127, 128, 129, 508, 676, 820]) {
             let cases: Vec<Vec<u32>> = vec![
                 (0..len).map(|_| rng.next_u32()).collect(),
@@ -2606,7 +2608,7 @@ mod tests {
 
     #[test]
     fn membership_masks_match_their_definitions() {
-        let mut rng = TestRng(6);
+        let mut rng = TestRng::new(6);
         for log_q in [11u32, 12, 13] {
             let q = 1u16 << log_q;
             let mut zero = [0u16; 13];
@@ -2787,7 +2789,7 @@ mod tests {
     }
 
     fn check_encodings<const N: usize>(log_q: u32, seed: u64) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         let q = 1u32 << log_q;
         let width = log_q as usize;
 
@@ -2920,7 +2922,7 @@ mod tests {
     }
 
     fn check_field_inverse<const N: usize>(seed: u64, trials: usize) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         for p in [2u32, 3] {
             for _ in 0..trials {
                 let a: [u16; N] = rng.residues(p);
@@ -2943,7 +2945,7 @@ mod tests {
     }
 
     fn check_sq_inverse<const N: usize>(log_q: u32, seed: u64) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         let q = 1u32 << log_q;
         for _ in 0..2 {
             let a: [u16; N] = rng.residues(q);
@@ -2963,7 +2965,7 @@ mod tests {
     }
 
     fn check_lift<const N: usize>(seed: u64) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         for trial in 0..20 {
             let m: [u16; N] = if trial == 0 {
                 one()
@@ -3027,7 +3029,7 @@ mod tests {
 
     #[test]
     fn ternary_and_ternary_plus_match_the_specification() {
-        let mut rng = TestRng(8);
+        let mut rng = TestRng::new(8);
         let mut inputs: Vec<Vec<u8>> = (0..20).map(|_| rng.bytes(700)).collect();
         inputs.push((0..700).map(|i| [1u8, 2][i % 2]).collect()); // t = −(n − 2)
         inputs.push((0..700).map(|i| [1u8, 1][i % 2]).collect()); // t = n − 2
@@ -3042,7 +3044,7 @@ mod tests {
     }
 
     fn check_fixed_type<const N: usize>(log_q: u32, seed: u64) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         let q = 1usize << log_q;
         for _ in 0..3 {
             let bits = rng.bytes(sample_fixed_type_bytes(N));
@@ -3084,7 +3086,7 @@ mod tests {
     // ---- DPKE ---------------------------------------------------------------
 
     fn check_public_key_conditions<const N: usize>(log_q: u32, family: Family, seed: u64) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         let q = 1i64 << log_q;
         let (f, g) = sample_fg::<N>(family, log_q, &rng.bytes(sample_key_bytes(N, family)))
             .expect("uniform coins lie in L_f × L_g");
@@ -3156,7 +3158,7 @@ mod tests {
 
     /// A KEM key pair (packed private key, packed public key) from `seed`.
     fn test_key_pair<P: ParameterSet<N>, const N: usize>(seed: u64) -> (Vec<u8>, Vec<u8>) {
-        let mut rng = TestRng(seed);
+        let mut rng = TestRng::new(seed);
         let key_seed = rng.bytes(sample_key_bytes(N, P::FAMILY) + PRF_KEY_BYTES);
         let mut sk = vec![0u8; kem_private_key_bytes(N, P::LOG_Q)];
         let mut pk = vec![0u8; kem_public_key_bytes(N, P::LOG_Q)];
@@ -3181,7 +3183,7 @@ mod tests {
             return false;
         }
         assert!(pk.iter().any(|&b| b != 0), "h = 0");
-        let coins = TestRng(0x6667).bytes(sample_plaintext_bytes(N, P::FAMILY));
+        let coins = TestRng::new(0x6667).bytes(sample_plaintext_bytes(N, P::FAMILY));
         assert!(encapsulation_accepts::<P, N>(&sk, &pk, &coins));
         true
     }
@@ -3195,7 +3197,7 @@ mod tests {
         assert!(!key_generation_accepts::<P, N>(&fg_bits));
         fg_bits[..iid].copy_from_slice(&zero_ternary_coins(iid));
         let g_len = fg_bits.len() - iid;
-        fg_bits[iid..].copy_from_slice(&TestRng(!seed).bytes(g_len));
+        fg_bits[iid..].copy_from_slice(&TestRng::new(!seed).bytes(g_len));
         assert!(!key_generation_accepts::<P, N>(&fg_bits));
         fg_bits[iid / 2] = 1;
         assert!(key_generation_accepts::<P, N>(&fg_bits));
@@ -3257,7 +3259,7 @@ mod tests {
     fn check_decryption_rejects_zero_polynomials<P: ParameterSet<N>, const N: usize>(seed: u64) {
         let log_q = P::LOG_Q;
         let (sk, pk) = test_key_pair::<P, N>(seed);
-        let coins = TestRng(!seed).bytes(sample_plaintext_bytes(N, P::FAMILY));
+        let coins = TestRng::new(!seed).bytes(sample_plaintext_bytes(N, P::FAMILY));
         let (r, m) =
             sample_rm::<N>(P::FAMILY, log_q, &coins).expect("uniform coins lie in L_r × L_m");
         let zero = [0u16; N];
@@ -3336,7 +3338,7 @@ mod tests {
         assert!(!encapsulation_accepts::<P, N>(&sk, &pk, &coins));
         coins[..iid].copy_from_slice(&zero_ternary_coins(iid));
         let m_len = coins.len() - iid;
-        coins[iid..].copy_from_slice(&TestRng(!seed).bytes(m_len));
+        coins[iid..].copy_from_slice(&TestRng::new(!seed).bytes(m_len));
         assert!(!encapsulation_accepts::<P, N>(&sk, &pk, &coins));
         coins[iid / 2] = 1;
         assert!(encapsulation_accepts::<P, N>(&sk, &pk, &coins));

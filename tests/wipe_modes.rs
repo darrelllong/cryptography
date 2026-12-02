@@ -3,35 +3,19 @@
 //! result.
 //!
 //! Each type below holds nothing but key material (an expanded cipher, CMAC
-//! subkeys, a one-time key), so after `ptr::drop_in_place` its whole storage
-//! must read as zero. The per-call internals that the public types build and
+//! subkeys, a one-time key), so after its drop its whole storage must read
+//! as zero. The per-call internals that the public types build and
 //! drop inside one operation, the GHASH `SubkeyTable`, the OCB offset table,
 //! the Poly1305 `TagState` and the GCM-SIV per-nonce keys, are private to the
 //! crate and are observed the same way by the unit tests in `src/modes/`.
 
-use core::mem::MaybeUninit;
+mod common;
+
+use common::nonzero_bytes_before_and_after_drop;
 use cryptography::modes::{Aes128GcmSiv, Aes256GcmSivCt};
 use cryptography::{
     Aes128, Ccm, ChaCha20Poly1305, Cmac, Eax, Gcm, GcmVt, Gmac, Ocb, Poly1305, Siv, Xts,
 };
-
-/// The count of non-zero bytes in `T`'s storage before and after it is
-/// dropped in place.
-fn nonzero_bytes_before_and_after_drop<T>(value: T) -> (usize, usize) {
-    let mut slot = MaybeUninit::new(value);
-    let size = core::mem::size_of::<T>();
-    // SAFETY: `slot` is initialised and the byte view covers exactly its
-    // storage, which stays allocated (holding initialised bytes) until `slot`
-    // goes out of scope; nothing uses the value after the drop except this
-    // byte-level inspection.
-    unsafe {
-        let bytes = core::slice::from_raw_parts(slot.as_ptr().cast::<u8>(), size);
-        let before = bytes.iter().filter(|&&b| b != 0).count();
-        core::ptr::drop_in_place(slot.as_mut_ptr());
-        let after = bytes.iter().filter(|&&b| b != 0).count();
-        (before, after)
-    }
-}
 
 /// `value` holds key material (its image is not all zero) and none of it
 /// survives the drop.

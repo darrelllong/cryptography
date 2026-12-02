@@ -479,20 +479,7 @@ mod tests {
     // (key 80 00..00, plaintext zero, ciphertext 264E5481…), which is also
     // pinned directly.
     use super::*;
-    use crate::test_utils::decode_hex;
-
-    /// Small deterministic xorshift64 PRNG for reproducible pseudorandom tests.
-    struct XorShift64(u64);
-    impl XorShift64 {
-        fn next(&mut self) -> u64 {
-            let mut x = self.0;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.0 = x;
-            x
-        }
-    }
+    use crate::test_utils::{decode_hex, Xorshift64Star};
 
     /// Prove the word-parallel bitsliced S-box is bit-for-bit identical to the
     /// lane-by-lane table lookup, for every S-box (forward and inverse).
@@ -527,13 +514,13 @@ mod tests {
         }
 
         // (b) Fuzz mixed-lane words against the table oracle.
-        let mut rng = XorShift64(0x2545_f491_4f6c_dd1d);
+        let mut rng = Xorshift64Star::new(0x2545_f491_4f6c_dd1d);
         for _ in 0..20_000 {
             let w = [
-                rng.next() as u32,
-                (rng.next() >> 9) as u32,
-                rng.next() as u32,
-                (rng.next() >> 21) as u32,
+                rng.next_u64() as u32,
+                (rng.next_u64() >> 9) as u32,
+                rng.next_u64() as u32,
+                (rng.next_u64() >> 21) as u32,
             ];
             for i in 0..8 {
                 assert_eq!(
@@ -564,15 +551,15 @@ mod tests {
     /// for all three key sizes, asserting round-trip identity.
     #[test]
     fn encrypt_decrypt_roundtrip_random() {
-        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         for _ in 0..4000 {
             let mut key = [0u8; 32];
             for b in key.iter_mut() {
-                *b = rng.next() as u8;
+                *b = rng.next_u64() as u8;
             }
             let mut pt = [0u8; 16];
             for b in pt.iter_mut() {
-                *b = rng.next() as u8;
+                *b = rng.next_u64() as u8;
             }
             let k16: [u8; 16] = key[..16].try_into().unwrap();
             let k24: [u8; 24] = key[..24].try_into().unwrap();

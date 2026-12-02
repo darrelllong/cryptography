@@ -1291,7 +1291,7 @@ impl_drop_aes!(Aes256Ct);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex_array;
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
     use crate::BlockCipher;
 
     /// Both paths' encryption of one block under a key of the case's length.
@@ -1379,25 +1379,16 @@ mod tests {
     /// cipher.
     #[test]
     fn decrypt_fast_matches_ct_on_arbitrary_blocks() {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = |out: &mut [u8]| {
-            for chunk in out.chunks_mut(8) {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                let bytes = state.to_le_bytes();
-                chunk.copy_from_slice(&bytes[..chunk.len()]);
-            }
-        };
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         for _ in 0..64 {
             let mut k128 = [0u8; 16];
             let mut k192 = [0u8; 24];
             let mut k256 = [0u8; 32];
             let mut block = [0u8; 16];
-            next(&mut k128);
-            next(&mut k192);
-            next(&mut k256);
-            next(&mut block);
+            rng.fill(&mut k128);
+            rng.fill(&mut k192);
+            rng.fill(&mut k256);
+            rng.fill(&mut block);
             assert_eq!(
                 Aes128::new(&k128).decrypt_block(&block),
                 Aes128Ct::new(&k128).decrypt_block(&block)

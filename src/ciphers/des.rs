@@ -1147,7 +1147,7 @@ impl Drop for DesCt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex_array;
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
     /// Run a single NIST CAVP TDES ECB test vector using the TDES EDE path
     /// (K1=K2=K3 per the "KEYs" notation in the .rsp files).
@@ -1819,26 +1819,15 @@ mod tests {
         }
     }
 
-    /// Deterministic xorshift64* filler for differential tests; the seed is
-    /// fixed so a failure reproduces.
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for byte in out.iter_mut() {
-            *state ^= *state >> 12;
-            *state ^= *state << 25;
-            *state ^= *state >> 27;
-            *byte = (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 56) as u8;
-        }
-    }
-
     #[test]
     fn tdes_and_tdes_ct_match_random_vectors_3key() {
-        let mut rng = 0x3DE5_3DE5_0000_0001u64;
+        let mut rng = Xorshift64Star::new(0x3DE5_3DE5_0000_0001);
         let mut checked = 0;
         while checked < 128 {
             let mut key = [0u8; 24];
             let mut pt = [0u8; 8];
-            fill_bytes(&mut rng, &mut key);
-            fill_bytes(&mut rng, &mut pt);
+            rng.fill(&mut key);
+            rng.fill(&mut pt);
             let (Ok(fast), Ok(slow)) = (TripleDes::new_3key(&key), TripleDesCt::new_3key(&key))
             else {
                 // Both constructors apply the same screen; a random key that
@@ -1861,13 +1850,13 @@ mod tests {
 
     #[test]
     fn tdes_and_tdes_ct_match_random_vectors_2key() {
-        let mut rng = 0x2DE5_2DE5_0000_0001u64;
+        let mut rng = Xorshift64Star::new(0x2DE5_2DE5_0000_0001);
         let mut checked = 0;
         while checked < 128 {
             let mut key = [0u8; 16];
             let mut pt = [0u8; 8];
-            fill_bytes(&mut rng, &mut key);
-            fill_bytes(&mut rng, &mut pt);
+            rng.fill(&mut key);
+            rng.fill(&mut pt);
             let (Ok(fast), Ok(slow)) = (TripleDes::new_2key(&key), TripleDesCt::new_2key(&key))
             else {
                 assert_eq!(

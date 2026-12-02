@@ -258,28 +258,8 @@ impl Drop for Poly1305 {
 #[cfg(test)]
 mod tests {
     use super::{poly1305_mac, Poly1305, TagState};
-    use crate::test_utils::decode_hex;
-    use core::mem::MaybeUninit;
+    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
     use rump::BigUint;
-
-    /// The count of non-zero bytes in `T`'s storage before and after it is
-    /// dropped in place.
-    #[allow(unsafe_code)] // observes the bytes a `Drop` leaves behind
-    fn nonzero_bytes_before_and_after_drop<T>(value: T) -> (usize, usize) {
-        let mut slot = MaybeUninit::new(value);
-        let size = core::mem::size_of::<T>();
-        // SAFETY: `slot` is initialised and the byte view covers exactly its
-        // storage, which stays allocated (holding initialised bytes) until
-        // `slot` goes out of scope; nothing uses the value after the drop
-        // except this byte-level inspection.
-        unsafe {
-            let bytes = core::slice::from_raw_parts(slot.as_ptr().cast::<u8>(), size);
-            let before = bytes.iter().filter(|&&b| b != 0).count();
-            core::ptr::drop_in_place(slot.as_mut_ptr());
-            let after = bytes.iter().filter(|&&b| b != 0).count();
-            (before, after)
-        }
-    }
 
     /// The multiplier `r` and the accumulator are wiped when a computation in
     /// progress is dropped, mid-message included.

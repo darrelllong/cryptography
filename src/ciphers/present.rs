@@ -484,7 +484,7 @@ impl_drop_zeroize!(Present128Ct);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex_array;
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
     #[test]
     fn ct_sbox_matches_tables() {
@@ -732,23 +732,6 @@ mod tests {
         }
     }
 
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
-    }
-
     /// The bit-level transcription reproduces the paper's Appendix I
     /// PRESENT-80 known answers, which qualifies it as an oracle.
     #[test]
@@ -789,14 +772,14 @@ mod tests {
     /// key byte order that the all-zero/all-one vectors cannot distinguish.
     #[test]
     fn present_matches_bitwise_transcription() {
-        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         for _ in 0..200 {
             let mut key80 = [0u8; 10];
             let mut key128 = [0u8; 16];
             let mut pt = [0u8; 8];
-            fill_bytes(&mut rng, &mut key80);
-            fill_bytes(&mut rng, &mut key128);
-            fill_bytes(&mut rng, &mut pt);
+            rng.fill(&mut key80);
+            rng.fill(&mut key128);
+            rng.fill(&mut pt);
 
             let expected80 = bitwise::encrypt(&pt, &bitwise::round_keys_80(&key80));
             let fast = Present80::new(&key80);

@@ -1869,7 +1869,7 @@ mod tests {
     use crate::public_key::io::der_octet_string;
     use crate::public_key::pkix::NULL_PARAMETERS;
     use crate::test_utils::{
-        decode_hex, decode_hex_array, openssl3, parse_vector_map, ScratchFile,
+        decode_hex, decode_hex_array, openssl3, parse_vector_map, ScratchFile, Xorshift64Star,
     };
     use std::collections::HashMap;
 
@@ -2282,28 +2282,19 @@ mod tests {
         assert!(largest_input >= 1 << (BARRETT_SHIFT - 1));
     }
 
-    /// Marsaglia's xorshift64, a deterministic source of test inputs.
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn random_array(state: &mut u64, modulus: u32) -> ZqArray {
+    /// An array of residues below `modulus`.
+    fn random_array(rng: &mut Xorshift64Star, modulus: u32) -> ZqArray {
         let mut f = [0u16; N];
         for entry in &mut f {
-            *entry = (xorshift64(state) % u64::from(modulus)) as u16;
+            *entry = rng.below(u64::from(modulus)) as u16;
         }
         f
     }
 
     #[test]
     fn ntt_inverse_undoes_ntt_on_random_polynomials() {
-        let mut state = 0x9e37_79b9_7f4a_7c15;
-        let mut inputs: Vec<ZqArray> = (0..500).map(|_| random_array(&mut state, Q)).collect();
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
+        let mut inputs: Vec<ZqArray> = (0..500).map(|_| random_array(&mut rng, Q)).collect();
         inputs.push([0; N]);
         inputs.push([1; N]);
         inputs.push([(Q - 1) as u16; N]);
@@ -2342,14 +2333,14 @@ mod tests {
     #[test]
     fn multiply_ntts_is_multiplication_in_r_q() {
         // FIPS 203 (4.9): f ×_Rq g = NTT⁻¹(NTT(f) ×_Tq NTT(g)).
-        let mut state = 0x0123_4567_89ab_cdef;
+        let mut rng = Xorshift64Star::new(0x0123_4567_89ab_cdef);
         let mut x = [0u16; N];
         x[1] = 1;
         let mut x_255 = [0u16; N];
         x_255[255] = 1;
         let mut pairs = vec![(x, x_255)];
         for _ in 0..25 {
-            pairs.push((random_array(&mut state, Q), random_array(&mut state, Q)));
+            pairs.push((random_array(&mut rng, Q), random_array(&mut rng, Q)));
         }
         for (f, g) in pairs {
             let (mut f_hat, mut g_hat) = (f, g);
@@ -2363,11 +2354,11 @@ mod tests {
 
     #[test]
     fn byte_codec_and_compression_follow_fips203_section_4_2_1() {
-        let mut state = 0xfeed_face_cafe_beef;
+        let mut rng = Xorshift64Star::new(0xfeed_face_cafe_beef);
         for d in 1..=12usize {
             let modulus = if d == 12 { Q } else { 1 << d };
             for _ in 0..20 {
-                let f = random_array(&mut state, modulus);
+                let f = random_array(&mut rng, modulus);
                 let mut bytes = vec![0u8; 32 * d];
                 byte_encode(d, &f, &mut bytes);
                 assert_eq!(byte_decode(d, &bytes), f, "d = {d}");

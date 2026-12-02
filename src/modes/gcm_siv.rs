@@ -333,9 +333,8 @@ mod tests {
         derive_key_bytes, polyval, Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv, Aes256GcmSivCt,
         NonceKeys,
     };
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
     use crate::Aes128;
-    use core::mem::MaybeUninit;
 
     #[test]
     fn polyval_worked_example_rfc8452_appendix_a() {
@@ -494,22 +493,10 @@ mod tests {
     /// The per-nonce keys leave nothing behind: after `NonceKeys` is dropped
     /// in place, its POLYVAL key and the AES schedule inside it read as zero.
     #[test]
-    #[allow(unsafe_code)] // observes the bytes a `Drop` leaves behind
     fn nonce_keys_are_wiped_on_drop() {
         let keygen = Aes128::new(&[0x5au8; 16]);
-        let mut slot = MaybeUninit::new(NonceKeys::derive(&keygen, &[0xa5u8; 12]));
-        let size = core::mem::size_of::<NonceKeys<Aes128>>();
-        // SAFETY: `slot` is initialised, and the byte view covers exactly the
-        // value's storage, which stays allocated (and holds initialised bytes)
-        // until `slot` goes out of scope; nothing uses the value after the
-        // drop except this byte-level inspection.
-        let (before, after) = unsafe {
-            let bytes = core::slice::from_raw_parts(slot.as_ptr().cast::<u8>(), size);
-            let before = bytes.iter().filter(|&&b| b != 0).count();
-            core::ptr::drop_in_place(slot.as_mut_ptr());
-            let after = bytes.iter().filter(|&&b| b != 0).count();
-            (before, after)
-        };
+        let keys = NonceKeys::derive(&keygen, &[0xa5u8; 12]);
+        let (before, after) = nonzero_bytes_before_and_after_drop(keys);
         assert!(before > 16, "the live keys are not all zero");
         assert_eq!(after, 0, "bytes left after drop");
     }

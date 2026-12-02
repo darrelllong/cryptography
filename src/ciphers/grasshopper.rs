@@ -688,30 +688,7 @@ impl Drop for GrasshopperCt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex_array;
-
-    /// Deterministic xorshift64 PRNG — no external rng dependency.
-    struct XorShift64(u64);
-
-    impl XorShift64 {
-        fn next_u64(&mut self) -> u64 {
-            let mut x = self.0;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.0 = x;
-            x
-        }
-
-        fn fill(&mut self, buf: &mut [u8]) {
-            for chunk in buf.chunks_mut(8) {
-                let bytes = self.next_u64().to_le_bytes();
-                for (b, &r) in chunk.iter_mut().zip(bytes.iter()) {
-                    *b = r;
-                }
-            }
-        }
-    }
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
     // ── Fused-table equivalence to the reference S/L composition ──────────────
 
@@ -719,7 +696,7 @@ mod tests {
     fn fused_round_matches_composition() {
         // Forward fused round must equal apply_l(apply_s(x)); inverse fused round
         // must equal apply_l_inv(apply_s_inv(x)) for a broad spread of inputs.
-        let mut rng = XorShift64(0x0123_4567_89ab_cdef);
+        let mut rng = Xorshift64Star::new(0x0123_4567_89ab_cdef);
         for _ in 0..4000 {
             let mut x = [0u8; 16];
             rng.fill(&mut x);
@@ -760,7 +737,7 @@ mod tests {
 
     #[test]
     fn differential_roundtrip_random() {
-        let mut rng = XorShift64(0xdead_beef_cafe_f00d);
+        let mut rng = Xorshift64Star::new(0xdead_beef_cafe_f00d);
         for n in 0..5000u32 {
             let mut key = [0u8; 32];
             let mut pt = [0u8; 16];

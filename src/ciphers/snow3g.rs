@@ -453,6 +453,7 @@ impl Drop for Snow3gCt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::Xorshift64Star;
 
     /// The keystream is one continuous byte stream: chunked fills must agree
     /// with a single fill regardless of where the chunk boundaries fall
@@ -577,23 +578,6 @@ mod tests {
         let mut out = [0u8; 40];
         snow.fill(&mut out);
         assert_eq!(out, expected_ct);
-    }
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -874,17 +858,17 @@ mod tests {
 
     #[test]
     fn snow3g_and_ct_match_random_streams() {
-        let mut seed = 0xfeed_face_cafe_beefu64;
+        let mut rng = Xorshift64Star::new(0xfeed_face_cafe_beef);
         for _ in 0..128 {
             let mut key = [0u8; 16];
             let mut iv = [0u8; 16];
-            fill_bytes(&mut seed, &mut key);
-            fill_bytes(&mut seed, &mut iv);
-            let len = (xorshift64(&mut seed) as usize % 2048) + 1;
+            rng.fill(&mut key);
+            rng.fill(&mut iv);
+            let len = rng.below(2048) as usize + 1;
 
             let mut fast_buf = vec![0u8; len];
             let mut ct_buf = vec![0u8; len];
-            fill_bytes(&mut seed, &mut fast_buf);
+            rng.fill(&mut fast_buf);
             ct_buf.copy_from_slice(&fast_buf);
 
             Snow3g::new(&key, &iv).fill(&mut fast_buf);

@@ -380,24 +380,7 @@ impl Drop for SeedCt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex_array;
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
-    }
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
     #[test]
     fn ct_sboxes_match_tables() {
@@ -466,10 +449,10 @@ mod tests {
     /// beyond the single published key.
     #[test]
     fn round_keys_match_rfc4269_2_3_transcription() {
-        let mut seed_rng = 0x5eed_5eed_5eed_5eedu64;
+        let mut seed_rng = Xorshift64Star::new(0x5eed_5eed_5eed_5eed);
         for _ in 0..256 {
             let mut key = [0u8; 16];
-            fill_bytes(&mut seed_rng, &mut key);
+            seed_rng.fill(&mut key);
             let mut fast = [0u32; 32];
             expand_round_keys(&key, false, &mut fast);
             assert_eq!(fast, schedule_per_rfc4269_2_3(&key));
@@ -552,12 +535,12 @@ mod tests {
 
     #[test]
     fn seed_and_seedct_match_random_vectors() {
-        let mut seed_rng = 0x1234_5678_9abc_def0u64;
+        let mut seed_rng = Xorshift64Star::new(0x1234_5678_9abc_def0);
         for _ in 0..256 {
             let mut key = [0u8; 16];
             let mut block = [0u8; 16];
-            fill_bytes(&mut seed_rng, &mut key);
-            fill_bytes(&mut seed_rng, &mut block);
+            seed_rng.fill(&mut key);
+            seed_rng.fill(&mut block);
 
             let fast = Seed::new(&key);
             let ct = SeedCt::new(&key);

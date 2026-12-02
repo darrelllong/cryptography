@@ -2297,6 +2297,7 @@ pub fn k571() -> CurveParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::Xorshift64Star;
 
     /// Every named curve's base point lies on the curve and has the stated
     /// order, `n·G = ∞`. The differential ladder tests share one `n` between
@@ -3396,34 +3397,11 @@ mod tests {
     // the edge cases 0, 1, 2, n−1, n, n+1 plus deterministic pseudo-random
     // full-width values, so every window boundary is exercised.
 
-    /// A tiny deterministic xorshift64* PRNG for reproducible test scalars.
-    struct XorShift64 {
-        state: u64,
-    }
-
-    impl XorShift64 {
-        fn new(seed: u64) -> Self {
-            // Avoid the fixed point at 0.
-            Self { state: seed | 1 }
-        }
-
-        fn next_u64(&mut self) -> u64 {
-            let mut x = self.state;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.state = x;
-            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-        }
-
-        /// A pseudo-random `BigUint` of `byte_len` bytes.
-        fn random_biguint(&mut self, byte_len: usize) -> BigUint {
-            let mut bytes = vec![0u8; byte_len];
-            for b in bytes.iter_mut() {
-                *b = (self.next_u64() & 0xff) as u8;
-            }
-            BigUint::from_be_bytes(&bytes)
-        }
+    /// A pseudo-random `BigUint` of `byte_len` bytes.
+    fn random_biguint(rng: &mut Xorshift64Star, byte_len: usize) -> BigUint {
+        let mut bytes = vec![0u8; byte_len];
+        rng.fill(&mut bytes);
+        BigUint::from_be_bytes(&bytes)
     }
 
     /// Chord-and-tangent addition on `y² = x³ + ax + b` over `F_p` in affine
@@ -3507,9 +3485,9 @@ mod tests {
             n.clone(),
             n.add(&one),
         ];
-        let mut rng = XorShift64::new(seed);
+        let mut rng = Xorshift64Star::new(seed);
         for _ in 0..random_count {
-            scalars.push(rng.random_biguint(byte_len));
+            scalars.push(random_biguint(&mut rng, byte_len));
         }
 
         for k in &scalars {

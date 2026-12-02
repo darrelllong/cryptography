@@ -433,23 +433,7 @@ impl Drop for Zuc128Ct {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
-    }
+    use crate::test_utils::Xorshift64Star;
 
     // ── Test vectors ─────────────────────────────────────────────────────────
     //
@@ -717,17 +701,17 @@ mod tests {
 
     #[test]
     fn zuc128_and_ct_match_random_streams() {
-        let mut seed = 0x1234_5678_dead_beefu64;
+        let mut rng = Xorshift64Star::new(0x1234_5678_dead_beef);
         for _ in 0..128 {
             let mut key = [0u8; 16];
             let mut iv = [0u8; 16];
-            fill_bytes(&mut seed, &mut key);
-            fill_bytes(&mut seed, &mut iv);
-            let len = (xorshift64(&mut seed) as usize % 2048) + 1;
+            rng.fill(&mut key);
+            rng.fill(&mut iv);
+            let len = rng.below(2048) as usize + 1;
 
             let mut fast_buf = vec![0u8; len];
             let mut ct_buf = vec![0u8; len];
-            fill_bytes(&mut seed, &mut fast_buf);
+            rng.fill(&mut fast_buf);
             ct_buf.copy_from_slice(&fast_buf);
 
             Zuc128::new(&key, &iv).fill(&mut fast_buf);

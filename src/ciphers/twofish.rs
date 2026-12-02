@@ -664,7 +664,7 @@ mod tests {
     // test, KEYSIZE=128, I=0..2). The random sweep checks the fast path
     // against the constant-time path.
     use super::*;
-    use crate::test_utils::decode_hex_array;
+    use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
     /// Run one `ECB_TBL.TXT` entry through both paths of the given types.
     macro_rules! check_tbl_entry {
@@ -855,35 +855,13 @@ mod tests {
         }
     }
 
-    // Deterministic xorshift64* PRNG so the differential test needs no
-    // external rng and reproduces bit-for-bit across runs.
-    struct XorShift64(u64);
-
-    impl XorShift64 {
-        fn next_u64(&mut self) -> u64 {
-            let mut x = self.0;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            self.0 = x;
-            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-        }
-
-        fn fill(&mut self, buf: &mut [u8]) {
-            for chunk in buf.chunks_mut(8) {
-                let bytes = self.next_u64().to_le_bytes();
-                chunk.copy_from_slice(&bytes[..chunk.len()]);
-            }
-        }
-    }
-
     #[test]
     fn fast_roundtrip_and_ct_equivalence_random() {
         // Several thousand pseudorandom blocks under fresh pseudorandom keys:
         // the FAST path must round-trip every block, and its ciphertext must
         // match the constant-time path bit-for-bit (proving the precomputed
         // keyed tables equal the direct h() evaluation).
-        let mut rng = XorShift64(0x1234_5678_9ABC_DEF1);
+        let mut rng = Xorshift64Star::new(0x1234_5678_9ABC_DEF1);
 
         macro_rules! sweep {
             ($fast:ident, $slow:ident, $klen:expr, $iters:expr) => {{
