@@ -65,8 +65,8 @@ use core::fmt;
 use crate::hash::Digest;
 use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{
-    impl_ffc_params, is_in_prime_order_subgroup, random_nonzero_below, validate_prime_order_group,
-    FfcDomain, FfcHash, FfcParameterSize, PrimalityPolicy, MAX_NONCE_DRAWS,
+    impl_ffc_keys, impl_ffc_params, random_nonzero_below, FfcDomain, FfcHash, FfcParameterSize,
+    MAX_NONCE_DRAWS,
 };
 use crate::public_key::rfc6979::{bits_to_int, NonceGenerator};
 use crate::Csprng;
@@ -145,72 +145,9 @@ crate::public_key::ffc_pkix::impl_ffc_parameters_der!(
     "Decode `Dss-Parms` in strict DER, validating the group as [`Self::new`] \
      does. The result carries no seed record."
 );
+impl_ffc_keys!(Dsa, DsaParams, DsaPublicKey, DsaPrivateKey);
 
 impl DsaPublicKey {
-    /// Return the prime modulus.
-    #[must_use]
-    pub fn modulus(&self) -> &BigUint {
-        &self.p
-    }
-
-    /// Return the prime subgroup order.
-    #[must_use]
-    pub fn subgroup_order(&self) -> &BigUint {
-        &self.q
-    }
-
-    /// Return the subgroup generator.
-    #[must_use]
-    pub fn generator(&self) -> &BigUint {
-        &self.g
-    }
-
-    /// Return the public component `y = g^x mod p`.
-    #[must_use]
-    pub fn public_component(&self) -> &BigUint {
-        &self.y
-    }
-
-    /// A public key from validated domain parameters and the public
-    /// component `y`.
-    ///
-    /// `y` must lie in the order-`q` subgroup: `1 < y < p` and
-    /// `y^q ≡ 1 (mod p)`, the FFC full public-key validation of SP 800-56A
-    /// Rev. 3 §5.6.2.3.1 (FIPS 186-4 leaves public-key assurance to SP
-    /// 800-89). Returns `None` otherwise. The group itself was validated when
-    /// `params` was built, so nothing about it is recomputed here.
-    #[must_use]
-    pub fn from_public_component(params: &DsaParams, y: BigUint) -> Option<Self> {
-        let (p, q, g) = (
-            params.modulus(),
-            params.subgroup_order(),
-            params.generator(),
-        );
-        if !is_in_prime_order_subgroup(&y, q, p) {
-            return None;
-        }
-        Some(Self {
-            p: p.clone(),
-            q: q.clone(),
-            g: g.clone(),
-            y,
-            p_ctx: MontgomeryContext::new(p).ok()?,
-        })
-    }
-
-    /// Extract the domain parameters `(p, q, g)` as a standalone
-    /// [`DsaParams`], suitable for generating further key pairs in the group.
-    ///
-    /// A parsed public key has had only the structural (fixed-base) checks,
-    /// but a `DsaParams` is a group this crate will generate secrets over, so
-    /// this runs the hardened validation of [`DsaParams::new`] and returns
-    /// `None` if the parameters do not survive it. Keys store no seed record,
-    /// so the parameters returned have none.
-    #[must_use]
-    pub fn params(&self) -> Option<DsaParams> {
-        DsaParams::new(self.p.clone(), self.q.clone(), self.g.clone())
-    }
-
     /// Hash one message with `H`, then verify the resulting digest.
     #[must_use]
     pub fn verify_message<H: Digest>(&self, message: &[u8], signature: &DsaSignature) -> bool {
@@ -271,38 +208,6 @@ impl DsaPublicKey {
         };
         self.verify(digest, &signature)
     }
-
-    /// Schema fields for the crate-defined serialization formats.
-    fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-            self.y.clone(),
-        ]
-    }
-
-    /// Validate schema fields and rebuild the key with its derived state.
-    ///
-    /// Structural validation (public material): fixed-base primality of `p`
-    /// and `q`, the subgroup relations for `g`, and `y` in the order-`q`
-    /// subgroup (`1 < y < p`, `y^q ≡ 1 (mod p)`). For odd `q` the check on `y`
-    /// is the FFC full public-key validation of SP 800-56A Rev. 3 §5.6.2.3.1;
-    /// FIPS 186-4 leaves the assurance of public-key validity to SP 800-89.
-    fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let q = fields.next()?;
-        let g = fields.next()?;
-        let y = fields.next()?;
-        if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Structural)
-            || !is_in_prime_order_subgroup(&y, &q, &p)
-        {
-            return None;
-        }
-        let p_ctx = MontgomeryContext::new(&p).ok()?;
-        Some(Self { p, q, g, y, p_ctx })
-    }
 }
 
 crate::public_key::io::impl_xml_serialization!(DsaPublicKey, "DsaPublicKey", ["p", "q", "g", "y"]);
@@ -313,57 +218,6 @@ crate::public_key::io::impl_blob_pem_serialization!(
 );
 
 impl DsaPrivateKey {
-    /// Return the prime modulus.
-    #[must_use]
-    pub fn modulus(&self) -> &BigUint {
-        &self.p
-    }
-
-    /// Return the prime subgroup order.
-    #[must_use]
-    pub fn subgroup_order(&self) -> &BigUint {
-        &self.q
-    }
-
-    /// Return the subgroup generator.
-    #[must_use]
-    pub fn generator(&self) -> &BigUint {
-        &self.g
-    }
-
-    /// Return the private exponent `x`.
-    #[must_use]
-    pub fn exponent(&self) -> &BigUint {
-        &self.x
-    }
-
-    /// Extract the domain parameters `(p, q, g)` as a standalone
-    /// [`DsaParams`], suitable for generating further key pairs in the group.
-    ///
-    /// A private key's group has already passed the hardened validation (at
-    /// generation or at parse time), so no further check is needed. Keys store
-    /// no seed record, so the parameters returned have none.
-    #[must_use]
-    pub fn params(&self) -> DsaParams {
-        DsaParams::from_domain(FfcDomain::from_validated_parts(
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-        ))
-    }
-
-    /// Derive the matching public key from this private key.
-    #[must_use]
-    pub fn to_public_key(&self) -> DsaPublicKey {
-        DsaPublicKey {
-            p: self.p.clone(),
-            q: self.q.clone(),
-            g: self.g.clone(),
-            y: self.y.clone(),
-            p_ctx: self.p_ctx.clone(),
-        }
-    }
-
     /// Sign with an explicit nonce `k`.
     ///
     /// `DSA` uses a fresh `k` in `[1, q)` for every signature. This lower-level
@@ -490,36 +344,6 @@ impl DsaPrivateKey {
         let signature = self.sign_message_with_rng::<H, R>(message, rng)?;
         Some(signature.to_key_blob())
     }
-
-    /// Schema fields for the crate-defined serialization formats.
-    fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-            self.x.clone(),
-        ]
-    }
-
-    /// Validate schema fields and rebuild the key with its derived state.
-    ///
-    /// Full validation (private material): hardened primality of `p` and
-    /// `q`, the subgroup relations for `g`, `x ∈ [1, q)`, and `y` recomputed
-    /// from `x` rather than carried.
-    fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let q = fields.next()?;
-        let g = fields.next()?;
-        let x = fields.next()?;
-        if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Hardened)
-            || x.is_zero()
-            || x >= q
-        {
-            return None;
-        }
-        Some(Dsa::key_pair(&p, &q, &g, x)?.1)
-    }
 }
 
 crate::public_key::io::impl_xml_serialization!(
@@ -626,36 +450,6 @@ impl Dsa {
             return None;
         }
         Self::key_pair(p, q, g, secret.clone())
-    }
-
-    /// The key pair of the secret `x ∈ [1, q)` over a validated group, with
-    /// its cached Montgomery context. `None` only for an even `p`, which no
-    /// validated group has.
-    fn key_pair(
-        p: &BigUint,
-        q: &BigUint,
-        g: &BigUint,
-        x: BigUint,
-    ) -> Option<(DsaPublicKey, DsaPrivateKey)> {
-        let p_ctx = MontgomeryContext::new(p).ok()?;
-        let y = p_ctx.pow(g, &x);
-        Some((
-            DsaPublicKey {
-                p: p.clone(),
-                q: q.clone(),
-                g: g.clone(),
-                y: y.clone(),
-                p_ctx: p_ctx.clone(),
-            },
-            DsaPrivateKey {
-                p: p.clone(),
-                q: q.clone(),
-                g: g.clone(),
-                x,
-                y,
-                p_ctx,
-            },
-        ))
     }
 
     /// Generate `DSA` domain parameters by FIPS 186-4: `p` and `q` by

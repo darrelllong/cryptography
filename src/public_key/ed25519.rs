@@ -192,6 +192,8 @@ impl Ed25519PublicKey {
     /// one): such a key binds no secret. A caller that needs the key to
     /// belong to someone should check it with
     /// [`TwistedEdwardsCurve::is_valid_public_point`] on [`Self::public_point`].
+    ///
+    /// [`TwistedEdwardsCurve::is_valid_public_point`]: crate::public_key::ec_edwards::TwistedEdwardsCurve::is_valid_public_point
     #[must_use]
     pub fn from_key_blob(bytes: &[u8]) -> Option<Self> {
         let point = decode_point(bytes)?;

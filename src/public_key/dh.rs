@@ -117,8 +117,8 @@
 use core::fmt;
 
 use crate::public_key::primes::{
-    impl_ffc_params, is_in_prime_order_subgroup, random_nonzero_below, validate_prime_order_group,
-    FfcDomain, FfcHash, FfcParameterSize, PrimalityPolicy,
+    impl_ffc_keys, impl_ffc_params, is_in_prime_order_subgroup, random_nonzero_below, FfcDomain,
+    FfcHash, FfcParameterSize,
 };
 use crate::Csprng;
 use rump::modular::MontgomeryContext;
@@ -192,104 +192,9 @@ crate::public_key::ffc_pkix::impl_ffc_parameters_der!(
      shape only and the result carries no seed record."
 );
 
-// ─── DhPublicKey ──────────────────────────────────────────────────────────────
+// ─── Keys ─────────────────────────────────────────────────────────────────────
 
-impl DhPublicKey {
-    /// The prime modulus `p`.
-    #[must_use]
-    pub fn modulus(&self) -> &BigUint {
-        &self.p
-    }
-
-    /// The prime subgroup order `q` (a divisor of `p − 1`).
-    #[must_use]
-    pub fn subgroup_order(&self) -> &BigUint {
-        &self.q
-    }
-
-    /// The generator `g` of the order-`q` subgroup of `Z_p*`.
-    #[must_use]
-    pub fn generator(&self) -> &BigUint {
-        &self.g
-    }
-
-    /// The public component `y = g^x mod p`.
-    #[must_use]
-    pub fn public_component(&self) -> &BigUint {
-        &self.y
-    }
-
-    /// A peer's public key from validated domain parameters and its public
-    /// component `y`.
-    ///
-    /// `y` must lie in the order-`q` subgroup: `1 < y < p` and
-    /// `y^q ≡ 1 (mod p)`, the FFC full public-key validation of SP 800-56A
-    /// Rev. 3 §5.6.2.3.1. Returns `None` otherwise. The group itself was
-    /// validated when `params` was built, so nothing about it is recomputed.
-    #[must_use]
-    pub fn from_public_component(params: &DhParams, y: BigUint) -> Option<Self> {
-        let (p, q, g) = (
-            params.modulus(),
-            params.subgroup_order(),
-            params.generator(),
-        );
-        if !is_in_prime_order_subgroup(&y, q, p) {
-            return None;
-        }
-        Some(Self {
-            p: p.clone(),
-            q: q.clone(),
-            g: g.clone(),
-            y,
-            p_ctx: MontgomeryContext::new(p).ok()?,
-        })
-    }
-
-    /// Extract the domain parameters `(p, q, g)` as a standalone [`DhParams`],
-    /// suitable for generating further key pairs in the same group.
-    ///
-    /// A parsed public key has had only the structural (fixed-base) checks,
-    /// but a `DhParams` is a group this crate will generate secrets over, so
-    /// this runs the hardened validation of [`DhParams::new`] and returns
-    /// `None` if the peer's parameters do not survive it. Keys store no seed
-    /// record, so the parameters returned have none.
-    #[must_use]
-    pub fn params(&self) -> Option<DhParams> {
-        DhParams::new(self.p.clone(), self.q.clone(), self.g.clone())
-    }
-
-    // ── Serialization ────────────────────────────────────────────────────────
-
-    /// Schema fields for the crate-defined serialization formats.
-    fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-            self.y.clone(),
-        ]
-    }
-
-    /// Validate schema fields and rebuild the key with its derived state.
-    ///
-    /// Structural validation: the size policy, fixed-base primality of `p`
-    /// and `q`, the subgroup relations for `g`, and `y` in the order-`q`
-    /// subgroup (`1 < y < p`, `y^q ≡ 1 (mod p)`).
-    fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let q = fields.next()?;
-        let g = fields.next()?;
-        let y = fields.next()?;
-        if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Structural)
-            || !is_in_prime_order_subgroup(&y, &q, &p)
-        {
-            return None;
-        }
-        let p_ctx = MontgomeryContext::new(&p).ok()?;
-        Some(Self { p, q, g, y, p_ctx })
-    }
-}
+impl_ffc_keys!(Dh, DhParams, DhPublicKey, DhPrivateKey);
 
 crate::public_key::io::impl_xml_serialization!(DhPublicKey, "DhPublicKey", ["p", "q", "g", "y"]);
 crate::public_key::io::impl_blob_pem_serialization!(
@@ -298,60 +203,7 @@ crate::public_key::io::impl_blob_pem_serialization!(
     ["p", "q", "g", "y"]
 );
 
-// ─── DhPrivateKey ─────────────────────────────────────────────────────────────
-
 impl DhPrivateKey {
-    /// The prime modulus `p`.
-    #[must_use]
-    pub fn modulus(&self) -> &BigUint {
-        &self.p
-    }
-
-    /// The prime subgroup order `q` (a divisor of `p − 1`).
-    #[must_use]
-    pub fn subgroup_order(&self) -> &BigUint {
-        &self.q
-    }
-
-    /// The generator `g` of the order-`q` subgroup of `Z_p*`.
-    #[must_use]
-    pub fn generator(&self) -> &BigUint {
-        &self.g
-    }
-
-    /// The private exponent `x ∈ [1, q)`.
-    #[must_use]
-    pub fn exponent(&self) -> &BigUint {
-        &self.x
-    }
-
-    /// Derive the matching public key.
-    #[must_use]
-    pub fn to_public_key(&self) -> DhPublicKey {
-        DhPublicKey {
-            p: self.p.clone(),
-            q: self.q.clone(),
-            g: self.g.clone(),
-            y: self.y.clone(),
-            p_ctx: self.p_ctx.clone(),
-        }
-    }
-
-    /// Extract the domain parameters `(p, q, g)` as a standalone [`DhParams`],
-    /// suitable for generating further key pairs in the same group.
-    ///
-    /// A private key's group has already passed the hardened validation (at
-    /// generation or at parse time), so no further check is needed. Keys store
-    /// no seed record, so the parameters returned have none.
-    #[must_use]
-    pub fn params(&self) -> DhParams {
-        DhParams::from_domain(FfcDomain::from_validated_parts(
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-        ))
-    }
-
     /// Compute the shared group element with a peer's public key: the FFC DH
     /// primitive of SP 800-56A Rev. 3 §5.7.1.1.
     ///
@@ -377,38 +229,6 @@ impl DhPrivateKey {
             return None;
         }
         Some(z)
-    }
-
-    // ── Serialization ────────────────────────────────────────────────────────
-
-    /// Schema fields for the crate-defined serialization formats.
-    fn serial_fields(&self) -> Vec<BigUint> {
-        vec![
-            self.p.clone(),
-            self.q.clone(),
-            self.g.clone(),
-            self.x.clone(),
-        ]
-    }
-
-    /// Validate schema fields and rebuild the key with its derived state.
-    ///
-    /// Full validation: the size policy, hardened primality of `p` and `q`,
-    /// the subgroup relations for `g`, `x ∈ [1, q)`, and `y` recomputed from
-    /// `x`.
-    fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
-        let mut fields = fields.into_iter();
-        let p = fields.next()?;
-        let q = fields.next()?;
-        let g = fields.next()?;
-        let x = fields.next()?;
-        if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Hardened)
-            || x.is_zero()
-            || x >= q
-        {
-            return None;
-        }
-        Some(Dh::key_pair(&p, &q, &g, x)?.1)
     }
 }
 
@@ -546,36 +366,6 @@ impl Dh {
             return None;
         }
         Self::key_pair(p, q, g, secret.clone())
-    }
-
-    /// The key pair of the secret `x ∈ [1, q)` over a validated group, with
-    /// its cached Montgomery context. `None` only for an even `p`, which no
-    /// validated group has.
-    fn key_pair(
-        p: &BigUint,
-        q: &BigUint,
-        g: &BigUint,
-        x: BigUint,
-    ) -> Option<(DhPublicKey, DhPrivateKey)> {
-        let p_ctx = MontgomeryContext::new(p).ok()?;
-        let y = p_ctx.pow(g, &x);
-        Some((
-            DhPublicKey {
-                p: p.clone(),
-                q: q.clone(),
-                g: g.clone(),
-                y: y.clone(),
-                p_ctx: p_ctx.clone(),
-            },
-            DhPrivateKey {
-                p: p.clone(),
-                q: q.clone(),
-                g: g.clone(),
-                x,
-                y,
-                p_ctx,
-            },
-        ))
     }
 }
 

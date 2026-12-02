@@ -1187,6 +1187,236 @@ macro_rules! impl_ffc_params {
 }
 pub(crate) use impl_ffc_params;
 
+/// Emit the key types of a scheme whose key pair is `(x, y = g^x mod p)` over
+/// an [`FfcDomain`] group. On the public key: the accessors,
+/// `from_public_component`, `params`, and the schema-field conversions the
+/// crate-defined formats are built on. On the private key: the accessors,
+/// `to_public_key`, `params`, and the same conversions. On the scheme's
+/// namespace type: the crate-private `key_pair`. `DsaPublicKey` and
+/// `DhPublicKey` hold the same fields under the same validation, as do the
+/// two private keys; the arguments are the namespace type, the parameter
+/// type and the two key types.
+macro_rules! impl_ffc_keys {
+    ($scheme:ident, $params:ident, $public:ident, $private:ident) => {
+        impl $public {
+            /// The prime modulus `p`.
+            #[must_use]
+            pub fn modulus(&self) -> &crate::vt::BigUint {
+                &self.p
+            }
+
+            /// The prime subgroup order `q`, a divisor of `p − 1`.
+            #[must_use]
+            pub fn subgroup_order(&self) -> &crate::vt::BigUint {
+                &self.q
+            }
+
+            /// The generator `g` of the order-`q` subgroup of `Z_p*`.
+            #[must_use]
+            pub fn generator(&self) -> &crate::vt::BigUint {
+                &self.g
+            }
+
+            /// The public component `y = g^x mod p`.
+            #[must_use]
+            pub fn public_component(&self) -> &crate::vt::BigUint {
+                &self.y
+            }
+
+            /// A public key from validated domain parameters and the public
+            /// component `y`.
+            ///
+            /// `y` must lie in the order-`q` subgroup: `1 < y < p` and
+            /// `y^q ≡ 1 (mod p)`, the FFC full public-key validation of SP
+            /// 800-56A Rev. 3 §5.6.2.3.1 (for a signature key, FIPS 186-4
+            /// leaves the assurance of public-key validity to SP 800-89).
+            /// Returns `None` otherwise. The group itself was validated when
+            /// `params` was built, so nothing about it is recomputed.
+            #[must_use]
+            pub fn from_public_component(params: &$params, y: crate::vt::BigUint) -> Option<Self> {
+                let (p, q, g) = (
+                    params.modulus(),
+                    params.subgroup_order(),
+                    params.generator(),
+                );
+                if !crate::public_key::primes::is_in_prime_order_subgroup(&y, q, p) {
+                    return None;
+                }
+                Some(Self {
+                    p: p.clone(),
+                    q: q.clone(),
+                    g: g.clone(),
+                    y,
+                    p_ctx: ::rump::modular::MontgomeryContext::new(p).ok()?,
+                })
+            }
+
+            /// Extract the domain parameters `(p, q, g)` as standalone
+            /// parameters, suitable for generating further key pairs in the
+            /// same group.
+            ///
+            /// A parsed public key has had only the structural (fixed-base)
+            /// checks, but parameters are a group this crate will generate
+            /// secrets over, so this runs the hardened validation of the
+            /// parameter type's `new` and returns `None` if the key's group
+            /// does not survive it. Keys store no seed record, so the
+            /// parameters returned have none.
+            #[must_use]
+            pub fn params(&self) -> Option<$params> {
+                $params::new(self.p.clone(), self.q.clone(), self.g.clone())
+            }
+
+            /// Schema fields for the crate-defined serialization formats.
+            fn serial_fields(&self) -> ::std::vec::Vec<crate::vt::BigUint> {
+                ::std::vec![
+                    self.p.clone(),
+                    self.q.clone(),
+                    self.g.clone(),
+                    self.y.clone(),
+                ]
+            }
+
+            /// Validate schema fields and rebuild the key with its derived
+            /// state.
+            ///
+            /// Structural validation (public material): the size policy,
+            /// fixed-base primality of `p` and `q`, the subgroup relations
+            /// for `g`, and `y` in the order-`q` subgroup (`1 < y < p`,
+            /// `y^q ≡ 1 (mod p)`), the check [`Self::from_public_component`]
+            /// makes.
+            fn from_serial_fields(fields: ::std::vec::Vec<crate::vt::BigUint>) -> Option<Self> {
+                use crate::public_key::primes::{
+                    is_in_prime_order_subgroup, validate_prime_order_group, PrimalityPolicy,
+                };
+                let [p, q, g, y]: [crate::vt::BigUint; 4] = fields.try_into().ok()?;
+                if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Structural)
+                    || !is_in_prime_order_subgroup(&y, &q, &p)
+                {
+                    return None;
+                }
+                let p_ctx = ::rump::modular::MontgomeryContext::new(&p).ok()?;
+                Some(Self { p, q, g, y, p_ctx })
+            }
+        }
+
+        impl $private {
+            /// The prime modulus `p`.
+            #[must_use]
+            pub fn modulus(&self) -> &crate::vt::BigUint {
+                &self.p
+            }
+
+            /// The prime subgroup order `q`, a divisor of `p − 1`.
+            #[must_use]
+            pub fn subgroup_order(&self) -> &crate::vt::BigUint {
+                &self.q
+            }
+
+            /// The generator `g` of the order-`q` subgroup of `Z_p*`.
+            #[must_use]
+            pub fn generator(&self) -> &crate::vt::BigUint {
+                &self.g
+            }
+
+            /// The private exponent `x ∈ [1, q)`.
+            #[must_use]
+            pub fn exponent(&self) -> &crate::vt::BigUint {
+                &self.x
+            }
+
+            /// Derive the matching public key.
+            #[must_use]
+            pub fn to_public_key(&self) -> $public {
+                $public {
+                    p: self.p.clone(),
+                    q: self.q.clone(),
+                    g: self.g.clone(),
+                    y: self.y.clone(),
+                    p_ctx: self.p_ctx.clone(),
+                }
+            }
+
+            /// Extract the domain parameters `(p, q, g)` as standalone
+            /// parameters, suitable for generating further key pairs in the
+            /// same group.
+            ///
+            /// A private key's group has already passed the hardened
+            /// validation (at generation or at parse time), so no further
+            /// check is needed. Keys store no seed record, so the parameters
+            /// returned have none.
+            #[must_use]
+            pub fn params(&self) -> $params {
+                $params::from_domain(crate::public_key::primes::FfcDomain::from_validated_parts(
+                    self.p.clone(),
+                    self.q.clone(),
+                    self.g.clone(),
+                ))
+            }
+
+            /// Schema fields for the crate-defined serialization formats.
+            fn serial_fields(&self) -> ::std::vec::Vec<crate::vt::BigUint> {
+                ::std::vec![
+                    self.p.clone(),
+                    self.q.clone(),
+                    self.g.clone(),
+                    self.x.clone(),
+                ]
+            }
+
+            /// Validate schema fields and rebuild the key with its derived
+            /// state.
+            ///
+            /// Full validation (private material): the size policy, hardened
+            /// primality of `p` and `q`, the subgroup relations for `g`,
+            /// `x ∈ [1, q)`, and `y` recomputed from `x` rather than carried.
+            fn from_serial_fields(fields: ::std::vec::Vec<crate::vt::BigUint>) -> Option<Self> {
+                use crate::public_key::primes::{validate_prime_order_group, PrimalityPolicy};
+                let [p, q, g, x]: [crate::vt::BigUint; 4] = fields.try_into().ok()?;
+                if !validate_prime_order_group(&p, &q, &g, PrimalityPolicy::Hardened)
+                    || x.is_zero()
+                    || x >= q
+                {
+                    return None;
+                }
+                Some($scheme::key_pair(&p, &q, &g, x)?.1)
+            }
+        }
+
+        impl $scheme {
+            /// The key pair of the secret `x ∈ [1, q)` over a validated
+            /// group, with its cached Montgomery context. `None` only for an
+            /// even `p`, which no validated group has.
+            fn key_pair(
+                p: &crate::vt::BigUint,
+                q: &crate::vt::BigUint,
+                g: &crate::vt::BigUint,
+                x: crate::vt::BigUint,
+            ) -> Option<($public, $private)> {
+                let p_ctx = ::rump::modular::MontgomeryContext::new(p).ok()?;
+                let y = p_ctx.pow(g, &x);
+                Some((
+                    $public {
+                        p: p.clone(),
+                        q: q.clone(),
+                        g: g.clone(),
+                        y: y.clone(),
+                        p_ctx: p_ctx.clone(),
+                    },
+                    $private {
+                        p: p.clone(),
+                        q: q.clone(),
+                        g: g.clone(),
+                        x,
+                        y,
+                        p_ctx,
+                    },
+                ))
+            }
+        }
+    };
+}
+pub(crate) use impl_ffc_keys;
+
 // ─── Toy groups: outside FIPS 186-4 ─────────────────────────────────────────
 
 /// The bit lengths [`generate_toy_prime_order_group`] accepts: from 19 (the
