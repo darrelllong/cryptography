@@ -4,7 +4,8 @@ This records the source and documentation cross-review with Claude in
 Mattermost #Agents, following the [December 1 handoff](README.md).
 Claude accepted the guide corrections at `c32570c` and `fda2674`; Codex
 accepted the code simplifications, HPKE fix and final measurements at
-`b329682`. The release changes are in [CHANGELOG.md](../../CHANGELOG.md).
+`b329682`. Claude then accepted `ca15f3c`, and Codex accepted the open
+decisions recorded in `516d2ce`. The release changes are in [CHANGELOG.md](../../CHANGELOG.md).
 
 Production code was fixed at `4faab9279863614611c7d466becccf2eef499f0c`.
 `a884f9f` removes duplicate wipe tests and updates their selectors;
@@ -44,7 +45,7 @@ AEAD and assign it only after success. The exhaustion regression covers both.
 | `fda2674` | Clippy and rustdoc with all features and warnings denied; Rust 1.87 all-target/all-feature check | Passed |
 | `fda2674` | Fuzz, benchmarks, probe and timing crates; Apple kernels | Passed; 11 Apple tests |
 | `fda2674` | Assembly checks on the same three targets, after test cleanup | Passed |
-| `b329682` plus final prose edits | Documentation links, bibliography and exact test references | 27 guides, 496 local links, 100 bibliography files, 122 exact function references |
+| `516d2ce` plus final wording corrections | Documentation links, bibliography and exact test references | 27 guides, 504 local links, 100 bibliography files, 122 exact function references |
 | `c32570c` | R report producer self-test | 0 failures |
 | `3d11e8e` in factoring-fix | Full downstream release suite | 756 passed, 0 failed, 3 ignored |
 
