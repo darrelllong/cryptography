@@ -46,8 +46,6 @@
 //! - D. J. Bernstein, "Curve25519: new Diffie-Hellman speed records" (2006).
 
 use super::fe25519::{fe_from_bytes, fe_mul_small, fe_to_bytes, Fe};
-#[cfg(test)]
-use super::fe25519::{fe_invert, fe_mul};
 use crate::ct::zeroize_slice;
 use crate::public_key::curve_pkix::{self, ID_X25519};
 use crate::public_key::pkix::{pem_decode, pem_encode, PRIVATE_KEY_LABEL, PUBLIC_KEY_LABEL};
@@ -325,70 +323,68 @@ mod tests {
     use crate::public_key::pkix::{AlgorithmIdentifier, OneAsymmetricKey};
     use crate::test_utils::{decode_hex_array, openssl3, ScratchFile};
 
+    /// One RFC 7748 §5.2 single-step vector: `X25519(k, u)` is `expected`.
+    fn assert_scalar_mult(k: &str, u: &str, expected: &str) {
+        assert_eq!(
+            X25519::scalar_mult(&decode_hex_array(k), &decode_hex_array(u)),
+            decode_hex_array::<32>(expected)
+        );
+    }
+
+    /// RFC 7748 §5.2's iterated procedure: `k = u = 9`, then `iterations`
+    /// times `(k, u) ← (X25519(k, u), k)`. The result is `k`.
+    fn iterated(iterations: usize) -> [u8; 32] {
+        let mut k = [0u8; 32];
+        k[0] = 9;
+        let mut u = k;
+        for _ in 0..iterations {
+            let next = X25519::scalar_mult(&k, &u);
+            u = k;
+            k = next;
+        }
+        k
+    }
+
     /// RFC 7748 §5.2 first single-step vector.
     #[test]
     fn rfc7748_section5_2_vector_1() {
-        let k = decode_hex_array::<32>(
+        assert_scalar_mult(
             "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
-        );
-        let u = decode_hex_array::<32>(
             "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
-        );
-        let expected = decode_hex_array::<32>(
             "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
         );
-        assert_eq!(X25519::scalar_mult(&k, &u), expected);
     }
 
     /// RFC 7748 §5.2 second single-step vector.
     #[test]
     fn rfc7748_section5_2_vector_2() {
-        let k = decode_hex_array::<32>(
+        assert_scalar_mult(
             "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
-        );
-        let u = decode_hex_array::<32>(
             "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
-        );
-        let expected = decode_hex_array::<32>(
             "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
         );
-        assert_eq!(X25519::scalar_mult(&k, &u), expected);
     }
 
     /// RFC 7748 §5.2 iterated test, after 1 iteration.
     #[test]
     fn rfc7748_section5_2_iter_1() {
-        let mut k = decode_hex_array::<32>(
-            "0900000000000000000000000000000000000000000000000000000000000000",
+        assert_eq!(
+            iterated(1),
+            decode_hex_array::<32>(
+                "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079"
+            )
         );
-        let mut u = k;
-        let next = X25519::scalar_mult(&k, &u);
-        u = k;
-        k = next;
-        let expected = decode_hex_array::<32>(
-            "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
-        );
-        assert_eq!(k, expected);
-        // Silence unused-warning on `u`: it would be the next u-coordinate input.
-        let _ = u;
     }
 
     /// RFC 7748 §5.2 iterated test, after 1000 iterations.
     #[test]
     fn rfc7748_section5_2_iter_1000() {
-        let mut k = decode_hex_array::<32>(
-            "0900000000000000000000000000000000000000000000000000000000000000",
+        assert_eq!(
+            iterated(1000),
+            decode_hex_array::<32>(
+                "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51"
+            )
         );
-        let mut u = k;
-        for _ in 0..1000 {
-            let next = X25519::scalar_mult(&k, &u);
-            u = k;
-            k = next;
-        }
-        let expected = decode_hex_array::<32>(
-            "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51",
-        );
-        assert_eq!(k, expected);
     }
 
     /// RFC 7748 §5.2 iterated test, after 1 000 000 iterations.
@@ -397,19 +393,12 @@ mod tests {
     #[test]
     #[ignore = "RFC 7748 1M-iteration test; run with --release --ignored"]
     fn rfc7748_section5_2_iter_1m_x25519() {
-        let mut k = decode_hex_array::<32>(
-            "0900000000000000000000000000000000000000000000000000000000000000",
+        assert_eq!(
+            iterated(1_000_000),
+            decode_hex_array::<32>(
+                "7c3911e0ab2586fd864497297e575e6f3bc601c0883c30df5f4dd2d24f665424"
+            )
         );
-        let mut u = k;
-        for _ in 0..1_000_000 {
-            let next = X25519::scalar_mult(&k, &u);
-            u = k;
-            k = next;
-        }
-        let expected = decode_hex_array::<32>(
-            "7c3911e0ab2586fd864497297e575e6f3bc601c0883c30df5f4dd2d24f665424",
-        );
-        assert_eq!(k, expected);
     }
 
     /// Round-trip: A * (B * G) == B * (A * G).
@@ -435,25 +424,6 @@ mod tests {
         // u = 0 is a low-order point; scalar_mult(_, 0) returns 0.
         let zero_pub = X25519PublicKey::from_raw_bytes(&[0u8; 32]);
         assert!(secret.agree(&zero_pub).is_none());
-    }
-
-    /// Field-arithmetic sanity: x * x^(-1) ≡ 1 for a few inputs.
-    #[test]
-    fn field_invert_inverse_of_self() {
-        for seed in [1u8, 2, 7, 99, 0xfe] {
-            let mut bytes = [0u8; 32];
-            bytes[0] = seed;
-            bytes[5] = seed.wrapping_add(3);
-            bytes[17] = seed ^ 0xa5;
-            let x = fe_from_bytes(&bytes);
-            let inv = fe_invert(&x);
-            let prod = fe_mul(&x, &inv);
-            assert_eq!(fe_to_bytes(&prod), {
-                let mut one = [0u8; 32];
-                one[0] = 1;
-                one
-            });
-        }
     }
 
     /// RFC 8410 §10.2: a certificate for an X25519 key, as printed. Errata 6936

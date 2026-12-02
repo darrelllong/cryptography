@@ -255,7 +255,9 @@ impl Ecdh {
 #[cfg(test)]
 mod tests {
     use super::{Ecdh, EcdhPrivateKey, EcdhPublicKey};
-    use crate::public_key::ec::{b163, p256, p384, p521, secp256k1};
+    use crate::public_key::ec::{
+        b163, k163, p256, p384, p521, secp256k1, AffinePoint, CurveParams,
+    };
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
@@ -264,10 +266,10 @@ mod tests {
     /// so `d · Q_peer` on a foreign curve is the invalid-curve attack.
     #[test]
     fn agreement_rejects_peer_on_a_different_curve() {
-        let mut rng = crate::CtrDrbgAes256::new(&[0x7Bu8; 48]);
-        let (_, alice) = Ecdh::generate(crate::public_key::ec::p256(), &mut rng);
-        let (bob_p384, _) = Ecdh::generate(crate::public_key::ec::p384(), &mut rng);
-        let (bob_k1, _) = Ecdh::generate(crate::public_key::ec::secp256k1(), &mut rng);
+        let mut rng = CtrDrbgAes256::new(&[0x7Bu8; 48]);
+        let (_, alice) = Ecdh::generate(p256(), &mut rng);
+        let (bob_p384, _) = Ecdh::generate(p384(), &mut rng);
+        let (bob_k1, _) = Ecdh::generate(secp256k1(), &mut rng);
         assert!(alice.agree_x_coordinate(&bob_p384).is_none());
         assert!(alice.agree_x_coordinate(&bob_k1).is_none());
     }
@@ -276,14 +278,11 @@ mod tests {
     /// the curve equation but is not a field element.
     #[test]
     fn key_blob_rejects_non_canonical_public_coordinate() {
-        let mut rng = crate::CtrDrbgAes256::new(&[0x7Cu8; 48]);
-        let (public, _) = Ecdh::generate(crate::public_key::ec::p256(), &mut rng);
+        let mut rng = CtrDrbgAes256::new(&[0x7Cu8; 48]);
+        let (public, _) = Ecdh::generate(p256(), &mut rng);
         let shifted = EcdhPublicKey {
             curve: public.curve.clone(),
-            q: crate::public_key::ec::AffinePoint::new(
-                public.q.x.add(&public.curve.p),
-                public.q.y.clone(),
-            ),
+            q: AffinePoint::new(public.q.x.add(&public.curve.p), public.q.y.clone()),
         };
         assert!(EcdhPublicKey::from_key_blob(&shifted.to_key_blob()).is_none());
         assert!(EcdhPublicKey::from_key_blob(&public.to_key_blob()).is_some());
@@ -305,57 +304,42 @@ mod tests {
 
     // ── Agreement ─────────────────────────────────────────────────────────────
 
-    #[test]
-    fn agreement_p256() {
+    /// Two key pairs generated on `curve` agree on one shared secret, of
+    /// `secret_len` octets: the field element's width, `⌈log₂ q / 8⌉`
+    /// (SEC 1 §2.3.5).
+    fn agreement_on(curve: &CurveParams, secret_len: usize) {
         let mut rng = rng();
-        let (pub_a, priv_a) = Ecdh::generate(p256(), &mut rng);
-        let (pub_b, priv_b) = Ecdh::generate(p256(), &mut rng);
+        let (pub_a, priv_a) = Ecdh::generate(curve.clone(), &mut rng);
+        let (pub_b, priv_b) = Ecdh::generate(curve.clone(), &mut rng);
         let shared_a = priv_a.agree_x_coordinate(&pub_b).expect("agree A");
         let shared_b = priv_b.agree_x_coordinate(&pub_a).expect("agree B");
         assert_eq!(shared_a, shared_b);
-        assert_eq!(shared_a.len(), 32); // P-256 coord_len
+        assert_eq!(shared_a.len(), secret_len);
+    }
+
+    #[test]
+    fn agreement_p256() {
+        agreement_on(&p256(), 32);
     }
 
     #[test]
     fn agreement_p384() {
-        let mut rng = rng();
-        let (pub_a, priv_a) = Ecdh::generate(p384(), &mut rng);
-        let (pub_b, priv_b) = Ecdh::generate(p384(), &mut rng);
-        let shared_a = priv_a.agree_x_coordinate(&pub_b).expect("agree A");
-        let shared_b = priv_b.agree_x_coordinate(&pub_a).expect("agree B");
-        assert_eq!(shared_a, shared_b);
-        assert_eq!(shared_a.len(), 48); // P-384 coord_len
+        agreement_on(&p384(), 48);
     }
 
     #[test]
     fn agreement_secp256k1() {
-        let mut rng = rng();
-        let (pub_a, priv_a) = Ecdh::generate(secp256k1(), &mut rng);
-        let (pub_b, priv_b) = Ecdh::generate(secp256k1(), &mut rng);
-        let shared_a = priv_a.agree_x_coordinate(&pub_b).expect("agree A");
-        let shared_b = priv_b.agree_x_coordinate(&pub_a).expect("agree B");
-        assert_eq!(shared_a, shared_b);
+        agreement_on(&secp256k1(), 32);
     }
 
     #[test]
     fn agreement_p521() {
-        let mut rng = rng();
-        let (pub_a, priv_a) = Ecdh::generate(p521(), &mut rng);
-        let (pub_b, priv_b) = Ecdh::generate(p521(), &mut rng);
-        let shared_a = priv_a.agree_x_coordinate(&pub_b).expect("agree A");
-        let shared_b = priv_b.agree_x_coordinate(&pub_a).expect("agree B");
-        assert_eq!(shared_a, shared_b);
-        assert_eq!(shared_a.len(), 66); // P-521 coord_len
+        agreement_on(&p521(), 66);
     }
 
     #[test]
     fn agreement_b163() {
-        let mut rng = rng();
-        let (pub_a, priv_a) = Ecdh::generate(b163(), &mut rng);
-        let (pub_b, priv_b) = Ecdh::generate(b163(), &mut rng);
-        let shared_a = priv_a.agree_x_coordinate(&pub_b).expect("agree A");
-        let shared_b = priv_b.agree_x_coordinate(&pub_a).expect("agree B");
-        assert_eq!(shared_a, shared_b);
+        agreement_on(&b163(), 21);
     }
 
     #[test]
@@ -412,7 +396,7 @@ mod tests {
         }
     }
 
-    // ── to_bytes / from_bytes ────────────────────────────────────────────────
+    // ── to_wire_bytes / from_wire_bytes ──────────────────────────────────────
 
     #[test]
     fn to_bytes_from_bytes_roundtrip() {
@@ -420,7 +404,7 @@ mod tests {
         let (public, _) = Ecdh::generate(p256(), &mut rng);
         let bytes = public.to_wire_bytes();
         assert_eq!(bytes[0], 0x04); // uncompressed prefix
-        let recovered = EcdhPublicKey::from_wire_bytes(p256(), &bytes).expect("from_bytes");
+        let recovered = EcdhPublicKey::from_wire_bytes(p256(), &bytes).expect("wire bytes");
         assert_eq!(recovered.q, public.q);
     }
 
@@ -434,64 +418,9 @@ mod tests {
         assert_eq!(derived.q, public.q);
     }
 
-    // ── Serialization ─────────────────────────────────────────────────────────
-
-    #[test]
-    fn public_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdh::generate(p256(), &mut rng);
-        let blob = public.to_key_blob();
-        let recovered = EcdhPublicKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdh::generate(p256(), &mut rng);
-        let blob = private.to_key_blob();
-        let recovered = EcdhPrivateKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn public_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdh::generate(p384(), &mut rng);
-        let pem = public.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECDH PUBLIC KEY"));
-        let recovered = EcdhPublicKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdh::generate(p384(), &mut rng);
-        let pem = private.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECDH PRIVATE KEY"));
-        let recovered = EcdhPrivateKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn public_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdh::generate(secp256k1(), &mut rng);
-        let xml = public.to_xml();
-        assert!(xml.contains("EcdhPublicKey"));
-        let recovered = EcdhPublicKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdh::generate(secp256k1(), &mut rng);
-        let xml = private.to_xml();
-        let recovered = EcdhPrivateKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.d, private.d);
-    }
+    // ── Debug ─────────────────────────────────────────────────────────────────
+    //
+    // The key blob, PEM and XML round trips are `ec_key_io_tests!`'s, above.
 
     #[test]
     fn debug_private_key_redacted() {
@@ -519,8 +448,6 @@ mod tests {
     /// peer assembled around them yields nothing. Honest keys pass.
     #[test]
     fn public_key_imports_refuse_the_identity_and_every_invalid_point() {
-        use crate::public_key::ec::{k163, AffinePoint};
-
         let mut rng = rng();
         let (p256_key, p256_private) = Ecdh::generate(p256(), &mut rng);
         let curve = p256_key.curve.clone();
@@ -571,8 +498,6 @@ mod tests {
     /// which is why `d = 1` on the same parameters is refused there too.
     #[test]
     fn private_key_whose_public_point_is_the_identity_is_refused() {
-        use crate::public_key::ec::{AffinePoint, CurveParams};
-
         let named = p256();
         let tripled = CurveParams::new(
             named.p.clone(),

@@ -365,7 +365,7 @@ mod tests {
         encode_biguints, EdwardsElGamal, EdwardsElGamalCiphertext, EdwardsElGamalPrivateKey,
         EdwardsElGamalPublicKey,
     };
-    use crate::public_key::ec_edwards::ed25519;
+    use crate::public_key::ec_edwards::{ed25519, EdwardsPoint};
     use crate::public_key::io::xml_wrap;
     use crate::test_utils::decode_hex;
     use crate::CtrDrbgAes256;
@@ -558,10 +558,7 @@ mod tests {
     fn ciphertext_rejects_low_order_component() {
         let curve = ed25519();
         let base = curve.base_point();
-        let order_two = crate::public_key::ec_edwards::EdwardsPoint::new(
-            BigUint::zero(),
-            curve.p.sub(&BigUint::one()),
-        );
+        let order_two = EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one()));
         let blob = encode_biguints(&[&order_two.x, &order_two.y, &base.x, &base.y]);
         assert!(
             EdwardsElGamalCiphertext::from_key_blob(&curve, &blob).is_none(),

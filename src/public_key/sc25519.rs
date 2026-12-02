@@ -200,26 +200,19 @@ mod tests {
     use crate::test_utils::Xorshift64Star;
     use crate::vt::BigUint;
 
+    /// Four little-endian limbs as a big integer, read without the code
+    /// under test.
+    fn limbs_to_biguint(limbs: &[u64; LIMBS]) -> BigUint {
+        let bytes: Vec<u8> = limbs.iter().flat_map(|limb| limb.to_le_bytes()).collect();
+        BigUint::from_le_bytes(&bytes)
+    }
+
     fn order() -> BigUint {
-        let mut be = L;
-        be.reverse();
-        let mut bytes = Vec::new();
-        for limb in be {
-            bytes.extend_from_slice(&limb.to_be_bytes());
-        }
-        BigUint::from_be_bytes(&bytes)
+        limbs_to_biguint(&L)
     }
 
     fn as_biguint(scalar: &Scalar) -> BigUint {
-        let mut be = scalar.to_le_bytes();
-        be.reverse();
-        BigUint::from_be_bytes(&be)
-    }
-
-    fn from_le(bytes: &[u8]) -> BigUint {
-        let mut be = bytes.to_vec();
-        be.reverse();
-        BigUint::from_be_bytes(&be)
+        BigUint::from_le_bytes(&scalar.to_le_bytes())
     }
 
     /// The constants are what their definitions say.
@@ -234,11 +227,7 @@ mod tests {
 
         // R^2 mod L, with R = 2^256.
         let r2 = two.pow_u64(512).rem(&order());
-        let mut bytes = Vec::new();
-        for limb in R2 {
-            bytes.extend_from_slice(&limb.to_le_bytes());
-        }
-        assert_eq!(from_le(&bytes), r2, "R^2 mod L");
+        assert_eq!(limbs_to_biguint(&R2), r2, "R^2 mod L");
 
         // L * (-L^-1 mod 2^64) ≡ -1 (mod 2^64).
         let low = L[0].wrapping_mul(L_INVERSE_NEGATED);
@@ -253,33 +242,30 @@ mod tests {
         let mut wide = [0u8; WIDE_BYTES];
 
         // Zero, one, L itself, L - 1, and 2^512 - 1.
-        let cases: [[u8; WIDE_BYTES]; 5] = [
+        let widened = |low: [u8; SC_BYTES]| {
+            let mut w = [0u8; WIDE_BYTES];
+            w[..SC_BYTES].copy_from_slice(&low);
+            w
+        };
+        let mut one = [0u8; SC_BYTES];
+        one[0] = 1;
+        let l = Scalar(L).to_le_bytes();
+        let mut l_minus_one = l;
+        l_minus_one[0] -= 1;
+        let cases = [
             [0u8; WIDE_BYTES],
-            {
-                let mut w = [0u8; WIDE_BYTES];
-                w[0] = 1;
-                w
-            },
-            {
-                let mut w = [0u8; WIDE_BYTES];
-                for (i, limb) in L.iter().enumerate() {
-                    w[i * 8..i * 8 + 8].copy_from_slice(&limb.to_le_bytes());
-                }
-                w
-            },
-            {
-                let mut w = [0u8; WIDE_BYTES];
-                for (i, limb) in L.iter().enumerate() {
-                    w[i * 8..i * 8 + 8].copy_from_slice(&limb.to_le_bytes());
-                }
-                w[0] -= 1;
-                w
-            },
+            widened(one),
+            widened(l),
+            widened(l_minus_one),
             [0xff; WIDE_BYTES],
         ];
         for case in cases {
             let mine = as_biguint(&reduce_wide(&case));
-            assert_eq!(mine, from_le(&case).rem(&modulus), "reduce_wide");
+            assert_eq!(
+                mine,
+                BigUint::from_le_bytes(&case).rem(&modulus),
+                "reduce_wide"
+            );
         }
 
         let mut rng = Xorshift64Star::new(0x243f_6a88_85a3_08d3);
@@ -288,7 +274,7 @@ mod tests {
             let reduced = reduce_wide(&wide);
             assert_eq!(
                 as_biguint(&reduced),
-                from_le(&wide).rem(&modulus),
+                BigUint::from_le_bytes(&wide).rem(&modulus),
                 "reduce_wide on a pseudorandom digest"
             );
 

@@ -249,7 +249,7 @@ fn negate(p: &Point) -> Point {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fe25519::fe_neg;
+    use super::super::fe25519::{fe_from_bytes, fe_neg};
     use super::*;
     use crate::public_key::ec_edwards::ed25519;
     use crate::test_utils::decode_hex_array;
@@ -263,7 +263,7 @@ mod tests {
         let small = |v: u64| {
             let mut bytes = [0u8; FE_BYTES];
             bytes[..8].copy_from_slice(&v.to_le_bytes());
-            super::super::fe25519::fe_from_bytes(&bytes)
+            fe_from_bytes(&bytes)
         };
         let derived_d = fe_mul(&fe_neg(&small(121_665)), &fe_invert(&small(121_666)));
         assert_eq!(
@@ -317,9 +317,8 @@ mod tests {
         let curve = ed25519();
         let check = |scalar: [u8; FE_BYTES], what: &str| {
             let mine = compress(&scalar_mul_base(&scalar));
-            let mut be = scalar;
-            be.reverse();
-            let theirs = curve.encode_point(&curve.scalar_mul_base(&BigUint::from_be_bytes(&be)));
+            let theirs =
+                curve.encode_point(&curve.scalar_mul_base(&BigUint::from_le_bytes(&scalar)));
             assert_eq!(mine.to_vec(), theirs, "{what}");
         };
 

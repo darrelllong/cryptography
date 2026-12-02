@@ -706,7 +706,9 @@ mod tests {
     use super::{
         koblitz_capacity, EcElGamal, EcElGamalCiphertext, EcElGamalPrivateKey, EcElGamalPublicKey,
     };
-    use crate::public_key::ec::{b163, k163, k571, p224, p256, p384, p521, secp256k1, CurveParams};
+    use crate::public_key::ec::{
+        b163, k163, k571, p224, p256, p384, p521, secp256k1, AffinePoint, CurveParams,
+    };
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
@@ -725,8 +727,8 @@ mod tests {
     /// coordinate, and a point off the curve are all refused.
     #[test]
     fn decrypt_point_rejects_invalid_ciphertext_components() {
-        let mut rng = crate::CtrDrbgAes256::new(&[0x3Cu8; 48]);
-        let curve = crate::public_key::ec::p256();
+        let mut rng = CtrDrbgAes256::new(&[0x3Cu8; 48]);
+        let curve = p256();
         let (public, private) = EcElGamal::generate(curve.clone(), &mut rng);
         let ct = public
             .encrypt_point(&curve.base_point(), &mut rng)
@@ -734,23 +736,20 @@ mod tests {
         assert!(private.decrypt_point(&ct).is_some());
 
         let infinity_c1 = EcElGamalCiphertext {
-            c1: crate::public_key::ec::AffinePoint::infinity(),
+            c1: AffinePoint::infinity(),
             c2: ct.c2.clone(),
         };
         assert!(private.decrypt_point(&infinity_c1).is_none());
 
         let shifted_c1 = EcElGamalCiphertext {
-            c1: crate::public_key::ec::AffinePoint::new(ct.c1.x.add(&curve.p), ct.c1.y.clone()),
+            c1: AffinePoint::new(ct.c1.x.add(&curve.p), ct.c1.y.clone()),
             c2: ct.c2.clone(),
         };
         assert!(private.decrypt_point(&shifted_c1).is_none());
 
         let off_curve_c2 = EcElGamalCiphertext {
             c1: ct.c1.clone(),
-            c2: crate::public_key::ec::AffinePoint::new(
-                ct.c2.x.clone(),
-                ct.c2.y.add(&BigUint::one()),
-            ),
+            c2: AffinePoint::new(ct.c2.x.clone(), ct.c2.y.add(&BigUint::one())),
         };
         assert!(private.decrypt_point(&off_curve_c2).is_none());
         assert!(private.decrypt(&off_curve_c2).is_none());
@@ -779,7 +778,7 @@ mod tests {
     fn point_roundtrip_infinity() {
         let mut rng = rng();
         let (public, private) = EcElGamal::generate(p256(), &mut rng);
-        let m = crate::public_key::ec::AffinePoint::infinity();
+        let m = AffinePoint::infinity();
         let ct = public
             .encrypt_point(&m, &mut rng)
             .expect("∞ is a plaintext");
@@ -807,7 +806,6 @@ mod tests {
     /// of `0` or `n` is refused with a good plaintext.
     #[test]
     fn encrypt_point_refuses_plaintexts_outside_the_subgroup() {
-        use crate::public_key::ec::AffinePoint;
         let mut rng = rng();
         let curve = k163();
         let (public, _) = EcElGamal::generate(curve.clone(), &mut rng);
@@ -836,34 +834,29 @@ mod tests {
 
     // ── Byte-level encrypt / decrypt ──────────────────────────────────────────
 
-    #[test]
-    fn bytes_roundtrip_p256() {
+    /// A message encrypts under a key generated on `curve` and decrypts to
+    /// itself.
+    fn bytes_round_trip(curve: CurveParams) {
         let mut rng = rng();
-        let (public, private) = EcElGamal::generate(p256(), &mut rng);
+        let (public, private) = EcElGamal::generate(curve, &mut rng);
         let msg = b"hello EC-ElGamal";
         let ct = public.encrypt(msg, &mut rng).expect("encrypt");
-        let recovered = private.decrypt(&ct).expect("valid ciphertext");
-        assert_eq!(recovered, msg);
+        assert_eq!(private.decrypt(&ct).as_deref(), Some(msg.as_slice()));
+    }
+
+    #[test]
+    fn bytes_roundtrip_p256() {
+        bytes_round_trip(p256());
     }
 
     #[test]
     fn bytes_roundtrip_p384() {
-        let mut rng = rng();
-        let (public, private) = EcElGamal::generate(p384(), &mut rng);
-        let msg = b"p384 message bytes";
-        let ct = public.encrypt(msg, &mut rng).expect("encrypt");
-        let recovered = private.decrypt(&ct).expect("valid ciphertext");
-        assert_eq!(recovered, msg);
+        bytes_round_trip(p384());
     }
 
     #[test]
     fn bytes_roundtrip_secp256k1() {
-        let mut rng = rng();
-        let (public, private) = EcElGamal::generate(secp256k1(), &mut rng);
-        let msg = b"secp256k1 test";
-        let ct = public.encrypt(msg, &mut rng).expect("encrypt");
-        let recovered = private.decrypt(&ct).expect("valid ciphertext");
-        assert_eq!(recovered, msg);
+        bytes_round_trip(secp256k1());
     }
 
     /// Every message of every admissible length encrypts and decrypts on a
@@ -909,11 +902,7 @@ mod tests {
     /// root, so the embedding works there too.
     #[test]
     fn bytes_roundtrip_p224() {
-        let mut rng = rng();
-        let (public, private) = EcElGamal::generate(p224(), &mut rng);
-        let msg = b"p224 message bytes";
-        let ct = public.encrypt(msg, &mut rng).expect("encrypt");
-        assert_eq!(private.decrypt(&ct).as_deref(), Some(msg.as_slice()));
+        bytes_round_trip(p224());
     }
 
     /// The Koblitz capacity is `⌊(bits − 1)/8⌋ − 1` octets: a message of
@@ -1059,42 +1048,33 @@ mod tests {
     }
 
     // ── Serialization ─────────────────────────────────────────────────────────
-
-    #[test]
-    fn public_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = EcElGamal::generate(p256(), &mut rng);
-        let blob = public.to_key_blob();
-        let recovered = EcElGamalPublicKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.q, public.q);
-    }
+    //
+    // The key blob, PEM and XML round trips of keys are `ec_key_io_tests!`'s,
+    // above.
 
     #[test]
     fn public_key_bytes_roundtrip() {
         let mut rng = rng();
         let (public, _) = EcElGamal::generate(p256(), &mut rng);
         let bytes = public.to_wire_bytes();
-        let recovered = EcElGamalPublicKey::from_wire_bytes(p256(), &bytes).expect("from_bytes");
+        let recovered = EcElGamalPublicKey::from_wire_bytes(p256(), &bytes).expect("wire bytes");
         assert_eq!(recovered.q, public.q);
     }
 
     #[test]
-    fn private_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = EcElGamal::generate(p256(), &mut rng);
-        let blob = private.to_key_blob();
-        let recovered = EcElGamalPrivateKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn ciphertext_binary_roundtrip() {
+    fn ciphertext_serialization_roundtrip() {
         let mut rng = rng();
         let (public, _) = EcElGamal::generate(p256(), &mut rng);
         let ct = public.encrypt(b"test", &mut rng).expect("encrypt");
-        let blob = ct.to_key_blob();
-        let recovered = EcElGamalCiphertext::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered, ct);
+        assert_eq!(
+            EcElGamalCiphertext::from_key_blob(&ct.to_key_blob()),
+            Some(ct.clone())
+        );
+        assert_eq!(
+            EcElGamalCiphertext::from_pem(&ct.to_pem()),
+            Some(ct.clone())
+        );
+        assert_eq!(EcElGamalCiphertext::from_xml(&ct.to_xml()), Some(ct));
     }
 
     #[test]
@@ -1155,65 +1135,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn public_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = EcElGamal::generate(p384(), &mut rng);
-        let pem = public.to_pem();
-        assert!(pem.contains("EC-ELGAMAL PUBLIC KEY"));
-        let recovered = EcElGamalPublicKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = EcElGamal::generate(p384(), &mut rng);
-        let pem = private.to_pem();
-        assert!(pem.contains("EC-ELGAMAL PRIVATE KEY"));
-        let recovered = EcElGamalPrivateKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn ciphertext_pem_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = EcElGamal::generate(p256(), &mut rng);
-        let ct = public.encrypt(b"pem test", &mut rng).expect("encrypt");
-        let pem = ct.to_pem();
-        let recovered = EcElGamalCiphertext::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered, ct);
-    }
-
-    #[test]
-    fn public_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = EcElGamal::generate(secp256k1(), &mut rng);
-        let xml = public.to_xml();
-        assert!(xml.contains("EcElGamalPublicKey"));
-        let recovered = EcElGamalPublicKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = EcElGamal::generate(secp256k1(), &mut rng);
-        let xml = private.to_xml();
-        let recovered = EcElGamalPrivateKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn ciphertext_xml_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = EcElGamal::generate(p256(), &mut rng);
-        let ct = public.encrypt(b"xml test", &mut rng).expect("encrypt");
-        let xml = ct.to_xml();
-        let recovered = EcElGamalCiphertext::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered, ct);
-    }
-
     // ── Debug redaction ───────────────────────────────────────────────────────
 
     #[test]
@@ -1243,8 +1164,6 @@ mod tests {
     /// Honest keys pass.
     #[test]
     fn public_key_imports_refuse_the_identity_and_every_invalid_point() {
-        use crate::public_key::ec::{k163, AffinePoint};
-
         let mut rng = CtrDrbgAes256::new(&[0x5a; 48]);
         let (p256_key, _) = EcElGamal::generate(p256(), &mut rng);
         let curve = p256_key.curve.clone();
@@ -1299,8 +1218,6 @@ mod tests {
     /// `CurveParams::from_explicit` rejects them.
     #[test]
     fn private_key_whose_public_point_is_the_identity_is_refused() {
-        use crate::public_key::ec::AffinePoint;
-
         let named = p256();
         let tripled = CurveParams::new(
             named.p.clone(),

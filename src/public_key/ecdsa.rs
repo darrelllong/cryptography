@@ -626,7 +626,8 @@ fn digest_to_scalar(digest: &[u8], modulus: &BigUint) -> BigUint {
 #[cfg(test)]
 mod tests {
     use super::{Ecdsa, EcdsaPrivateKey, EcdsaPublicKey, EcdsaSignature};
-    use crate::public_key::ec::{b163, p256, p384, p521, secp256k1};
+    use crate::hash::Digest;
+    use crate::public_key::ec::{b163, p256, p384, p521, secp256k1, AffinePoint, CurveParams};
     use crate::public_key::io::encode_biguints;
     use crate::test_utils::decode_hex;
     use crate::{CtrDrbgAes256, Sha256, Sha384, Sha512};
@@ -650,8 +651,8 @@ mod tests {
     /// textbook curve of Paar and Pelzl, *Understanding Cryptography*
     /// (Springer, 2010), Example 9.5. Small enough to check every signature
     /// by hand.
-    fn toy_curve() -> crate::public_key::ec::CurveParams {
-        crate::public_key::ec::CurveParams::new(
+    fn toy_curve() -> CurveParams {
+        CurveParams::new(
             BigUint::from_u64(17),
             BigUint::from_u64(2),
             BigUint::from_u64(2),
@@ -665,49 +666,38 @@ mod tests {
 
     // ── Sign-and-verify round trips ──────────────────────────────────────────
 
+    /// A key generated on `curve` signs a message hashed with `H` and
+    /// verifies its own signature.
+    fn sign_verify_round_trip<H: Digest>(curve: CurveParams) {
+        let (public, private) = Ecdsa::generate(curve, &mut rng());
+        let msg = b"ecdsa round trip";
+        let sig = private.sign_message::<H>(msg).expect("sign");
+        assert!(public.verify_message::<H>(msg, &sig));
+    }
+
     #[test]
     fn sign_verify_roundtrip_p256() {
-        let mut rng = rng();
-        let (public, private) = Ecdsa::generate(p256(), &mut rng);
-        let msg = b"hello world";
-        let sig = private.sign_message::<Sha256>(msg).expect("sign");
-        assert!(public.verify_message::<Sha256>(msg, &sig));
+        sign_verify_round_trip::<Sha256>(p256());
     }
 
     #[test]
     fn sign_verify_roundtrip_p384() {
-        let mut rng = rng();
-        let (public, private) = Ecdsa::generate(p384(), &mut rng);
-        let msg = b"p384 test message";
-        let sig = private.sign_message::<Sha384>(msg).expect("sign");
-        assert!(public.verify_message::<Sha384>(msg, &sig));
+        sign_verify_round_trip::<Sha384>(p384());
     }
 
     #[test]
     fn sign_verify_roundtrip_secp256k1() {
-        let mut rng = rng();
-        let (public, private) = Ecdsa::generate(secp256k1(), &mut rng);
-        let msg = b"secp256k1 test";
-        let sig = private.sign_message::<Sha256>(msg).expect("sign");
-        assert!(public.verify_message::<Sha256>(msg, &sig));
+        sign_verify_round_trip::<Sha256>(secp256k1());
     }
 
     #[test]
     fn sign_verify_roundtrip_p521() {
-        let mut rng = rng();
-        let (public, private) = Ecdsa::generate(p521(), &mut rng);
-        let msg = b"p521 test message";
-        let sig = private.sign_message::<Sha512>(msg).expect("sign");
-        assert!(public.verify_message::<Sha512>(msg, &sig));
+        sign_verify_round_trip::<Sha512>(p521());
     }
 
     #[test]
     fn sign_verify_roundtrip_b163() {
-        let mut rng = rng();
-        let (public, private) = Ecdsa::generate(b163(), &mut rng);
-        let msg = b"binary curve ecdsa";
-        let sig = private.sign_message::<Sha256>(msg).expect("sign");
-        assert!(public.verify_message::<Sha256>(msg, &sig));
+        sign_verify_round_trip::<Sha256>(b163());
     }
 
     // ── Deterministic signing via explicit nonce ──────────────────────────────
@@ -725,21 +715,6 @@ mod tests {
             .sign_digest_with_nonce(&digest, &k)
             .expect("second sign");
         assert_eq!(sig1, sig2);
-    }
-
-    #[test]
-    fn sign_digest_with_nonce_repeatable_for_fixed_nonce() {
-        let mut rng = rng();
-        let (_, private) = Ecdsa::generate(p256(), &mut rng);
-        let digest = [0x42u8; 32];
-        let nonce = BigUint::from_u64(12_345_678_901_234_567_u64);
-        let lhs = private
-            .sign_digest_with_nonce(&digest, &nonce)
-            .expect("first");
-        let rhs = private
-            .sign_digest_with_nonce(&digest, &nonce)
-            .expect("second");
-        assert_eq!(lhs, rhs);
     }
 
     #[test]
@@ -915,36 +890,18 @@ mod tests {
         assert!(Ecdsa::from_secret_scalar(curve, &too_large).is_none());
     }
 
-    // ── Serialization: binary ─────────────────────────────────────────────────
-
-    #[test]
-    fn public_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdsa::generate(p256(), &mut rng);
-        let blob = public.to_key_blob();
-        let recovered = EcdsaPublicKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.q, public.q);
-        assert_eq!(recovered.curve.n, public.curve.n);
-    }
+    // ── Serialization ─────────────────────────────────────────────────────────
+    //
+    // The key blob, PEM and XML round trips are `ec_key_io_tests!`'s, above.
 
     #[test]
     fn public_key_bytes_roundtrip() {
         let mut rng = rng();
         let (public, _) = Ecdsa::generate(p256(), &mut rng);
         let bytes = public.to_wire_bytes();
-        let recovered = EcdsaPublicKey::from_wire_bytes(p256(), &bytes).expect("from_bytes");
+        let recovered = EcdsaPublicKey::from_wire_bytes(p256(), &bytes).expect("wire bytes");
         assert_eq!(recovered.q, public.q);
         assert_eq!(recovered.curve.n, public.curve.n);
-    }
-
-    #[test]
-    fn private_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdsa::generate(p256(), &mut rng);
-        let blob = private.to_key_blob();
-        let recovered = EcdsaPrivateKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.d, private.d);
-        assert_eq!(recovered.curve.n, private.curve.n);
     }
 
     #[test]
@@ -954,55 +911,11 @@ mod tests {
         let msg = b"roundtrip test";
         let sig = private.sign_message::<Sha256>(msg).expect("sign");
         let blob = sig.to_key_blob();
-        let recovered = EcdsaSignature::from_key_blob(&blob).expect("from_binary");
+        let recovered = EcdsaSignature::from_key_blob(&blob).expect("signature blob");
         assert_eq!(recovered, sig);
     }
 
-    // ── Serialization: PEM ────────────────────────────────────────────────────
-
-    #[test]
-    fn public_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdsa::generate(p384(), &mut rng);
-        let pem = public.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECDSA PUBLIC KEY"));
-        let recovered = EcdsaPublicKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdsa::generate(p384(), &mut rng);
-        let pem = private.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECDSA PRIVATE KEY"));
-        let recovered = EcdsaPrivateKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    // ── Serialization: XML ────────────────────────────────────────────────────
-
-    #[test]
-    fn public_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecdsa::generate(secp256k1(), &mut rng);
-        let xml = public.to_xml();
-        assert!(xml.contains("EcdsaPublicKey"));
-        let recovered = EcdsaPublicKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecdsa::generate(secp256k1(), &mut rng);
-        let xml = private.to_xml();
-        assert!(xml.contains("EcdsaPrivateKey"));
-        let recovered = EcdsaPrivateKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    // ── Byte-level sign_bytes / verify_bytes ──────────────────────────────────
+    // ── Byte-level sign_digest_bytes / verify_bytes ───────────────────────────
 
     #[test]
     fn sign_bytes_verify_bytes_roundtrip() {
@@ -1084,7 +997,6 @@ mod tests {
     /// under `n = 3`), so the test assembles it directly.
     #[test]
     fn deterministic_signing_gives_up_when_every_nonce_fails() {
-        use crate::public_key::ec::CurveParams;
         let curve = CurveParams::new(
             BigUint::from_u64(17),
             BigUint::from_u64(16),
@@ -1313,12 +1225,10 @@ mod tests {
         }
     }
 
+    /// RFC 6979 Appendix A.2.5, P-256 / SHA-256, message "sample": the
+    /// public key `U`, the nonce `k` and the signature, each as published.
     #[test]
     fn rfc6979_ecdsa_p256_sha256_sample_vector_signs_exactly() {
-        // RFC 6979, Appendix A.2.5 (ECDSA over NIST P-256), SHA-256, "sample".
-        let x = BigUint::from_be_bytes(&decode_hex(
-            "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721",
-        ));
         let expected_ux = BigUint::from_be_bytes(&decode_hex(
             "60FED4BA255A9D31C961EB74C6356D68C049B8923B61FA6CE669622E60F29FB6",
         ));
@@ -1328,15 +1238,8 @@ mod tests {
         let expected_k = BigUint::from_be_bytes(&decode_hex(
             "A6E3C57DD01ABE90086538398355DD4C3B17AA873382B0F24D6129493D8AAD60",
         ));
-        let expected_r = BigUint::from_be_bytes(&decode_hex(
-            "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716",
-        ));
-        let expected_s_rfc = BigUint::from_be_bytes(&decode_hex(
-            "F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8",
-        ));
 
-        let (public, private) =
-            Ecdsa::from_secret_scalar(p256(), &x).expect("RFC secret scalar must be valid");
+        let (public, private, vector) = rfc6979_p256_sample();
         assert_eq!(public.q.x, expected_ux);
         assert_eq!(public.q.y, expected_uy);
 
@@ -1348,8 +1251,7 @@ mod tests {
         assert_eq!(derived_k, expected_k, "RFC 6979 nonce mismatch");
 
         let signature = private.sign_message::<Sha256>(message).expect("sign");
-        assert_eq!(signature.r, expected_r);
-        assert_eq!(signature.s, expected_s_rfc);
+        assert_eq!(signature, vector);
         assert!(public.verify_message::<Sha256>(message, &signature));
     }
 
@@ -1388,7 +1290,6 @@ mod tests {
     /// refuses it on a key assembled around them.
     #[test]
     fn identity_public_key_is_refused_and_its_public_data_forgery_fails() {
-        use crate::public_key::ec::AffinePoint;
         use crate::public_key::ecdh::EcdhPublicKey;
         use crate::public_key::ecies::EciesPublicKey;
 
@@ -1445,7 +1346,7 @@ mod tests {
     /// point; honest keys on the same curves are not.
     #[test]
     fn public_key_imports_refuse_every_invalid_point() {
-        use crate::public_key::ec::{k163, AffinePoint};
+        use crate::public_key::ec::k163;
 
         let mut rng = rng();
         let (p256_key, _) = Ecdsa::generate(p256(), &mut rng);
@@ -1568,8 +1469,6 @@ mod tests {
     /// any scalar is read, `d = 1` included.
     #[test]
     fn private_key_whose_public_point_is_the_identity_is_refused() {
-        use crate::public_key::ec::{AffinePoint, CurveParams};
-
         let named = p256();
         let tripled = CurveParams::new(
             named.p.clone(),

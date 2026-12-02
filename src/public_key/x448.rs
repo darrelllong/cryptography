@@ -630,80 +630,96 @@ mod tests {
         assert_eq!(fe_to_bytes(&prod), one);
     }
 
+    /// One RFC 7748 §5.2 single-step vector: `X448(k, u)` is `expected`.
+    fn assert_scalar_mult(k: &str, u: &str, expected: &str) {
+        assert_eq!(
+            X448::scalar_mult(&decode_hex_array(k), &decode_hex_array(u)),
+            decode_hex_array::<56>(expected)
+        );
+    }
+
+    /// RFC 7748 §5.2's iterated procedure: `k = u = 5`, then `iterations`
+    /// times `(k, u) ← (X448(k, u), k)`. The result is `k`.
+    fn iterated(iterations: usize) -> [u8; 56] {
+        let mut k = [0u8; 56];
+        k[0] = 5;
+        let mut u = k;
+        for _ in 0..iterations {
+            let next = X448::scalar_mult(&k, &u);
+            u = k;
+            k = next;
+        }
+        k
+    }
+
     /// RFC 7748 §5.2 first single-step vector for X448.
     #[test]
     fn rfc7748_section5_2_vector_1() {
-        let k = decode_hex_array::<56>(concat!(
-            "3d262fddf9ec8e88495266fea19a34d28882acef045104d0",
-            "d1aae121700a779c984c24f8cdd78fbff44943eba368f54b",
-            "29259a4f1c600ad3"
-        ));
-        let u = decode_hex_array::<56>(concat!(
-            "06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f",
-            "020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada1",
-            "8aa7a7fb4ef8a086"
-        ));
-        let expected = decode_hex_array::<56>(concat!(
-            "ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d754",
-            "6d5f239fe14fbaadeb445fc66a01b0779d98223961111e21",
-            "766282f73dd96b6f"
-        ));
-        assert_eq!(X448::scalar_mult(&k, &u), expected);
+        assert_scalar_mult(
+            concat!(
+                "3d262fddf9ec8e88495266fea19a34d28882acef045104d0",
+                "d1aae121700a779c984c24f8cdd78fbff44943eba368f54b",
+                "29259a4f1c600ad3"
+            ),
+            concat!(
+                "06fce640fa3487bfda5f6cf2d5263f8aad88334cbd07437f",
+                "020f08f9814dc031ddbdc38c19c6da2583fa5429db94ada1",
+                "8aa7a7fb4ef8a086"
+            ),
+            concat!(
+                "ce3e4ff95a60dc6697da1db1d85e6afbdf79b50a2412d754",
+                "6d5f239fe14fbaadeb445fc66a01b0779d98223961111e21",
+                "766282f73dd96b6f"
+            ),
+        );
     }
 
     /// RFC 7748 §5.2 second single-step vector for X448.
     #[test]
     fn rfc7748_section5_2_vector_2() {
-        let k = decode_hex_array::<56>(concat!(
-            "203d494428b8399352665ddca42f9de8fef600908e0d461c",
-            "b021f8c538345dd77c3e4806e25f46d3315c44e0a5b43712",
-            "82dd2c8d5be3095f"
-        ));
-        let u = decode_hex_array::<56>(concat!(
-            "0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1",
-            "e9b6201b165d015894e56c4d3570bee52fe205e28a78b91c",
-            "dfbde71ce8d157db"
-        ));
-        let expected = decode_hex_array::<56>(concat!(
-            "884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30",
-            "fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c9",
-            "54514e99da7c179d"
-        ));
-        assert_eq!(X448::scalar_mult(&k, &u), expected);
+        assert_scalar_mult(
+            concat!(
+                "203d494428b8399352665ddca42f9de8fef600908e0d461c",
+                "b021f8c538345dd77c3e4806e25f46d3315c44e0a5b43712",
+                "82dd2c8d5be3095f"
+            ),
+            concat!(
+                "0fbcc2f993cd56d3305b0b7d9e55d4c1a8fb5dbb52f8e9a1",
+                "e9b6201b165d015894e56c4d3570bee52fe205e28a78b91c",
+                "dfbde71ce8d157db"
+            ),
+            concat!(
+                "884a02576239ff7a2f2f63b2db6a9ff37047ac13568e1e30",
+                "fe63c4a7ad1b3ee3a5700df34321d62077e63633c575c1c9",
+                "54514e99da7c179d"
+            ),
+        );
     }
 
     /// RFC 7748 §5.2 iterated test, after 1 iteration.
     #[test]
     fn rfc7748_section5_2_iter_1() {
-        let mut k = [0u8; 56];
-        k[0] = 5;
-        let u = k;
-        let next = X448::scalar_mult(&k, &u);
-        let expected = decode_hex_array::<56>(concat!(
-            "3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2",
-            "ae2b846a4d23a8cd0db897086239492caf350b51f833868b",
-            "9bc2b3bca9cf4113"
-        ));
-        assert_eq!(next, expected);
+        assert_eq!(
+            iterated(1),
+            decode_hex_array::<56>(concat!(
+                "3f482c8a9f19b01e6c46ee9711d9dc14fd4bf67af30765c2",
+                "ae2b846a4d23a8cd0db897086239492caf350b51f833868b",
+                "9bc2b3bca9cf4113"
+            ))
+        );
     }
 
     /// RFC 7748 §5.2 iterated test, after 1000 iterations.
     #[test]
     fn rfc7748_section5_2_iter_1000() {
-        let mut k = [0u8; 56];
-        k[0] = 5;
-        let mut u = k;
-        for _ in 0..1000 {
-            let next = X448::scalar_mult(&k, &u);
-            u = k;
-            k = next;
-        }
-        let expected = decode_hex_array::<56>(concat!(
-            "aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b",
-            "975e09d4af6c67cf10d087202db88286e2b79fceea3ec353",
-            "ef54faa26e219f38"
-        ));
-        assert_eq!(k, expected);
+        assert_eq!(
+            iterated(1000),
+            decode_hex_array::<56>(concat!(
+                "aa3b4749d55b9daf1e5b00288826c467274ce3ebbdd5c17b",
+                "975e09d4af6c67cf10d087202db88286e2b79fceea3ec353",
+                "ef54faa26e219f38"
+            ))
+        );
     }
 
     /// RFC 7748 §5.2 iterated test, after 1 000 000 iterations.
@@ -712,20 +728,14 @@ mod tests {
     #[test]
     #[ignore = "RFC 7748 1M-iteration test; run with --release --ignored"]
     fn rfc7748_section5_2_iter_1m_x448() {
-        let mut k = [0u8; 56];
-        k[0] = 5;
-        let mut u = k;
-        for _ in 0..1_000_000 {
-            let next = X448::scalar_mult(&k, &u);
-            u = k;
-            k = next;
-        }
-        let expected = decode_hex_array::<56>(concat!(
-            "077f453681caca3693198420bbe515cae0002472519b3e67",
-            "661a7e89cab94695c8f4bcd66e61b9b9c946da8d524de3d6",
-            "9bd9d9d66b997e37"
-        ));
-        assert_eq!(k, expected);
+        assert_eq!(
+            iterated(1_000_000),
+            decode_hex_array::<56>(concat!(
+                "077f453681caca3693198420bbe515cae0002472519b3e67",
+                "661a7e89cab94695c8f4bcd66e61b9b9c946da8d524de3d6",
+                "9bd9d9d66b997e37"
+            ))
+        );
     }
 
     /// Round-trip: A * (B * G) == B * (A * G).

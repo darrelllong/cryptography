@@ -395,6 +395,21 @@ mod tests {
         assert_eq!(fe_to_bytes(&prod), one);
     }
 
+    /// x * x^(-1) == 1 for elements with limbs set across the width.
+    #[test]
+    fn field_invert_inverse_of_self() {
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        for seed in [1u8, 2, 7, 99, 0xfe] {
+            let mut bytes = [0u8; 32];
+            bytes[0] = seed;
+            bytes[5] = seed.wrapping_add(3);
+            bytes[17] = seed ^ 0xa5;
+            let x = fe_from_bytes(&bytes);
+            assert_eq!(fe_to_bytes(&fe_mul(&x, &fe_invert(&x))), one);
+        }
+    }
+
     /// The four conditional and predicate forms, on values that exercise both
     /// answers: a move that does and does not happen, the sign bit of an odd
     /// and an even element, and zero against non-zero.

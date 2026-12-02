@@ -1099,6 +1099,7 @@ mod tests {
     use crate::ciphers::aes::{Aes128, Aes256};
     use crate::hash::hmac::Hmac;
     use crate::hash::sha2::{Sha256, Sha512};
+    use crate::hash::Digest;
     use crate::modes::{Cbc, Cmac, Ctr};
     use crate::public_key::ec::{
         b163, b233, b283, b409, b571, k163, k233, k283, k409, k571, p192, p224, p256, p384, p521,
@@ -1580,26 +1581,12 @@ mod tests {
 
     // ── The standard's composition, transcribed step by step ─────────────────
 
-    /// ANSI-X9.63-KDF with SHA-256 written out from §3.6.1.
-    fn x963_sha256_by_hand(z: &[u8], shared_info: &[u8], len: usize) -> Vec<u8> {
+    /// ANSI-X9.63-KDF over the hash `H`, written out from §3.6.1.
+    fn x963_by_hand<H: Digest>(z: &[u8], shared_info: &[u8], len: usize) -> Vec<u8> {
         let mut out = Vec::new();
         let mut counter = 1u32;
         while out.len() < len {
-            out.extend_from_slice(&Sha256::digest(
-                &[z, &counter.to_be_bytes(), shared_info].concat(),
-            ));
-            counter += 1;
-        }
-        out.truncate(len);
-        out
-    }
-
-    /// ANSI-X9.63-KDF with SHA-512 written out from §3.6.1.
-    fn x963_sha512_by_hand(z: &[u8], shared_info: &[u8], len: usize) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut counter = 1u32;
-        while out.len() < len {
-            out.extend_from_slice(&Sha512::digest(
+            out.extend_from_slice(&H::digest(
                 &[z, &counter.to_be_bytes(), shared_info].concat(),
             ));
             counter += 1;
@@ -1621,7 +1608,7 @@ mod tests {
         let shared = curve.scalar_mul(public.public_point(), &k);
         let z = shared.x.to_be_bytes_padded(32);
         // Step 5: enckeylen 16 (AES-128) + mackeylen 32 (HMAC-SHA-256).
-        let keying_data = x963_sha256_by_hand(&z, info1, 48);
+        let keying_data = x963_by_hand::<Sha256>(&z, info1, 48);
         // Step 6: EK leftmost, MK rightmost.
         let (ek, mk) = keying_data.split_at(16);
         // Step 7: AES-128-CTR from an all-zero counter block.
@@ -1667,7 +1654,7 @@ mod tests {
             .x
             .to_be_bytes_padded(32);
         // enckeylen 32 (AES-256) + mackeylen 32 (CMAC-AES-256).
-        let keying_data = x963_sha256_by_hand(&z, info1, 64);
+        let keying_data = x963_by_hand::<Sha256>(&z, info1, 64);
         let (ek, mk) = keying_data.split_at(32);
         // AES-256-CBC with a zero IV and no padding: 48 octets are 3 blocks.
         let mut em = message.to_vec();
@@ -1713,7 +1700,7 @@ mod tests {
             .x
             .to_be_bytes_padded(21);
         // mackeylen 64 (HMAC-SHA-512) + enckeylen |M|.
-        let keying_data = x963_sha512_by_hand(&z, &[], 64 + message.len());
+        let keying_data = x963_by_hand::<Sha512>(&z, &[], 64 + message.len());
         let (mk, ek) = keying_data.split_at(64);
         let em: Vec<u8> = message.iter().zip(ek).map(|(m, e)| m ^ e).collect();
         let mut d = Hmac::<Sha512>::compute(mk, &[em.as_slice(), info2].concat());
@@ -2345,70 +2332,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn public_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecies::generate(p256(), &mut rng);
-        let blob = public.to_key_blob();
-        let recovered = EciesPublicKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.q, public.q);
-    }
+    // The key blob, PEM and XML round trips are `ec_key_io_tests!`'s, above.
 
     #[test]
     fn public_key_bytes_roundtrip() {
         let mut rng = rng();
         let (public, _) = Ecies::generate(p256(), &mut rng);
         let bytes = public.to_wire_bytes();
-        let recovered = EciesPublicKey::from_wire_bytes(p256(), &bytes).expect("from_bytes");
+        let recovered = EciesPublicKey::from_wire_bytes(p256(), &bytes).expect("wire bytes");
         assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_binary_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecies::generate(p256(), &mut rng);
-        let blob = private.to_key_blob();
-        let recovered = EciesPrivateKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn public_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecies::generate(p384(), &mut rng);
-        let pem = public.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECIES PUBLIC KEY"));
-        let recovered = EciesPublicKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_pem_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecies::generate(p384(), &mut rng);
-        let pem = private.to_pem();
-        assert!(pem.contains("CRYPTOGRAPHY ECIES PRIVATE KEY"));
-        let recovered = EciesPrivateKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered.d, private.d);
-    }
-
-    #[test]
-    fn public_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (public, _) = Ecies::generate(secp256k1(), &mut rng);
-        let xml = public.to_xml();
-        assert!(xml.contains("EciesPublicKey"));
-        let recovered = EciesPublicKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.q, public.q);
-    }
-
-    #[test]
-    fn private_key_xml_roundtrip() {
-        let mut rng = rng();
-        let (_, private) = Ecies::generate(secp256k1(), &mut rng);
-        let xml = private.to_xml();
-        let recovered = EciesPrivateKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered.d, private.d);
     }
 
     #[test]
@@ -2422,13 +2354,12 @@ mod tests {
 
     /// Whether the crate's SEC 1 wire, key blob, PEM and XML decoders accept
     /// `key`'s point.
-    fn accepted_by(key: &super::EciesPublicKey) -> [bool; 4] {
+    fn accepted_by(key: &EciesPublicKey) -> [bool; 4] {
         [
-            super::EciesPublicKey::from_wire_bytes(key.curve.clone(), &key.to_wire_bytes())
-                .is_some(),
-            super::EciesPublicKey::from_key_blob(&key.to_key_blob()).is_some(),
-            super::EciesPublicKey::from_pem(&key.to_pem()).is_some(),
-            super::EciesPublicKey::from_xml(&key.to_xml()).is_some(),
+            EciesPublicKey::from_wire_bytes(key.curve.clone(), &key.to_wire_bytes()).is_some(),
+            EciesPublicKey::from_key_blob(&key.to_key_blob()).is_some(),
+            EciesPublicKey::from_pem(&key.to_pem()).is_some(),
+            EciesPublicKey::from_xml(&key.to_xml()).is_some(),
         ]
     }
 
@@ -2441,18 +2372,18 @@ mod tests {
         let (p256_key, _) = Ecies::generate(p256(), &mut rng);
         let curve = p256_key.curve.clone();
 
-        let identity = super::EciesPublicKey {
+        let identity = EciesPublicKey {
             curve: curve.clone(),
             q: AffinePoint::infinity(),
         };
         assert_eq!(identity.to_wire_bytes(), [0x00]);
-        assert!(super::EciesPublicKey::from_wire_bytes(curve.clone(), &[0x00]).is_none());
+        assert!(EciesPublicKey::from_wire_bytes(curve.clone(), &[0x00]).is_none());
         assert_eq!(accepted_by(&identity), [false; 4]);
         assert!(identity
-            .encrypt(super::EciesSetup::RECOMMENDED, b"m", &[], &[], &mut rng)
+            .encrypt(EciesSetup::RECOMMENDED, b"m", &[], &[], &mut rng)
             .is_err());
 
-        let off_curve = super::EciesPublicKey {
+        let off_curve = EciesPublicKey {
             curve: curve.clone(),
             q: AffinePoint::new(
                 p256_key.q.x.clone(),
@@ -2467,7 +2398,7 @@ mod tests {
         let t = sect163k1_order_two_point(&k163);
         for point in [t.clone(), k163.add(&k163_key.q, &t)] {
             assert!(!k163.is_in_prime_subgroup(&point));
-            let key = super::EciesPublicKey {
+            let key = EciesPublicKey {
                 curve: k163.clone(),
                 q: point,
             };
@@ -2496,20 +2427,20 @@ mod tests {
             named.gy.clone(),
         )
         .expect("3n is odd");
-        let broken = super::EciesPrivateKey {
+        let broken = EciesPrivateKey {
             curve: tripled.clone(),
             d: named.n.clone(),
             q: AffinePoint::infinity(),
         };
-        assert!(super::EciesPrivateKey::from_key_blob(&broken.to_key_blob()).is_none());
-        assert!(super::EciesPrivateKey::from_pem(&broken.to_pem()).is_none());
-        assert!(super::EciesPrivateKey::from_xml(&broken.to_xml()).is_none());
-        // The same scalar and point under P-256's own parameters are accepted.
-        let control = super::EciesPrivateKey {
+        assert!(EciesPrivateKey::from_key_blob(&broken.to_key_blob()).is_none());
+        assert!(EciesPrivateKey::from_pem(&broken.to_pem()).is_none());
+        assert!(EciesPrivateKey::from_xml(&broken.to_xml()).is_none());
+        // A key under P-256's own parameters is accepted.
+        let control = EciesPrivateKey {
             curve: named.clone(),
             d: BigUint::one(),
             q: named.base_point(),
         };
-        assert!(super::EciesPrivateKey::from_key_blob(&control.to_key_blob()).is_some());
+        assert!(EciesPrivateKey::from_key_blob(&control.to_key_blob()).is_some());
     }
 }
