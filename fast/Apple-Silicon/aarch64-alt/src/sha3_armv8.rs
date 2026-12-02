@@ -185,6 +185,7 @@ unsafe fn keccak_f1600_sha3(state: &mut [u64; 25]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_inputs::xorshift64;
     use cryptography::Sha3_512;
 
     #[test]
@@ -198,8 +199,6 @@ mod tests {
         if !is_supported() { return; }
         assert_eq!(Sha3_512Armv8::digest(b"abc"), Sha3_512::digest(b"abc"));
     }
-
-    fn xorshift64(s: &mut u64) -> u64 { *s ^= *s<<13; *s ^= *s>>7; *s ^= *s<<17; *s }
 
     #[test]
     fn matches_baseline_random_messages() {

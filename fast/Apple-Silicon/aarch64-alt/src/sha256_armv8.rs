@@ -211,6 +211,7 @@ unsafe fn compress_block_hw(state: &mut [u32; 8], block: &[u8; 64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_inputs::{fill_bytes, xorshift64};
     use cryptography::Sha256;
 
     #[test]
@@ -234,23 +235,6 @@ mod tests {
                 0xf2, 0x00, 0x15, 0xad
             ]
         );
-    }
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
     }
 
     #[test]

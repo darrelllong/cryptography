@@ -46,29 +46,8 @@ impl GhashX86 {
 
     #[must_use]
     pub fn mul_ref(x: u128, y: u128) -> u128 {
-        ghash_mul_ct_ref(x, y)
+        crate::ghash_reference::mul_ct(x, y)
     }
-}
-
-#[inline]
-fn ghash_mul_ct_ref(x: u128, y: u128) -> u128 {
-    // SP 800-38D field polynomial p(x)=x^128+x^7+x^2+x+1. GHASH's reflected
-    // bit ordering encodes (x^7+x^2+x+1) as 0xe1 in the most-significant byte.
-    const R: u128 = 0xe100_0000_0000_0000_0000_0000_0000_0000;
-
-    let mut z = 0u128;
-    let mut v = y;
-    for i in 0..128 {
-        // Branch-free conditional xor via all-ones/all-zero mask.
-        let bit = (x >> (127 - i)) & 1;
-        let bit_mask = 0u128.wrapping_sub(bit);
-        z ^= v & bit_mask;
-
-        let lsb = v & 1;
-        let lsb_mask = 0u128.wrapping_sub(lsb);
-        v = (v >> 1) ^ (R & lsb_mask);
-    }
-    z
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -81,21 +60,6 @@ unsafe fn clmul64_hw(a: u64, b: u64) -> u128 {
     let mut out = [0u8; 16];
     _mm_storeu_si128(out.as_mut_ptr() as *mut __m128i, prod);
     u128::from_le_bytes(out)
-}
-
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-#[inline]
-fn reduce_mod_gcm(hi: u128, lo: u128) -> u128 {
-    // Reduce modulo p(x) = x^128 + x^7 + x^2 + x + 1.
-    //
-    // Any high term x^(128+k) is congruent to x^(k+7) + x^(k+2) + x^(k+1) + x^k.
-    // Folding `hi` into `lo` with shifts {0,1,2,7} applies that relation to all
-    // upper terms at once; the small second fold handles overflow from bit 127.
-    let x = hi;
-    let mut z = lo ^ x ^ (x << 1) ^ (x << 2) ^ (x << 7);
-    let x_hi = (x >> 127) ^ (x >> 126) ^ (x >> 121);
-    z ^= x_hi ^ (x_hi << 1) ^ (x_hi << 2) ^ (x_hi << 7);
-    z
 }
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -125,21 +89,13 @@ unsafe fn mul_hw(x: u128, y: u128) -> u128 {
     let hi = p11 ^ (middle >> 64);
 
     // Map back to GHASH representation.
-    reduce_mod_gcm(hi, lo).reverse_bits()
+    crate::ghash_reference::reduce_mod_gcm(hi, lo).reverse_bits()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
+    use crate::test_inputs::next_u128;
 
     #[test]
     fn known_vector_against_reference() {
@@ -157,8 +113,8 @@ mod tests {
 
         let mut seed = 0x1234_5678_9abc_def0u64;
         for _ in 0..20_000 {
-            let x = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
-            let y = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
+            let x = next_u128(&mut seed);
+            let y = next_u128(&mut seed);
 
             let hw = GhashX86::mul(x, y).expect("hw");
             let sw = GhashX86::mul_ref(x, y);

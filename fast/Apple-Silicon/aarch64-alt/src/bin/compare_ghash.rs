@@ -7,53 +7,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use aarch64_alt::ghash_armv8::GhashArmv8;
-
-fn xorshift64(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
-
-fn ghash_mul_vt_ref(x: u128, y: u128) -> u128 {
-    // SP 800-38D field polynomial x^128 + x^7 + x^2 + x + 1.
-    const R: u128 = 0xe100_0000_0000_0000_0000_0000_0000_0000;
-
-    let mut z = 0u128;
-    let mut v = y;
-    for i in 0..128 {
-        if ((x >> (127 - i)) & 1) != 0 {
-            z ^= v;
-        }
-        if (v & 1) == 0 {
-            v >>= 1;
-        } else {
-            v = (v >> 1) ^ R;
-        }
-    }
-    z
-}
-
-fn ghash_mul_ct_ref(x: u128, y: u128) -> u128 {
-    // Same field polynomial as `ghash_mul_vt_ref`.
-    const R: u128 = 0xe100_0000_0000_0000_0000_0000_0000_0000;
-
-    let mut z = 0u128;
-    let mut v = y;
-    for i in 0..128 {
-        // Branch-free conditional xor via all-ones/all-zero mask.
-        let bit = (x >> (127 - i)) & 1;
-        let bit_mask = 0u128.wrapping_sub(bit);
-        z ^= v & bit_mask;
-
-        let lsb = v & 1;
-        let lsb_mask = 0u128.wrapping_sub(lsb);
-        v = (v >> 1) ^ (R & lsb_mask);
-    }
-    z
-}
+use aarch64_alt::ghash_reference::{mul_ct, mul_vt};
+use aarch64_alt::test_inputs::next_u128;
 
 fn run_correctness(vectors: usize) -> Result<(), String> {
     if !GhashArmv8::is_supported() {
@@ -62,12 +17,12 @@ fn run_correctness(vectors: usize) -> Result<(), String> {
 
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     for i in 0..vectors {
-        let x = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
-        let y = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
+        let x = next_u128(&mut seed);
+        let y = next_u128(&mut seed);
 
         let hw = GhashArmv8::mul(x, y).map_err(|_| "failed to run ARM GHASH".to_string())?;
-        let ct = ghash_mul_ct_ref(x, y);
-        let vt = ghash_mul_vt_ref(x, y);
+        let ct = mul_ct(x, y);
+        let vt = mul_vt(x, y);
         if hw != ct || ct != vt {
             return Err(format!("mismatch at vector {i}"));
         }
@@ -87,8 +42,8 @@ fn run_microbench() -> Result<(), String> {
     let mut seed = 0x1234_5678_9abc_def0u64;
     let operands: Vec<(u128, u128)> = (0..ITERS)
         .map(|_| {
-            let x = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
-            let y = ((xorshift64(&mut seed) as u128) << 64) | (xorshift64(&mut seed) as u128);
+            let x = next_u128(&mut seed);
+            let y = next_u128(&mut seed);
             (x, y)
         })
         .collect();
@@ -105,13 +60,13 @@ fn run_microbench() -> Result<(), String> {
 
     let t1 = Instant::now();
     for &(x, y) in &operands {
-        acc_ct ^= ghash_mul_ct_ref(x, y);
+        acc_ct ^= mul_ct(x, y);
     }
     let ct_elapsed = t1.elapsed().as_secs_f64();
 
     let t2 = Instant::now();
     for &(x, y) in &operands {
-        acc_vt ^= ghash_mul_vt_ref(x, y);
+        acc_vt ^= mul_vt(x, y);
     }
     let vt_elapsed = t2.elapsed().as_secs_f64();
 
@@ -133,20 +88,5 @@ fn run_microbench() -> Result<(), String> {
 }
 
 fn main() {
-    let vectors = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(5000);
-
-    match run_correctness(vectors) {
-        Ok(()) => println!("correctness OK for {vectors} vectors"),
-        Err(e) => {
-            eprintln!("correctness failed: {e}");
-            std::process::exit(1);
-        }
-    }
-
-    if let Err(e) = run_microbench() {
-        eprintln!("microbench skipped: {e}");
-    }
+    aarch64_alt::compare::run(5000, run_correctness, run_microbench);
 }

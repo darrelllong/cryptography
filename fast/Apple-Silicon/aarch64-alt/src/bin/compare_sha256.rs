@@ -6,24 +6,8 @@
 use std::time::Instant;
 
 use aarch64_alt::sha256_armv8::Sha256Armv8;
+use aarch64_alt::test_inputs::{fill_bytes, xorshift64};
 use cryptography::Sha256;
-
-fn xorshift64(state: &mut u64) -> u64 {
-    let mut x = *state;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
-}
-
-fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-    for chunk in out.chunks_mut(8) {
-        let bytes = xorshift64(state).to_le_bytes();
-        let n = chunk.len();
-        chunk.copy_from_slice(&bytes[..n]);
-    }
-}
 
 fn run_correctness(vectors: usize) -> Result<(), String> {
     if !Sha256Armv8::is_supported() {
@@ -85,20 +69,5 @@ fn run_microbench() -> Result<(), String> {
 }
 
 fn main() {
-    let vectors = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(2000);
-
-    match run_correctness(vectors) {
-        Ok(()) => println!("correctness OK for {vectors} vectors"),
-        Err(e) => {
-            eprintln!("correctness failed: {e}");
-            std::process::exit(1);
-        }
-    }
-
-    if let Err(e) = run_microbench() {
-        eprintln!("microbench skipped: {e}");
-    }
+    aarch64_alt::compare::run(2000, run_correctness, run_microbench);
 }

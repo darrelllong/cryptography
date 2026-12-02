@@ -14,7 +14,7 @@ use core::arch::x86_64::{
     _mm_aesimc_si128, _mm_loadu_si128, _mm_storeu_si128, _mm_xor_si128,
 };
 
-use crate::aes128_x86::{RCON, SBOX};
+use crate::aes_key_schedule::expand_key_256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aes256X86Error {
@@ -117,42 +117,6 @@ impl Aes256X86 {
     }
 }
 
-fn expand_key_256(key: &[u8; 32]) -> [[u8; 16]; 15] {
-    let mut words = [[0u8; 4]; 60];
-    for i in 0..8 {
-        words[i].copy_from_slice(&key[i * 4..i * 4 + 4]);
-    }
-    for i in 8..60 {
-        let mut temp = words[i - 1];
-        if i % 8 == 0 {
-            // FIPS 197 AES-256 schedule core:
-            // RotWord -> SubWord -> xor Rcon every 8th word.
-            temp = [temp[1], temp[2], temp[3], temp[0]];
-            for b in &mut temp {
-                *b = SBOX[*b as usize];
-            }
-            temp[0] ^= RCON[(i / 8) - 1];
-        } else if i % 8 == 4 {
-            // AES-256 extra SubWord step on word positions 4 mod 8.
-            for b in &mut temp {
-                *b = SBOX[*b as usize];
-            }
-        }
-        let prev = words[i - 8];
-        for j in 0..4 {
-            words[i][j] = prev[j] ^ temp[j];
-        }
-    }
-
-    let mut round_keys = [[0u8; 16]; 15];
-    for round in 0..15 {
-        for word in 0..4 {
-            round_keys[round][word * 4..word * 4 + 4].copy_from_slice(&words[round * 4 + word]);
-        }
-    }
-    round_keys
-}
-
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[target_feature(enable = "aes")]
 unsafe fn build_inverse_round_keys(forward: &[[u8; 16]; 15]) -> [[u8; 16]; 15] {
@@ -229,6 +193,7 @@ unsafe fn encrypt_buffer_hw(buffer: &mut [u8], round_keys: &[[u8; 16]; 15]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_inputs::fill_bytes;
     use cryptography::{Aes256, BlockCipher};
 
     #[test]
@@ -262,23 +227,6 @@ mod tests {
                 0xEE, 0xFF
             ]
         );
-    }
-
-    fn xorshift64(state: &mut u64) -> u64 {
-        let mut x = *state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        *state = x;
-        x
-    }
-
-    fn fill_bytes(state: &mut u64, out: &mut [u8]) {
-        for chunk in out.chunks_mut(8) {
-            let bytes = xorshift64(state).to_le_bytes();
-            let n = chunk.len();
-            chunk.copy_from_slice(&bytes[..n]);
-        }
     }
 
     #[test]

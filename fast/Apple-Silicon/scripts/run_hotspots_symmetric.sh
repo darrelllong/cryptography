@@ -14,14 +14,18 @@ build_bins symmetric
     emit_header "symmetric"
     echo "## Ct Gap Pairs (MB/s)"
     echo
-    echo "| Pair | Fast MB/s | Fast ±CI | Fast Runs | Ct MB/s | Ct ±CI | Ct Runs | Fast/Ct |"
+    # The CI columns are the full width of the confidence interval, as
+    # pilot-bench prints it; the interval is the mean plus or minus half of it.
+    echo "| Pair | Fast MB/s | Fast CI width (${CI_PCT}%) | Fast Runs | Ct MB/s | Ct CI width (${CI_PCT}%) | Ct Runs | Fast/Ct |"
     echo "|---|---:|---:|---:|---:|---:|---:|---:|"
 
     while read -r fast ct; do
-        IFS='|' read -r f_mean f_ci f_runs <<<"$(measure_cipher "$fast")"
-        IFS='|' read -r c_mean c_ci c_runs <<<"$(measure_cipher "$ct")"
+        pilot_measure "$fast" "MB/s,0,1,1" "$CIPHER_BIN"
+        f_mean=$PILOT_MEAN f_ci=$PILOT_CI f_runs=$PILOT_ROUNDS$PILOT_MARK
+        pilot_measure "$ct" "MB/s,0,1,1" "$CIPHER_BIN"
+        c_mean=$PILOT_MEAN c_ci=$PILOT_CI c_runs=$PILOT_ROUNDS$PILOT_MARK
         ratio=$(awk -v f="$f_mean" -v c="$c_mean" 'BEGIN { if (c == 0) { print "inf" } else { printf "%.2fx", f / c } }')
-        printf "| \`%s\` vs \`%s\` | %s | ±%s | %s | %s | ±%s | %s | %s |\n" \
+        printf "| \`%s\` vs \`%s\` | %s | %s | %s | %s | %s | %s | %s |\n" \
             "$fast" "$ct" "$f_mean" "$f_ci" "$f_runs" "$c_mean" "$c_ci" "$c_runs" "$ratio"
     done <<'PAIRS'
 aes128 aes128ct
