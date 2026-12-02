@@ -138,13 +138,14 @@ Original scheme papers and later signature/key-establishment standards. Primitiv
 
 ### Elliptic curves, agreement and deterministic signatures
 
-Curve arithmetic and parameter documents, SEC 1 interoperability vectors, RFC 7748/8032 wire algorithms, and RFC 6979 nonce derivation. Editions are named in the filenames.
+Curve arithmetic and parameter documents, SEC 1 interoperability vectors, RFC 7748/8032 wire algorithms, RFC 6979 nonce derivation, and RFC 9180 hybrid public-key encryption. Editions are named in the filenames.
 
 - [gec2-v0.3-test-vectors-for-sec1.pdf](pubs/gec2-v0.3-test-vectors-for-sec1.pdf)
 - [rfc5903.txt](pubs/rfc5903.txt)
 - [rfc6979-deterministic-dsa-ecdsa.pdf](pubs/rfc6979-deterministic-dsa-ecdsa.pdf)
 - [rfc7748.txt](pubs/rfc7748.txt)
 - [rfc8032-eddsa.pdf](pubs/rfc8032-eddsa.pdf)
+- [rfc9180.txt](pubs/rfc9180.txt)
 - [sec1-v1.0-elliptic-curve-cryptography.pdf](pubs/sec1-v1.0-elliptic-curve-cryptography.pdf)
 - [sec1-v2-elliptic-curve-cryptography.pdf](pubs/sec1-v2-elliptic-curve-cryptography.pdf)
 - [sec2-v1.0-recommended-elliptic-curve-domain-parameters.pdf](pubs/sec2-v1.0-recommended-elliptic-curve-domain-parameters.pdf)
