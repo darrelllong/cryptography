@@ -1,20 +1,22 @@
-//! Elliptic-curve arithmetic over short-Weierstrass prime-field curves.
+//! Elliptic-curve arithmetic on short-Weierstrass curves over prime and
+//! binary fields.
 //!
-//! Supported curve form:
+//! Supported curve forms:
 //!
 //! ```math
 //! y^2 = x^3 + ax + b  \pmod{p}
 //! ```
 //!
-//! where `p` is prime and the curve parameters `(a, b, n, h, G)` define a
-//! subgroup of prime order `n` with cofactor `h`.
+//! over `F_p` for a prime `p`, and `y² + xy = x³ + ax² + b` over `F_2^m`.
+//! In both, the curve parameters `(a, b, n, h, G)` define a subgroup of prime
+//! order `n` with cofactor `h`.
 //!
 //! This module is the arithmetic substrate for elliptic-curve public-key
 //! schemes such as `ECDH`, `ECDSA`, and `EC-ElGamal`. It provides:
 //!
-//! - [`CurveParams`] — curve parameters with precomputed field and scalar
-//!   Montgomery contexts.
-//! - [`AffinePoint`] — a curve point in affine `(x, y)` coordinates, or `∞`.
+//! - [`CurveParams`]: curve parameters with precomputed field and scalar
+//!   contexts.
+//! - [`AffinePoint`]: a curve point in affine `(x, y)` coordinates, or `∞`.
 //! - Named-curve constructors: the NIST prime curves [`p192`], [`p224`],
 //!   [`p256`], [`p384`], [`p521`], the Koblitz curve [`secp256k1`], and the
 //!   NIST binary curves [`b163`]…[`b571`] and [`k163`]…[`k571`].
@@ -23,18 +25,20 @@
 //!
 //! ## Coordinate system
 //!
-//! All scalar multiplications use Jacobian projective coordinates `(X : Y : Z)`
-//! internally to avoid a costly field inversion on every intermediate step.
-//! The affine point `(x, y)` maps to `(x·Z², y·Z³, Z)` for any `Z ≠ 0`.  A
-//! single inversion converts the final result back to affine.
+//! Scalar multiplication on a prime curve uses Jacobian projective
+//! coordinates `(X : Y : Z)` internally to avoid a costly field inversion on
+//! every intermediate step. The affine point `(x, y)` maps to
+//! `(x·Z², y·Z³, Z)` for any `Z ≠ 0`. A single inversion converts the final
+//! result back to affine. Binary curves use López–Dahab coordinates to the
+//! same end.
 //!
 //! ## Field arithmetic
 //!
-//! Field operations delegate to the same [`MontgomeryContext`] that backs RSA,
-//! `ElGamal`, and `DSA` elsewhere in the crate.  [`CurveParams`] stores one
-//! `MontgomeryContext` for the field prime `p` (used in point arithmetic) and one
-//! for the subgroup order `n` (used in scalar arithmetic), both pre-built at
-//! construction time.
+//! Prime-field operations delegate to the same [`MontgomeryContext`] that
+//! backs RSA, `ElGamal`, and `DSA` elsewhere in the crate, and binary-field
+//! operations to rump's [`Gf2m`]. [`CurveParams`] stores the field context
+//! (used in point arithmetic) and one `MontgomeryContext` for the subgroup
+//! order `n` (used in scalar arithmetic), both built at construction time.
 //!
 //! ## Side-channel note
 //!
@@ -46,6 +50,7 @@
 //! observe timing or power consumption.  A constant-time ladder should replace
 //! it before exposing scalar multiplication to such an environment.
 
+use super::curve_field::CurveField as PrimeFieldCtx;
 use crate::public_key::primes::{is_probable_prime_untrusted, random_nonzero_below};
 use crate::Csprng;
 use rump::finite_field::Gf2m;
@@ -62,26 +67,25 @@ use rump::BigUint;
 /// Binary-field curves carry a [`Gf2m`] context: the irreducible polynomial
 /// with its degree derived from it, and the field arithmetic as methods.
 #[derive(Clone, Debug)]
-pub(crate) enum FieldCtx {
+enum FieldCtx {
     /// Short-Weierstrass curve over a prime field `F_p`.
     Prime(PrimeFieldCtx),
     /// Short-Weierstrass curve over a binary extension field GF(2^m).
     Binary(Gf2m),
 }
 
-use super::curve_field::CurveField as PrimeFieldCtx;
-
-/// Parameters for a short-Weierstrass elliptic curve y² = x³ + ax + b (mod p).
+/// Parameters for a short-Weierstrass elliptic curve: `y² = x³ + ax + b`
+/// over `F_p`, or `y² + xy = x³ + ax² + b` over `F_2^m`.
 ///
-/// All coordinates and coefficients are ordinary residues in `[0, p)`.  The
-/// two `MontgomeryContext` fields are pre-built at construction and shared by
+/// All coordinates and coefficients are canonical field elements: residues
+/// in `[0, p)`, or polynomials of degree below `m`. The field context and
+/// the scalar Montgomery context are built at construction and shared by
 /// every arithmetic operation on the curve.
-///
-/// A `CurveParams` value is relatively large (two Montgomery contexts plus six
-/// `BigUint`s) but heap-allocated and cheap to clone once built.
 #[derive(Clone, Debug)]
 pub struct CurveParams {
-    /// Field prime — all point coordinates are reduced modulo `p`.
+    /// The field: the prime `p`, modulo which all point coordinates are
+    /// reduced, or on a binary curve the reduction polynomial `f(x)` as a bit
+    /// pattern.
     pub p: BigUint,
     /// Curve coefficient `a` in `F_p`.
     pub a: BigUint,
@@ -103,7 +107,7 @@ pub struct CurveParams {
     /// For prime curves, this holds a precomputed [`MontgomeryContext`] for
     /// arithmetic mod `p`.  For binary curves, this holds the irreducible
     /// polynomial and degree; `p` stores the polynomial as a bit-pattern.
-    pub(crate) field: FieldCtx,
+    field: FieldCtx,
     /// Precomputed Montgomery context for scalar arithmetic mod `n`,
     /// reached through [`Self::scalar_ctx`] by the signature schemes for
     /// their products modulo the subgroup order.
@@ -152,6 +156,7 @@ pub struct AffinePoint {
 /// inversions in every intermediate addition and doubling step; a single
 /// inversion recovers affine coordinates at the end.  The point at infinity
 /// is represented with `Z = 0`.
+#[derive(Clone)]
 struct JacobianPoint {
     x: MontgomeryResidue,
     y: MontgomeryResidue,
@@ -213,11 +218,11 @@ impl JacobianPoint {
     /// Montgomery domain.
     ///
     /// Every coordinate of a [`JacobianPoint`] is a [`MontgomeryResidue`] so
-    /// the add/double formulas run on [`MontgomeryContext::mul_residue`] /
-    /// [`MontgomeryContext::square_residue`] — one reduction per multiply, no
-    /// per-operation encode/decode — across the whole scalar multiplication.
-    /// `X = x·1² = x` and `Y = y·1³ = y`, so encoding `x`, `y`, and the
-    /// constant `1` (as `Z`) is all that is required.
+    /// the add/double formulas run on [`MontgomeryContext::mul_residue`] and
+    /// [`MontgomeryContext::square_residue`] across the whole scalar
+    /// multiplication: one reduction per multiply, and no encode or decode
+    /// per operation. `X = x·1² = x` and `Y = y·1³ = y`, so encoding `x`,
+    /// `y`, and the constant `1` (as `Z`) is all that is required.
     fn from_affine(fld: &PrimeFieldCtx, p: &AffinePoint) -> Self {
         if p.infinity {
             return Self::infinity(fld);
@@ -236,15 +241,14 @@ impl JacobianPoint {
     /// `p` is prime).  This is the only modular exponentiation (and therefore
     /// the only costly operation) that the scalar-multiplication loop pays per
     /// call; every intermediate step uses inversion-free Jacobian arithmetic.
-    fn to_affine(&self, curve: &CurveParams) -> AffinePoint {
-        let fld = curve.prime_field();
+    fn to_affine(&self, fld: &PrimeFieldCtx) -> AffinePoint {
         if self.is_infinity(fld) {
             return AffinePoint::infinity();
         }
 
         let ctx = fld.ctx();
         // Coordinates are Montgomery residues; decode to ordinary residues.
-        // The remaining inversion runs in the ordinary domain — it happens
+        // The remaining inversion runs in the ordinary domain: it happens
         // once per scalar multiplication, so its cost is negligible next to
         // the add/double loop.
         let x = fld.decode(&self.x);
@@ -256,11 +260,7 @@ impl JacobianPoint {
             return AffinePoint::new(x, y);
         }
 
-        let p = &curve.p;
-
-        // z_inv = Z^{p-2} mod p  (Fermat inversion over a prime field)
-        let p_minus_2 = p.sub(&BigUint::from_u64(2));
-        let z_inv = ctx.pow(&z, &p_minus_2);
+        let z_inv = fld.invert(&z);
 
         // z_inv2 = Z^{-2}  and  z_inv3 = Z^{-3}
         let z_inv2 = ctx.square(&z_inv);
@@ -272,8 +272,6 @@ impl JacobianPoint {
         AffinePoint::new(x_aff, y_aff)
     }
 }
-
-// ─── Field helpers ──────────────────────────────────────────────────────────
 
 // ─── Point arithmetic ───────────────────────────────────────────────────────
 
@@ -373,18 +371,10 @@ fn point_add_jacobian(
     scratch: &mut MontgomeryScratch,
 ) -> JacobianPoint {
     if p1.is_infinity(fld) {
-        return JacobianPoint {
-            x: p2.x.clone(),
-            y: p2.y.clone(),
-            z: p2.z.clone(),
-        };
+        return p2.clone();
     }
     if p2.is_infinity(fld) {
-        return JacobianPoint {
-            x: p1.x.clone(),
-            y: p1.y.clone(),
-            z: p1.z.clone(),
-        };
+        return p1.clone();
     }
 
     // Coordinates are Montgomery residues throughout (see `from_affine`):
@@ -448,6 +438,19 @@ fn point_add_jacobian(
 /// precomputation, while keeping the same `bits` doublings.
 const PRIME_WINDOW_BITS: usize = 4;
 
+/// The `width`-bit window of `k` whose least significant bit is bit
+/// `bit_offset` of `k`.
+#[inline]
+pub(super) fn scalar_window(k: &BigUint, bit_offset: usize, width: usize) -> usize {
+    let mut value = 0usize;
+    for bit in 0..width {
+        if k.bit(bit_offset + bit) {
+            value |= 1usize << bit;
+        }
+    }
+    value
+}
+
 /// Scalar multiplication `k·P` via a left-to-right fixed 4-bit window in
 /// Jacobian coordinates.
 ///
@@ -458,33 +461,27 @@ const PRIME_WINDOW_BITS: usize = 4;
 ///
 /// **Side-channel note**: the table index and the branch that skips zero
 /// digits both depend on `k`.  This is not constant-time; see the
-/// module-level note.  The result is the unique point `k·P`, hence identical
-/// to any correct double-and-add.
-fn scalar_mul_jacobian(curve: &CurveParams, point: &AffinePoint, k: &BigUint) -> AffinePoint {
+/// module-level note.
+fn scalar_mul_jacobian(fld: &PrimeFieldCtx, point: &AffinePoint, k: &BigUint) -> AffinePoint {
     if k.is_zero() || point.is_infinity() {
         return AffinePoint::infinity();
     }
 
-    let fld = curve.prime_field();
     // One scratch buffer serves every multiply and square in the ladder.
     let mut scratch = MontgomeryScratch::new();
 
-    // Precompute table[d] = d·P for d = 1 … 15 (index 0 is the unused
-    // identity slot so that `table[digit]` indexes directly by digit value).
+    // table[d] = d·P for d = 0 … 15, so that `table[digit]` indexes by digit
+    // value. The identity at index 0 is never added.
     let table_len = 1usize << PRIME_WINDOW_BITS;
-    // table[1] = P; table[d] = table[d-1] + P. (`JacobianPoint` isn't `Clone`,
-    // so the base point is re-derived rather than copied — both are `1·P`.)
-    let p_jac = JacobianPoint::from_affine(fld, point);
     let mut table: Vec<JacobianPoint> = Vec::with_capacity(table_len);
     table.push(JacobianPoint::infinity(fld));
     table.push(JacobianPoint::from_affine(fld, point));
     for d in 2..table_len {
-        let next = point_add_jacobian(fld, &table[d - 1], &p_jac, &mut scratch);
+        let next = point_add_jacobian(fld, &table[d - 1], &table[1], &mut scratch);
         table.push(next);
     }
 
-    let nbits = k.bits();
-    let nwindows = nbits.div_ceil(PRIME_WINDOW_BITS);
+    let nwindows = k.bits().div_ceil(PRIME_WINDOW_BITS);
     let mut result = JacobianPoint::infinity(fld);
 
     // Scan windows from most significant to least significant.
@@ -492,20 +489,13 @@ fn scalar_mul_jacobian(curve: &CurveParams, point: &AffinePoint, k: &BigUint) ->
         for _ in 0..PRIME_WINDOW_BITS {
             result = point_double_jacobian(fld, &result, &mut scratch);
         }
-        // Assemble the window's digit from its PRIME_WINDOW_BITS scalar bits.
-        let base = wi * PRIME_WINDOW_BITS;
-        let mut digit = 0usize;
-        for j in 0..PRIME_WINDOW_BITS {
-            if k.bit(base + j) {
-                digit |= 1 << j;
-            }
-        }
+        let digit = scalar_window(k, wi * PRIME_WINDOW_BITS, PRIME_WINDOW_BITS);
         if digit != 0 {
             result = point_add_jacobian(fld, &result, &table[digit], &mut scratch);
         }
     }
 
-    result.to_affine(curve)
+    result.to_affine(fld)
 }
 
 // ─── Binary-curve affine arithmetic ─────────────────────────────────────────
@@ -820,25 +810,22 @@ fn ld_add_mixed(
 /// single one in [`LDPoint::to_affine`] at the end. Affine coordinates would
 /// need an extended-GCD inversion in every add and double, roughly one per
 /// scalar bit.
-fn scalar_mul_binary(curve: &CurveParams, point: &AffinePoint, k: &BigUint) -> AffinePoint {
+fn scalar_mul_binary(
+    field: &Gf2m,
+    a: &BigUint,
+    b: &BigUint,
+    point: &AffinePoint,
+    k: &BigUint,
+) -> AffinePoint {
     if k.is_zero() || point.is_infinity() {
         return AffinePoint::infinity();
     }
-
-    let field = match &curve.field {
-        FieldCtx::Binary(field) => field,
-        FieldCtx::Prime(_) => panic!("scalar_mul_binary called on a prime-field curve"),
-    };
-    let a = &curve.a;
-    let b = &curve.b;
-    let qx = &point.x;
-    let qy = &point.y;
 
     let mut result = LDPoint::infinity();
     for i in (0..k.bits()).rev() {
         result = ld_double(&result, a, b, field);
         if k.bit(i) {
-            result = ld_add_mixed(&result, qx, qy, a, b, field);
+            result = ld_add_mixed(&result, &point.x, &point.y, a, b, field);
         }
     }
 
@@ -912,7 +899,7 @@ fn binary_polynomial(exponents: &[usize]) -> BigUint {
 /// decided in integers: `(√q + 1)² = q + 1 + 2√q`, so `hn ≤ (√q + 1)²`
 /// exactly when `hn ≤ q + 1` or `(hn − q − 1)² ≤ 4q`, and `(h + 1)n > (√q + 1)²`
 /// exactly when `(h + 1)n > q + 1` and `((h + 1)n − q − 1)² > 4q`.
-fn cofactor_is_hasse_quotient(h: u64, n: &BigUint, q: &BigUint) -> bool {
+pub(super) fn cofactor_is_hasse_quotient(h: u64, n: &BigUint, q: &BigUint) -> bool {
     let Some(h_plus_one) = h.checked_add(1) else {
         return false;
     };
@@ -931,12 +918,18 @@ fn cofactor_within_security_level(h: u64, t: u32) -> bool {
     h <= 1u64 << (t / 8)
 }
 
+/// The least embedding degree SEC 1 admits: §3.1.1.2.1 step 8 requires
+/// `p^B ≢ 1 (mod n)` for all `1 ≤ B < 100`, and §3.1.2.2.1 step 9 requires
+/// `2^B ≢ 1 (mod n)` for all `1 ≤ B < 100m`.
+pub(super) const SEC1_MIN_EMBEDDING_DEGREE: usize = 100;
+
 /// Whether the multiplicative order of `base` modulo `n` is at least
 /// `bound`: `base^B ≢ 1 (mod n)` for every `1 ≤ B < bound`, decided by
 /// `bound − 1` multiplications modulo `n`.
 ///
-/// SEC 1 §3.1.1.2.1 step 8 applies this with `base = p` and `bound = 100`,
-/// §3.1.2.2.1 step 9 with `base = 2` and `bound = 100m`. The embedding degree
+/// SEC 1 §3.1.1.2.1 step 8 applies this with `base = p` and `bound = 100`
+/// ([`SEC1_MIN_EMBEDDING_DEGREE`]), §3.1.2.2.1 step 9 with `base = 2` and
+/// `bound = 100m`. The embedding degree
 /// of the order-`n` subgroup is the order of `q` modulo `n`, the smallest `k`
 /// with `n | q^k − 1`. Over `F_p` it is `ord_n(p)` itself, bounded directly.
 /// Over `F_2^m` it is `ord_n(2^m) = ord_n(2) / gcd(ord_n(2), m) ≥
@@ -944,7 +937,7 @@ fn cofactor_within_security_level(h: u64, t: u32) -> bool {
 /// least 100. Both bounds keep the Menezes–Okamoto–Vanstone and Frey–Rück
 /// reductions from moving the discrete logarithm into a field small enough
 /// to attack.
-fn multiplicative_order_at_least(base: &BigUint, n: &BigUint, bound: usize) -> bool {
+pub(super) fn multiplicative_order_at_least(base: &BigUint, n: &BigUint, bound: usize) -> bool {
     let base = base.rem(n);
     let mut power = base.clone();
     for _ in 1..bound {
@@ -974,10 +967,10 @@ impl CurveParams {
     /// parameters themselves. Parameters that arrive from outside the process
     /// go through [`Self::from_explicit`], which validates them.
     ///
-    /// Returns `None` if the field prime `p` or subgroup order `n` is even,
-    /// which would prevent building a Montgomery context.  Well-formed
-    /// cryptographic curves always have an odd prime field and odd prime order,
-    /// so `None` indicates a programming error in the caller.
+    /// Returns `None` if `n ≤ 1`, or if the field prime `p` or subgroup order
+    /// `n` is even, which would prevent building a Montgomery context.
+    /// Well-formed cryptographic curves always have an odd prime field and odd
+    /// prime order, so `None` indicates a programming error in the caller.
     #[must_use]
     pub fn new(
         field_prime: BigUint,
@@ -1214,7 +1207,8 @@ impl CurveParams {
         if !self.scalar_mul(&g, &self.n).is_infinity() {
             return false;
         }
-        multiplicative_order_at_least(p, &self.n, 100) && !is_anomalous(&self.n, self.h, p)
+        multiplicative_order_at_least(p, &self.n, SEC1_MIN_EMBEDDING_DEGREE)
+            && !is_anomalous(&self.n, self.h, p)
     }
 
     /// SEC 1 §3.1.2.2.1, steps 1 to 9 in order. Irreducibility of the
@@ -1257,38 +1251,15 @@ impl CurveParams {
         if !self.scalar_mul(&g, &self.n).is_infinity() {
             return false;
         }
-        multiplicative_order_at_least(&BigUint::from_u64(2), &self.n, 100 * m)
-            && !is_anomalous(&self.n, self.h, &q)
-    }
-
-    /// Return a reference to the prime-field Montgomery context.
-    ///
-    /// # Panics
-    ///
-    /// Panics if called on a binary-curve `CurveParams`.  Internal callers
-    /// must only invoke this from code paths that are gated on
-    /// `FieldCtx::Prime`.
-    fn prime_field(&self) -> &PrimeFieldCtx {
-        match &self.field {
-            FieldCtx::Prime(fld) => fld,
-            FieldCtx::Binary(_) => {
-                panic!("prime_field called on a binary-field curve")
-            }
-        }
-    }
-
-    /// Return the prime field's Montgomery context, for one-shot modular
-    /// arithmetic on ordinary values.
-    ///
-    /// # Panics
-    ///
-    /// Panics on a binary-curve `CurveParams`, like [`Self::prime_field`].
-    fn prime_ctx(&self) -> &MontgomeryContext {
-        self.prime_field().ctx()
+        multiplicative_order_at_least(
+            &BigUint::from_u64(2),
+            &self.n,
+            SEC1_MIN_EMBEDDING_DEGREE * m,
+        ) && !is_anomalous(&self.n, self.h, &q)
     }
 
     /// Return the Montgomery context for arithmetic modulo the subgroup
-    /// order `n` — the modulus the signature schemes multiply in.
+    /// order `n`, the modulus the signature schemes multiply in.
     pub(crate) fn scalar_ctx(&self) -> &MontgomeryContext {
         &self.scalar
     }
@@ -1322,19 +1293,21 @@ impl CurveParams {
         match &self.field {
             FieldCtx::Prime(fld) => {
                 let ctx = fld.ctx();
-                // lhs = y²
-                let lhs = ctx.square(&point.y);
-                // rhs = x³ + a·x + b
-                let x2 = ctx.square(&point.x);
-                let x3 = ctx.mul(&x2, &point.x);
-                let ax = ctx.mul(&self.a, &point.x);
-                let rhs = BigUint::mod_add(&BigUint::mod_add(&x3, &ax, &self.p), &self.b, &self.p);
-                lhs == rhs
+                ctx.square(&point.y) == self.prime_curve_rhs(ctx, &point.x)
             }
             FieldCtx::Binary(field) => {
                 is_on_curve_binary(&point.x, &point.y, &self.a, &self.b, field)
             }
         }
+    }
+
+    /// `x³ + ax + b mod p`, the right-hand side of the prime-field curve
+    /// equation.
+    fn prime_curve_rhs(&self, ctx: &MontgomeryContext, x: &BigUint) -> BigUint {
+        let x2 = ctx.square(x);
+        let x3 = ctx.mul(&x2, x);
+        let ax = ctx.mul(&self.a, x);
+        BigUint::mod_add(&BigUint::mod_add(&x3, &ax, &self.p), &self.b, &self.p)
     }
 
     /// Negate a point.
@@ -1366,7 +1339,7 @@ impl CurveParams {
                 let mut scratch = MontgomeryScratch::new();
                 let pj = JacobianPoint::from_affine(fld, p);
                 let qj = JacobianPoint::from_affine(fld, q);
-                point_add_jacobian(fld, &pj, &qj, &mut scratch).to_affine(self)
+                point_add_jacobian(fld, &pj, &qj, &mut scratch).to_affine(fld)
             }
             FieldCtx::Binary(field) => add_binary(p, q, &self.a, field),
         }
@@ -1379,7 +1352,7 @@ impl CurveParams {
             FieldCtx::Prime(fld) => {
                 let mut scratch = MontgomeryScratch::new();
                 let pj = JacobianPoint::from_affine(fld, p);
-                point_double_jacobian(fld, &pj, &mut scratch).to_affine(self)
+                point_double_jacobian(fld, &pj, &mut scratch).to_affine(fld)
             }
             FieldCtx::Binary(field) => double_binary(p, &self.a, field),
         }
@@ -1391,8 +1364,8 @@ impl CurveParams {
     #[must_use]
     pub fn scalar_mul(&self, point: &AffinePoint, k: &BigUint) -> AffinePoint {
         match &self.field {
-            FieldCtx::Prime(_) => scalar_mul_jacobian(self, point, k),
-            FieldCtx::Binary(_) => scalar_mul_binary(self, point, k),
+            FieldCtx::Prime(fld) => scalar_mul_jacobian(fld, point, k),
+            FieldCtx::Binary(field) => scalar_mul_binary(field, &self.a, &self.b, point, k),
         }
     }
 
@@ -1505,13 +1478,11 @@ impl CurveParams {
     ///
     /// # Panics
     ///
-    /// Panics only if the curve order `n` is malformed (`n <= 1`), which would
-    /// indicate a bug in the curve parameters.
+    /// Panics if `n ≤ 1`, which no constructor builds and only a caller
+    /// overwriting the public field can produce, and, as
+    /// [`random_nonzero_below`] does, on a source that stalls.
     pub fn random_scalar<R: Csprng>(&self, rng: &mut R) -> BigUint {
-        // random_nonzero_below returns None only if n ≤ 1, which cannot happen
-        // for any valid cryptographic curve.
-        random_nonzero_below(rng, &self.n)
-            .expect("curve order n is always > 1 for any valid cryptographic curve")
+        random_nonzero_below(rng, &self.n).expect("the constructors refuse n ≤ 1")
     }
 
     /// Generate a random key pair `(d, Q)` where `Q = d·G`.
@@ -1520,8 +1491,7 @@ impl CurveParams {
     ///
     /// # Panics
     ///
-    /// Panics only if the curve parameters are malformed in a way that makes
-    /// [`random_scalar`][Self::random_scalar] fail.
+    /// Panics as [`Self::random_scalar`] does.
     pub fn generate_keypair<R: Csprng>(&self, rng: &mut R) -> (BigUint, AffinePoint) {
         let d = self.random_scalar(rng);
         let q = self.scalar_mul(&self.base_point(), &d);
@@ -1649,11 +1619,7 @@ impl CurveParams {
                     return None;
                 }
                 let pt = AffinePoint::new(x, y);
-                if self.is_on_curve(&pt) {
-                    Some(pt)
-                } else {
-                    None
-                }
+                self.is_on_curve(&pt).then_some(pt)
             }
             tag @ (0x02 | 0x03) => {
                 // Compressed: 1 + coord_len bytes.
@@ -1667,8 +1633,8 @@ impl CurveParams {
                 }
                 let odd_tag = *tag == 0x03;
                 match &self.field {
-                    FieldCtx::Prime(_) => {
-                        let y = self.field_sqrt_from_x(&x, odd_tag)?;
+                    FieldCtx::Prime(fld) => {
+                        let y = self.field_sqrt_from_x(fld.ctx(), &x, odd_tag)?;
                         Some(AffinePoint::new(x, y))
                     }
                     FieldCtx::Binary(field) => self.decompress_binary_point(&x, odd_tag, field),
@@ -1731,14 +1697,13 @@ impl CurveParams {
     /// `None` when `α` has no square root, and when `β = 0` under `ỹ = 1`:
     /// the step then gives `y = p`, which is not a field element. The point
     /// `(x, 0)` has order 2 and one encoding, under the tag `02`.
-    fn field_sqrt_from_x(&self, x: &BigUint, odd_y: bool) -> Option<BigUint> {
-        let ctx = self.prime_ctx();
-
-        let x2 = ctx.square(x);
-        let x3 = ctx.mul(&x2, x);
-        let ax = ctx.mul(&self.a, x);
-        let alpha = BigUint::mod_add(&BigUint::mod_add(&x3, &ax, &self.p), &self.b, &self.p);
-
+    fn field_sqrt_from_x(
+        &self,
+        ctx: &MontgomeryContext,
+        x: &BigUint,
+        odd_y: bool,
+    ) -> Option<BigUint> {
+        let alpha = self.prime_curve_rhs(ctx, x);
         let beta = mod_sqrt(&alpha, &self.p)?;
         if beta.is_odd() == odd_y {
             Some(beta)
@@ -1752,15 +1717,88 @@ impl CurveParams {
 
 // ─── Named curves ────────────────────────────────────────────────────────────
 
-/// Parse a compact hexadecimal string (spaces ignored) into a `BigUint`.
+/// Parse a hexadecimal string (whitespace ignored) into a `BigUint`, so that
+/// the named-curve constants can be written in the eight-digit groups SEC 2
+/// and FIPS 186-4 print.
 ///
-/// Used only for named-curve constant construction; panics on invalid input,
-/// which would indicate a bug in the constant tables below.
-fn from_hex(hex: &str) -> BigUint {
-    // Strip spaces so the hex strings in the constants below can be written
-    // as the familiar 8-nibble groups that match the NIST/SEC 2 specifications.
+/// # Panics
+///
+/// Panics on a string that is not hexadecimal. Every caller passes a
+/// constant, and the tests build every named curve.
+pub(super) fn from_hex(hex: &str) -> BigUint {
     let cleaned: String = hex.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     BigUint::from_str_radix(&cleaned, 16).expect("named-curve constant is valid hex")
+}
+
+/// The cofactor of every named curve over `F_p` here (`h = 01` throughout
+/// SEC 2 v2.0 §2).
+const PRIME_CURVE_COFACTOR: u64 = 1;
+
+/// The constants of a named curve over `F_p`, in hexadecimal as SEC 2 v2.0 §2
+/// and FIPS 186-4 Appendix D.1.2 print them.
+struct PrimeCurveHex {
+    p: &'static str,
+    a: &'static str,
+    b: &'static str,
+    n: &'static str,
+    gx: &'static str,
+    gy: &'static str,
+}
+
+/// The named curve over `F_p` with the constants `hex`.
+///
+/// # Panics
+///
+/// Panics if [`CurveParams::new`] refuses the constants, which it does only
+/// for an even `p` or `n` or for `n ≤ 1`. No constructor below passes such a
+/// value, and the tests build every named curve.
+fn named_prime_curve(hex: &PrimeCurveHex) -> CurveParams {
+    CurveParams::new(
+        from_hex(hex.p),
+        from_hex(hex.a),
+        from_hex(hex.b),
+        from_hex(hex.n),
+        PRIME_CURVE_COFACTOR,
+        from_hex(hex.gx),
+        from_hex(hex.gy),
+    )
+    .expect("named-curve constants are well-formed")
+}
+
+/// The constants of a named curve over `F_2^m`: the exponents of the nonzero
+/// terms of the reduction polynomial, the cofactor, and the field elements
+/// and order in hexadecimal. FIPS 186-4 Appendix D.1.3 prints the order in
+/// decimal; SEC 2 v2.0 §3 prints it in hexadecimal.
+struct BinaryCurveHex {
+    terms: &'static [usize],
+    a: &'static str,
+    b: &'static str,
+    n: &'static str,
+    h: u64,
+    gx: &'static str,
+    gy: &'static str,
+}
+
+/// The named curve over `F_2^m` with the constants `hex`.
+///
+/// # Panics
+///
+/// Panics if [`CurveParams::new_binary`] refuses the constants: a reducible
+/// or even-degree polynomial, or an even `n` or `n ≤ 1`. No constructor below
+/// passes such a value, and the tests build every named curve.
+fn named_binary_curve(hex: &BinaryCurveHex) -> CurveParams {
+    let modulus = binary_polynomial(hex.terms);
+    let degree = modulus.bits() - 1;
+    CurveParams::new_binary(
+        modulus,
+        degree,
+        from_hex(hex.a),
+        from_hex(hex.b),
+        from_hex(hex.n),
+        hex.h,
+        (from_hex(hex.gx), from_hex(hex.gy)),
+    )
+    .expect("named-curve constants are well-formed")
 }
 
 /// NIST P-256 (secp256r1).
@@ -1769,42 +1807,26 @@ fn from_hex(hex: &str) -> BigUint {
 ///
 /// Curve equation: y² = x³ − 3x + b  (mod p), equivalently a = p − 3.
 ///
-/// Security level: ~128-bit classical, ~64-bit quantum (Grover).
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
+/// Security level: ~128-bit classical; none against a quantum computer
+/// (Shor's algorithm).
 #[must_use]
 pub fn p256() -> CurveParams {
-    // p = 2^256 − 2^224 + 2^192 + 2^96 − 1
-    let p = from_hex(
-        "FFFFFFFF 00000001 00000000 00000000 \
-         00000000 FFFFFFFF FFFFFFFF FFFFFFFF",
-    );
-    // a = p − 3 (the NIST P-curves use a = −3 for an efficient doubling formula)
-    let a = from_hex(
-        "FFFFFFFF 00000001 00000000 00000000 \
-         00000000 FFFFFFFF FFFFFFFF FFFFFFFC",
-    );
-    let b = from_hex(
-        "5AC635D8 AA3A93E7 B3EBBD55 769886BC \
-         651D06B0 CC53B0F6 3BCE3C3E 27D2604B",
-    );
-    // n = prime order of the base-point subgroup
-    let n = from_hex(
-        "FFFFFFFF 00000000 FFFFFFFF FFFFFFFF \
-         BCE6FAAD A7179E84 F3B9CAC2 FC632551",
-    );
-    let gx = from_hex(
-        "6B17D1F2 E12C4247 F8BCE6E5 63A440F2 \
-         77037D81 2DEB33A0 F4A13945 D898C296",
-    );
-    let gy = from_hex(
-        "4FE342E2 FE1A7F9B 8EE7EB4A 7C0F9E16 \
-         2BCE3357 6B315ECE CBB64068 37BF51F5",
-    );
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("P-256 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^256 − 2^224 + 2^192 + 2^96 − 1
+        p: "FFFFFFFF 00000001 00000000 00000000 \
+            00000000 FFFFFFFF FFFFFFFF FFFFFFFF",
+        // a = p − 3
+        a: "FFFFFFFF 00000001 00000000 00000000 \
+            00000000 FFFFFFFF FFFFFFFF FFFFFFFC",
+        b: "5AC635D8 AA3A93E7 B3EBBD55 769886BC \
+            651D06B0 CC53B0F6 3BCE3C3E 27D2604B",
+        n: "FFFFFFFF 00000000 FFFFFFFF FFFFFFFF \
+            BCE6FAAD A7179E84 F3B9CAC2 FC632551",
+        gx: "6B17D1F2 E12C4247 F8BCE6E5 63A440F2 \
+             77037D81 2DEB33A0 F4A13945 D898C296",
+        gy: "4FE342E2 FE1A7F9B 8EE7EB4A 7C0F9E16 \
+             2BCE3357 6B315ECE CBB64068 37BF51F5",
+    })
 }
 
 /// NIST P-384 (secp384r1).
@@ -1813,47 +1835,32 @@ pub fn p256() -> CurveParams {
 ///
 /// Curve equation: y² = x³ − 3x + b  (mod p).
 ///
-/// Security level: ~192-bit classical, ~96-bit quantum (Grover).
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
+/// Security level: ~192-bit classical; none against a quantum computer
+/// (Shor's algorithm).
 #[must_use]
 pub fn p384() -> CurveParams {
-    // p = 2^384 − 2^128 − 2^96 + 2^32 − 1
-    let p = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
-         FFFFFFFF 00000000 00000000 FFFFFFFF",
-    );
-    // a = p − 3
-    let a = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
-         FFFFFFFF 00000000 00000000 FFFFFFFC",
-    );
-    let b = from_hex(
-        "B3312FA7 E23EE7E4 988E056B E3F82D19 \
-         181D9C6E FE814112 0314088F 5013875A \
-         C656398D 8A2ED19D 2A85C8ED D3EC2AEF",
-    );
-    let n = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF C7634D81 F4372DDF \
-         581A0DB2 48B0A77A ECEC196A CCC52973",
-    );
-    let gx = from_hex(
-        "AA87CA22 BE8B0537 8EB1C71E F320AD74 \
-         6E1D3B62 8BA79B98 59F741E0 82542A38 \
-         5502F25D BF55296C 3A545E38 72760AB7",
-    );
-    let gy = from_hex(
-        "3617DE4A 96262C6F 5D9E98BF 9292DC29 \
-         F8F41DBD 289A147C E9DA3113 B5F0B8C0 \
-         0A60B1CE 1D7E819D 7A431D7C 90EA0E5F",
-    );
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("P-384 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^384 − 2^128 − 2^96 + 2^32 − 1
+        p: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
+            FFFFFFFF 00000000 00000000 FFFFFFFF",
+        // a = p − 3
+        a: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
+            FFFFFFFF 00000000 00000000 FFFFFFFC",
+        b: "B3312FA7 E23EE7E4 988E056B E3F82D19 \
+            181D9C6E FE814112 0314088F 5013875A \
+            C656398D 8A2ED19D 2A85C8ED D3EC2AEF",
+        n: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF C7634D81 F4372DDF \
+            581A0DB2 48B0A77A ECEC196A CCC52973",
+        gx: "AA87CA22 BE8B0537 8EB1C71E F320AD74 \
+             6E1D3B62 8BA79B98 59F741E0 82542A38 \
+             5502F25D BF55296C 3A545E38 72760AB7",
+        gy: "3617DE4A 96262C6F 5D9E98BF 9292DC29 \
+             F8F41DBD 289A147C E9DA3113 B5F0B8C0 \
+             0A60B1CE 1D7E819D 7A431D7C 90EA0E5F",
+    })
 }
 
 /// Koblitz curve secp256k1.
@@ -1863,37 +1870,23 @@ pub fn p384() -> CurveParams {
 ///
 /// Curve equation: y² = x³ + 7  (mod p), i.e. a = 0, b = 7.
 ///
-/// Security level: ~128-bit classical, ~64-bit quantum (Grover).
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
+/// Security level: ~128-bit classical; none against a quantum computer
+/// (Shor's algorithm).
 #[must_use]
 pub fn secp256k1() -> CurveParams {
-    // p = 2^256 − 2^32 − 2^9 − 2^8 − 2^7 − 2^6 − 2^4 − 1
-    let p = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFE FFFFFC2F",
-    );
-    // a = 0: the curve has no linear term, giving a particularly fast doubling
-    // formula (the 3·X² + a·Z⁴ term reduces to just 3·X²).
-    let a = BigUint::zero();
-    // b = 7
-    let b = BigUint::from_u64(7);
-    let n = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
-         BAAEDCE6 AF48A03B BFD25E8C D0364141",
-    );
-    let gx = from_hex(
-        "79BE667E F9DCBBAC 55A06295 CE870B07 \
-         029BFCDB 2DCE28D9 59F2815B 16F81798",
-    );
-    let gy = from_hex(
-        "483ADA77 26A3C465 5DA4FBFC 0E1108A8 \
-         FD17B448 A6855419 9C47D08F FB10D4B8",
-    );
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("secp256k1 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^256 − 2^32 − 2^9 − 2^8 − 2^7 − 2^6 − 2^4 − 1
+        p: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFE FFFFFC2F",
+        a: "0",
+        b: "7",
+        n: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
+            BAAEDCE6 AF48A03B BFD25E8C D0364141",
+        gx: "79BE667E F9DCBBAC 55A06295 CE870B07 \
+             029BFCDB 2DCE28D9 59F2815B 16F81798",
+        gy: "483ADA77 26A3C465 5DA4FBFC 0E1108A8 \
+             FD17B448 A6855419 9C47D08F FB10D4B8",
+    })
 }
 
 /// NIST P-192 (secp192r1).
@@ -1903,24 +1896,20 @@ pub fn secp256k1() -> CurveParams {
 ///
 /// Curve equation: y² = x³ − 3x + b  (mod p).
 ///
-/// Security level: ~96-bit classical, ~48-bit quantum (Grover).
-///
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
+/// Security level: ~96-bit classical; none against a quantum computer
+/// (Shor's algorithm).
 #[must_use]
 pub fn p192() -> CurveParams {
-    // p = 2^192 − 2^64 − 1
-    let p = from_hex("FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE FFFFFFFF FFFFFFFF");
-    // a = p − 3
-    let a = from_hex("FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE FFFFFFFF FFFFFFFC");
-    let b = from_hex("64210519 E59C80E7 0FA7E9AB 72243049 FEB8DEEC C146B9B1");
-    let n = from_hex("FFFFFFFF FFFFFFFF FFFFFFFF 99DEF836 146BC9B1 B4D22831");
-    let gx = from_hex("188DA80E B03090F6 7CBF20EB 43A18800 F4FF0AFD 82FF1012");
-    let gy = from_hex("07192B95 FFC8DA78 631011ED 6B24CDD5 73F977A1 1E794811");
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("P-192 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^192 − 2^64 − 1
+        p: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE FFFFFFFF FFFFFFFF",
+        // a = p − 3
+        a: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE FFFFFFFF FFFFFFFC",
+        b: "64210519 E59C80E7 0FA7E9AB 72243049 FEB8DEEC C146B9B1",
+        n: "FFFFFFFF FFFFFFFF FFFFFFFF 99DEF836 146BC9B1 B4D22831",
+        gx: "188DA80E B03090F6 7CBF20EB 43A18800 F4FF0AFD 82FF1012",
+        gy: "07192B95 FFC8DA78 631011ED 6B24CDD5 73F977A1 1E794811",
+    })
 }
 
 /// NIST P-224 (secp224r1).
@@ -1929,40 +1918,24 @@ pub fn p192() -> CurveParams {
 /// classical security.
 ///
 /// Curve equation: y² = x³ − 3x + b  (mod p).
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn p224() -> CurveParams {
-    // p = 2^224 − 2^96 + 1
-    let p = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         00000000 00000000 00000001",
-    );
-    // a = p − 3
-    let a = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
-         FFFFFFFF FFFFFFFF FFFFFFFE",
-    );
-    let b = from_hex(
-        "B4050A85 0C04B3AB F5413256 5044B0B7 \
-         D7BFD8BA 270B3943 2355FFB4",
-    );
-    let n = from_hex(
-        "FFFFFFFF FFFFFFFF FFFFFFFF FFFF16A2 \
-         E0B8F03E 13DD2945 5C5C2A3D",
-    );
-    let gx = from_hex(
-        "B70E0CBD 6BB4BF7F 321390B9 4A03C1D3 \
-         56C21122 343280D6 115C1D21",
-    );
-    let gy = from_hex(
-        "BD376388 B5F723FB 4C22DFE6 CD4375A0 \
-         5A074764 44D58199 85007E34",
-    );
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("P-224 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^224 − 2^96 + 1
+        p: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            00000000 00000000 00000001",
+        // a = p − 3
+        a: "FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFE \
+            FFFFFFFF FFFFFFFF FFFFFFFE",
+        b: "B4050A85 0C04B3AB F5413256 5044B0B7 \
+            D7BFD8BA 270B3943 2355FFB4",
+        n: "FFFFFFFF FFFFFFFF FFFFFFFF FFFF16A2 \
+            E0B8F03E 13DD2945 5C5C2A3D",
+        gx: "B70E0CBD 6BB4BF7F 321390B9 4A03C1D3 \
+             56C21122 343280D6 115C1D21",
+        gy: "BD376388 B5F723FB 4C22DFE6 CD4375A0 \
+             5A074764 44D58199 85007E34",
+    })
 }
 
 /// NIST P-521 (secp521r1).
@@ -1975,61 +1948,44 @@ pub fn p224() -> CurveParams {
 ///
 /// Curve equation: y² = x³ − 3x + b  (mod p).
 ///
-/// Note: p ≡ 3 (mod 4) (since 2^521 − 1 ≡ −1 ≡ 3 mod 4), so compressed
-/// point decoding is supported.  Field elements and coordinates occupy 66
-/// bytes (521 bits rounds up to 66 bytes).
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
+/// Field elements and coordinates occupy 66 bytes (521 bits rounds up to
+/// 66 bytes).
 #[must_use]
 pub fn p521() -> CurveParams {
-    // p = 2^521 − 1  (a Mersenne prime: one leading bit, 65 bytes of 0xFF)
-    let p = from_hex(
-        "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF",
-    );
-    // a = p − 3
-    let a = from_hex(
-        "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFC",
-    );
-    let b = from_hex(
-        "0051 953EB961 8E1C9A1F 929A21A0 B68540EE \
-         A2DA725B 99B315F3 B8B48991 8EF109E1 \
-         56193951 EC7E937B 1652C0BD 3BB1BF07 \
-         3573DF88 3D2C34F1 EF451FD4 6B503F00",
-    );
-    let n = from_hex(
-        "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
-         FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFA \
-         51868783 BF2F966B 7FCC0148 F709A5D0 \
-         3BB5C9B8 899C47AE BB6FB71E 91386409",
-    );
-    let gx = from_hex(
-        "00C6 858E06B7 0404E9CD 9E3ECB66 2395B442 \
-         9C648139 053FB521 F828AF60 6B4D3DBA \
-         A14B5E77 EFE75928 FE1DC127 A2FFA8DE \
-         3348B3C1 856A429B F97E7E31 C2E5BD66",
-    );
-    let gy = from_hex(
-        "0118 39296A78 9A3BC004 5C8A5FB4 2C7D1BD9 \
-         98F54449 579B4468 17AFBD17 273E662C \
-         97EE7299 5EF42640 C550B901 3FAD0761 \
-         353C7086 A272C240 88BE9476 9FD16650",
-    );
-    CurveParams::new(p, a, b, n, 1, gx, gy).expect("P-521 parameters are well-formed")
+    named_prime_curve(&PrimeCurveHex {
+        // p = 2^521 − 1  (a Mersenne prime: one leading bit, 65 bytes of 0xFF)
+        p: "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF",
+        // a = p − 3
+        a: "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFC",
+        b: "0051 953EB961 8E1C9A1F 929A21A0 B68540EE \
+            A2DA725B 99B315F3 B8B48991 8EF109E1 \
+            56193951 EC7E937B 1652C0BD 3BB1BF07 \
+            3573DF88 3D2C34F1 EF451FD4 6B503F00",
+        n: "01FF FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFF \
+            FFFFFFFF FFFFFFFF FFFFFFFF FFFFFFFA \
+            51868783 BF2F966B 7FCC0148 F709A5D0 \
+            3BB5C9B8 899C47AE BB6FB71E 91386409",
+        gx: "00C6 858E06B7 0404E9CD 9E3ECB66 2395B442 \
+             9C648139 053FB521 F828AF60 6B4D3DBA \
+             A14B5E77 EFE75928 FE1DC127 A2FFA8DE \
+             3348B3C1 856A429B F97E7E31 C2E5BD66",
+        gy: "0118 39296A78 9A3BC004 5C8A5FB4 2C7D1BD9 \
+             98F54449 579B4468 17AFBD17 273E662C \
+             97EE7299 5EF42640 C550B901 3FAD0761 \
+             353C7086 A272C240 88BE9476 9FD16650",
+    })
 }
 
 // ─── FIPS 186-4 Binary curves ────────────────────────────────────────────────
 //
 // All ten curves use the binary Weierstrass form y² + xy = x³ + ax² + b over
-// GF(2^m).  Parameters are from FIPS 186-4 Appendix D.  The irreducible
+// GF(2^m).  Parameters are from FIPS 186-4 Appendix D.1.3.  The irreducible
 // polynomials are:
 //
 //   GF(2^163): x^163 + x^7  + x^6 + x^3 + 1
@@ -2037,275 +1993,201 @@ pub fn p521() -> CurveParams {
 //   GF(2^283): x^283 + x^12 + x^7 + x^5 + 1
 //   GF(2^409): x^409 + x^87 + 1
 //   GF(2^571): x^571 + x^10 + x^5 + x^2 + 1
+//
+// A pseudorandom curve B-m has a = 1 and cofactor 2. A Koblitz curve K-m has
+// b = 1, and cofactor 2 when a = 1 and 4 when a = 0.
 
-/// NIST B-163 (FIPS 186-4 Appendix D.1.2.1).
+/// NIST B-163 (FIPS 186-4 Appendix D.1.3.1.2).
 ///
 /// Binary Weierstrass curve over GF(2^163).  Security level ~80-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn b163() -> CurveParams {
-    let poly = from_hex("0800000000000000000000000000000000000000C9");
-    let a = BigUint::one();
-    let b = from_hex("020A601907B8C953CA1481EB10512F78744A3205FD");
-    let n = from_hex("040000000000000000000292FE77E70C12A4234C33");
-    let gx = from_hex("03F0EBA16286A2D57EA0991168D4994637E8343E36");
-    let gy = from_hex("00D51FBC6C71A0094FA2CDD545B11C5C0C797324F1");
-    CurveParams::new_binary(poly, 163, a, b, n, 2, (gx, gy))
-        .expect("B-163 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[163, 7, 6, 3, 0],
+        a: "1",
+        b: "020A601907B8C953CA1481EB10512F78744A3205FD",
+        n: "040000000000000000000292FE77E70C12A4234C33",
+        h: 2,
+        gx: "03F0EBA16286A2D57EA0991168D4994637E8343E36",
+        gy: "00D51FBC6C71A0094FA2CDD545B11C5C0C797324F1",
+    })
 }
 
-/// NIST K-163 (FIPS 186-4 Appendix D.1.2.2).
+/// NIST K-163 (FIPS 186-4 Appendix D.1.3.1.1).
 ///
 /// Koblitz binary curve over GF(2^163).  Security level ~80-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn k163() -> CurveParams {
-    let poly = from_hex("0800000000000000000000000000000000000000C9");
-    let a = BigUint::one();
-    let b = BigUint::one();
-    let n = from_hex("04000000000000000000020108A2E0CC0D99F8A5EF");
-    let gx = from_hex("02FE13C0537BBC11ACAA07D793DE4E6D5E5C94EEE8");
-    let gy = from_hex("0289070FB05D38FF58321F2E800536D538CCDAA3D9");
-    CurveParams::new_binary(poly, 163, a, b, n, 2, (gx, gy))
-        .expect("K-163 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[163, 7, 6, 3, 0],
+        a: "1",
+        b: "1",
+        n: "04000000000000000000020108A2E0CC0D99F8A5EF",
+        h: 2,
+        gx: "02FE13C0537BBC11ACAA07D793DE4E6D5E5C94EEE8",
+        gy: "0289070FB05D38FF58321F2E800536D538CCDAA3D9",
+    })
 }
 
-/// NIST B-233 (FIPS 186-4 Appendix D.1.2.3).
+/// NIST B-233 (FIPS 186-4 Appendix D.1.3.2.2).
 ///
 /// Binary Weierstrass curve over GF(2^233).  Security level ~112-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn b233() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [233, 74, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::one();
-    let b = from_hex("0066647EDE6C332C7F8C0923BB58213B333B20E9CE4281FE115F7D8F90AD");
-    let n = from_hex("01000000000000000000000000000013E974E72F8A6922031D2603CFE0D7");
-    let gx = from_hex("00FAC9DFCBAC8313BB2139F1BB755FEF65BC391F8B36F8F8EB7371FD558B");
-    let gy = from_hex("01006A08A41903350678E58528BEBF8A0BEFF867A7CA36716F7E01F81052");
-    CurveParams::new_binary(poly, 233, a, b, n, 2, (gx, gy))
-        .expect("B-233 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[233, 74, 0],
+        a: "1",
+        b: "0066647EDE6C332C7F8C0923BB58213B333B20E9CE4281FE115F7D8F90AD",
+        n: "01000000000000000000000000000013E974E72F8A6922031D2603CFE0D7",
+        h: 2,
+        gx: "00FAC9DFCBAC8313BB2139F1BB755FEF65BC391F8B36F8F8EB7371FD558B",
+        gy: "01006A08A41903350678E58528BEBF8A0BEFF867A7CA36716F7E01F81052",
+    })
 }
 
-/// NIST K-233 (FIPS 186-4 Appendix D.1.2.4).
+/// NIST K-233 (FIPS 186-4 Appendix D.1.3.2.1).
 ///
 /// Koblitz binary curve over GF(2^233).  Security level ~112-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn k233() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [233, 74, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::zero();
-    let b = BigUint::one();
-    let n = from_hex("008000000000000000000000000000069D5BB915BCD46EFB1AD5F173ABDF");
-    let gx = from_hex("017232BA853A7E731AF129F22FF4149563A419C26BF50A4C9D6EEFAD6126");
-    let gy = from_hex("01DB537DECE819B7F70F555A67C427A8CD9BF18AEB9B56E0C11056FAE6A3");
-    CurveParams::new_binary(poly, 233, a, b, n, 4, (gx, gy))
-        .expect("K-233 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[233, 74, 0],
+        a: "0",
+        b: "1",
+        n: "008000000000000000000000000000069D5BB915BCD46EFB1AD5F173ABDF",
+        h: 4,
+        gx: "017232BA853A7E731AF129F22FF4149563A419C26BF50A4C9D6EEFAD6126",
+        gy: "01DB537DECE819B7F70F555A67C427A8CD9BF18AEB9B56E0C11056FAE6A3",
+    })
 }
 
-/// NIST B-283 (FIPS 186-4 Appendix D.1.2.5).
+/// NIST B-283 (FIPS 186-4 Appendix D.1.3.3.2).
 ///
 /// Binary Weierstrass curve over GF(2^283).  Security level ~128-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn b283() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [283, 12, 7, 5, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::one();
-    let b = from_hex("027B680AC8B8596DA5A4AF8A19A0303FCA97FD7645309FA2A581485AF6263E313B79A2F5");
-    let n = from_hex("03FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEF90399660FC938A90165B042A7CEFADB307");
-    let gx = from_hex("05F939258DB7DD90E1934F8C70B0DFEC2EED25B8557EAC9C80E2E198F8CDBECD86B12053");
-    let gy = from_hex("03676854FE24141CB98FE6D4B20D02B4516FF702350EDDB0826779C813F0DF45BE8112F4");
-    CurveParams::new_binary(poly, 283, a, b, n, 2, (gx, gy))
-        .expect("B-283 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[283, 12, 7, 5, 0],
+        a: "1",
+        b: "027B680AC8B8596DA5A4AF8A19A0303FCA97FD7645309FA2A581485AF6263E313B79A2F5",
+        n: "03FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEF90399660FC938A90165B042A7CEFADB307",
+        h: 2,
+        gx: "05F939258DB7DD90E1934F8C70B0DFEC2EED25B8557EAC9C80E2E198F8CDBECD86B12053",
+        gy: "03676854FE24141CB98FE6D4B20D02B4516FF702350EDDB0826779C813F0DF45BE8112F4",
+    })
 }
 
-/// NIST K-283 (FIPS 186-4 Appendix D.1.2.6).
+/// NIST K-283 (FIPS 186-4 Appendix D.1.3.3.1).
 ///
 /// Koblitz binary curve over GF(2^283).  Security level ~128-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn k283() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [283, 12, 7, 5, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::zero();
-    let b = BigUint::one();
-    let n = from_hex("01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE9AE2ED07577265DFF7F94451E061E163C61");
-    let gx = from_hex("0503213F78CA44883F1A3B8162F188E553CD265F23C1567A16876913B0C2AC2458492836");
-    let gy = from_hex("01CCDA380F1C9E318D90F95D07E5426FE87E45C0E8184698E45962364E34116177DD2259");
-    CurveParams::new_binary(poly, 283, a, b, n, 4, (gx, gy))
-        .expect("K-283 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[283, 12, 7, 5, 0],
+        a: "0",
+        b: "1",
+        n: "01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE9AE2ED07577265DFF7F94451E061E163C61",
+        h: 4,
+        gx: "0503213F78CA44883F1A3B8162F188E553CD265F23C1567A16876913B0C2AC2458492836",
+        gy: "01CCDA380F1C9E318D90F95D07E5426FE87E45C0E8184698E45962364E34116177DD2259",
+    })
 }
 
-/// NIST B-409 (FIPS 186-4 Appendix D.1.2.7).
+/// NIST B-409 (FIPS 186-4 Appendix D.1.3.4.2).
 ///
 /// Binary Weierstrass curve over GF(2^409).  Security level ~192-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn b409() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [409, 87, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::one();
-    let b = from_hex(
-        "0021A5C2C8EE9FEB5C4B9A753B7B476B7FD6422EF1F3DD674761FA99D6AC27C8A9A197B272822F6CD57A55AA4F50AE317B13545F",
-    );
-    // Subgroup order n from FIPS 186-4 §D.1.3.4.2 (Curve B-409), converted
-    // from the published decimal; it equals RFC 6979 §A.2.16's q.
-    let n = from_hex(
-        "010000000000000000000000000000000000000000000000000001E2AAD6A612F33307BE5FA47C3C9E052F838164CD37D9A21173",
-    );
-    let gx = from_hex(
-        "015D4860D088DDB3496B0C6064756260441CDE4AF1771D4DB01FFE5B34E59703DC255A868A1180515603AEAB60794E54BB7996A7",
-    );
-    let gy = from_hex(
-        "0061B1CFAB6BE5F32BBFA78324ED106A7636B9C5A7BD198D0158AA4F5488D08F38514F1FDF4B4F40D2181B3681C364BA0273C706",
-    );
-    CurveParams::new_binary(poly, 409, a, b, n, 2, (gx, gy))
-        .expect("B-409 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[409, 87, 0],
+        a: "1",
+        b: "0021A5C2C8EE9FEB5C4B9A753B7B476B7FD6422EF1F3DD674761FA99D6AC27C8A9A197B272822F6CD57A55AA4F50AE317B13545F",
+        // FIPS 186-4 D.1.3.4.2 prints n in decimal; this is its hexadecimal form,
+        // which equals RFC 6979 §A.2.16's q.
+        n: "010000000000000000000000000000000000000000000000000001E2AAD6A612F33307BE5FA47C3C9E052F838164CD37D9A21173",
+        h: 2,
+        gx: "015D4860D088DDB3496B0C6064756260441CDE4AF1771D4DB01FFE5B34E59703DC255A868A1180515603AEAB60794E54BB7996A7",
+        gy: "0061B1CFAB6BE5F32BBFA78324ED106A7636B9C5A7BD198D0158AA4F5488D08F38514F1FDF4B4F40D2181B3681C364BA0273C706",
+    })
 }
 
-/// NIST K-409 (FIPS 186-4 Appendix D.1.2.8).
+/// NIST K-409 (FIPS 186-4 Appendix D.1.3.4.1).
 ///
 /// Koblitz binary curve over GF(2^409).  Security level ~192-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn k409() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [409, 87, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::zero();
-    let b = BigUint::one();
-    let n = from_hex(
-        "007FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE5F83B2D4EA20400EC4557D5ED3E3E7CA5B4B5C83B8E01E5FCF",
-    );
-    let gx = from_hex(
-        "0060F05F658F49C1AD3AB1890F7184210EFD0987E307C84C27ACCFB8F9F67CC2C460189EB5AAAA62EE222EB1B35540CFE9023746",
-    );
-    let gy = from_hex(
-        "01E369050B7C4E42ACBA1DACBF04299C3460782F918EA427E6325165E9EA10E3DA5F6C42E9C55215AA9CA27A5863EC48D8E0286B",
-    );
-    CurveParams::new_binary(poly, 409, a, b, n, 4, (gx, gy))
-        .expect("K-409 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[409, 87, 0],
+        a: "0",
+        b: "1",
+        n: "007FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE5F83B2D4EA20400EC4557D5ED3E3E7CA5B4B5C83B8E01E5FCF",
+        h: 4,
+        gx: "0060F05F658F49C1AD3AB1890F7184210EFD0987E307C84C27ACCFB8F9F67CC2C460189EB5AAAA62EE222EB1B35540CFE9023746",
+        gy: "01E369050B7C4E42ACBA1DACBF04299C3460782F918EA427E6325165E9EA10E3DA5F6C42E9C55215AA9CA27A5863EC48D8E0286B",
+    })
 }
 
-/// NIST B-571 (FIPS 186-4 Appendix D.1.2.9).
+/// NIST B-571 (FIPS 186-4 Appendix D.1.3.5.2).
 ///
 /// Binary Weierstrass curve over GF(2^571).  Security level ~256-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn b571() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [571, 10, 5, 2, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::one();
-    let b = from_hex(
-        "02F40E7E2221F295DE297117B7F3D62F5C6A97FFCB8CEFF1CD6BA8CE4A9A18AD84FFABBD8EFA59332BE7AD6756A66E294AFD185A78FF12AA520E4DE739BACA0C7FFEFF7F2955727A",
-    );
-    let n = from_hex(
-        "03FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE661CE18FF55987308059B186823851EC7DD9CA1161DE93D5174D66E8382E9BB2FE84E47",
-    );
-    let gx = from_hex(
-        "0303001D34B856296C16C0D40D3CD7750A93D1D2955FA80AA5F40FC8DB7B2ABDBDE53950F4C0D293CDD711A35B67FB1499AE60038614F1394ABFA3B4C850D927E1E7769C8EEC2D19",
-    );
-    let gy = from_hex(
-        "037BF27342DA639B6DCCFFFEB73D69D78C6C27A6009CBBCA1980F8533921E8A684423E43BAB08A576291AF8F461BB2A8B3531D2F0485C19B16E2F1516E23DD3C1A4827AF1B8AC15B",
-    );
-    CurveParams::new_binary(poly, 571, a, b, n, 2, (gx, gy))
-        .expect("B-571 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[571, 10, 5, 2, 0],
+        a: "1",
+        b: "02F40E7E2221F295DE297117B7F3D62F5C6A97FFCB8CEFF1CD6BA8CE4A9A18AD84FFABBD8EFA59332BE7AD6756A66E294AFD185A78FF12AA520E4DE739BACA0C7FFEFF7F2955727A",
+        n: "03FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE661CE18FF55987308059B186823851EC7DD9CA1161DE93D5174D66E8382E9BB2FE84E47",
+        h: 2,
+        gx: "0303001D34B856296C16C0D40D3CD7750A93D1D2955FA80AA5F40FC8DB7B2ABDBDE53950F4C0D293CDD711A35B67FB1499AE60038614F1394ABFA3B4C850D927E1E7769C8EEC2D19",
+        gy: "037BF27342DA639B6DCCFFFEB73D69D78C6C27A6009CBBCA1980F8533921E8A684423E43BAB08A576291AF8F461BB2A8B3531D2F0485C19B16E2F1516E23DD3C1A4827AF1B8AC15B",
+    })
 }
 
-/// NIST K-571 (FIPS 186-4 Appendix D.1.2.10).
+/// NIST K-571 (FIPS 186-4 Appendix D.1.3.5.1).
 ///
 /// Koblitz binary curve over GF(2^571).  Security level ~256-bit classical.
-///
-/// # Panics
-///
-/// Panics only if the embedded curve constants are malformed, which would
-/// indicate a bug in this module.
 #[must_use]
 pub fn k571() -> CurveParams {
-    let mut poly = BigUint::zero();
-    for bit in [571, 10, 5, 2, 0] {
-        poly.set_bit(bit);
-    }
-    let a = BigUint::zero();
-    let b = BigUint::one();
-    let n = from_hex(
-        "020000000000000000000000000000000000000000000000000000000000000000000000131850E1F19A63E4B391A8DB917F4138B630D84BE5D639381E91DEB45CFE778F637C1001",
-    );
-    let gx = from_hex(
-        "026EB7A859923FBC82189631F8103FE4AC9CA2970012D5D46024804801841CA44370958493B205E647DA304DB4CEB08CBBD1BA39494776FB988B47174DCA88C7E2945283A01C8972",
-    );
-    let gy = from_hex(
-        "0349DC807F4FBF374F4AEADE3BCA95314DD58CEC9F307A54FFC61EFC006D8A2C9D4979C0AC44AEA74FBEBBB9F772AEDCB620B01A7BA7AF1B320430C8591984F601CD4C143EF1C7A3",
-    );
-    CurveParams::new_binary(poly, 571, a, b, n, 4, (gx, gy))
-        .expect("K-571 parameters are well-formed")
+    named_binary_curve(&BinaryCurveHex {
+        terms: &[571, 10, 5, 2, 0],
+        a: "0",
+        b: "1",
+        n: "020000000000000000000000000000000000000000000000000000000000000000000000131850E1F19A63E4B391A8DB917F4138B630D84BE5D639381E91DEB45CFE778F637C1001",
+        h: 4,
+        gx: "026EB7A859923FBC82189631F8103FE4AC9CA2970012D5D46024804801841CA44370958493B205E647DA304DB4CEB08CBBD1BA39494776FB988B47174DCA88C7E2945283A01C8972",
+        gy: "0349DC807F4FBF374F4AEADE3BCA95314DD58CEC9F307A54FFC61EFC006D8A2C9D4979C0AC44AEA74FBEBBB9F772AEDCB620B01A7BA7AF1B320430C8591984F601CD4C143EF1C7A3",
+    })
 }
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
+
+/// P-256 under `−G`, for the tests of the key encodings: sound parameters
+/// that no name and no object identifier covers, so a decoder accepts them
+/// only by the SEC 1 validation primitive.
+#[cfg(test)]
+pub(crate) fn p256_under_negated_g() -> CurveParams {
+    let named = p256();
+    CurveParams::new(
+        named.p.clone(),
+        named.a.clone(),
+        named.b.clone(),
+        named.n.clone(),
+        named.h,
+        named.gx.clone(),
+        named.p.sub(&named.gy),
+    )
+    .expect("valid parameters")
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_utils::Xorshift64Star;
 
-    /// Every named curve's base point lies on the curve and has the stated
-    /// order, `n·G = ∞`. The differential ladder tests share one `n` between
-    /// both sides, so a wrong order constant passes them; this checks `n`
-    /// against the group itself.
-    #[test]
-    fn named_curves_base_point_is_on_curve_with_order_n() {
-        let curves: [(&str, CurveParams); 16] = [
+    /// Every named curve under the name its standard gives it, for assertion
+    /// messages.
+    fn labelled_curves() -> [(&'static str, CurveParams); 16] {
+        [
             ("P-192", p192()),
             ("P-224", p224()),
             ("P-256", p256()),
@@ -2322,8 +2204,16 @@ mod tests {
             ("K-409", k409()),
             ("B-571", b571()),
             ("K-571", k571()),
-        ];
-        for (name, curve) in curves {
+        ]
+    }
+
+    /// Every named curve's base point lies on the curve and has the stated
+    /// order, `n·G = ∞`. The differential ladder tests share one `n` between
+    /// both sides, so a wrong order constant passes them; this checks `n`
+    /// against the group itself.
+    #[test]
+    fn named_curves_base_point_is_on_curve_with_order_n() {
+        for (name, curve) in labelled_curves() {
             let g = curve.base_point();
             assert!(curve.is_on_curve(&g), "{name}: G is not on the curve");
             assert!(
@@ -2453,8 +2343,9 @@ mod tests {
     }
 
     /// The multiplicative-order bound: 2 has order 3 modulo 7 and order 10
-    /// modulo 11, so the bound decides exactly at those orders. Table 1's
-    /// polynomials rebuild from their terms into the named curves' moduli.
+    /// modulo 11, so the bound decides exactly at those orders. A Table 1
+    /// polynomial built from its terms has exactly those bits set, and the
+    /// named curves' moduli are the Table 1 polynomials of their degrees.
     #[test]
     fn multiplicative_order_bound_and_table_1_polynomials() {
         let two = BigUint::from_u64(2);
@@ -2471,11 +2362,31 @@ mod tests {
             4
         ));
 
-        assert_eq!(binary_polynomial(&[163, 7, 6, 3, 0]), b163().p);
-        assert_eq!(binary_polynomial(&[233, 74, 0]), k233().p);
-        assert_eq!(binary_polynomial(&[283, 12, 7, 5, 0]), b283().p);
-        assert_eq!(binary_polynomial(&[409, 87, 0]), k409().p);
-        assert_eq!(binary_polynomial(&[571, 10, 5, 2, 0]), b571().p);
+        // x^163 + x^7 + x^6 + x^3 + 1 written out as a bit pattern.
+        assert_eq!(
+            binary_polynomial(&[163, 7, 6, 3, 0]),
+            from_hex("08 00000000 00000000 00000000 00000000 000000C9")
+        );
+        for (degree, terms) in SEC1_REDUCTION_POLYNOMIALS {
+            let polynomial = binary_polynomial(terms);
+            assert_eq!(polynomial.bits(), degree + 1);
+            for exponent in 0..=degree {
+                assert_eq!(
+                    polynomial.bit(exponent),
+                    terms.contains(&exponent),
+                    "degree {degree}, x^{exponent}"
+                );
+            }
+        }
+        for (curve, terms) in [
+            (b163(), &[163, 7, 6, 3, 0][..]),
+            (k233(), &[233, 74, 0]),
+            (b283(), &[283, 12, 7, 5, 0]),
+            (k409(), &[409, 87, 0]),
+            (b571(), &[571, 10, 5, 2, 0]),
+        ] {
+            assert_eq!(binary_polynomial(terms), curve.p);
+        }
     }
 
     /// `from_explicit` decides admissibility before it builds anything, so an
@@ -2887,31 +2798,86 @@ mod tests {
         assert!(!b163().same_curve(&k163()));
     }
 
+    // ── Group law and point encodings on every named curve ─────────────────
+
+    /// `2G` by the doubling formula equals `G + G` by the addition formula,
+    /// and lies on the curve.
+    #[test]
+    fn doubling_agrees_with_self_addition_on_every_named_curve() {
+        for (name, curve) in labelled_curves() {
+            let g = curve.base_point();
+            let doubled = curve.double(&g);
+            assert_eq!(doubled, curve.add(&g, &g), "{name}: 2G against G + G");
+            assert!(curve.is_on_curve(&doubled), "{name}: 2G is off the curve");
+        }
+    }
+
+    /// `P + (−P) = ∞`.
+    #[test]
+    fn a_point_and_its_negative_sum_to_infinity_on_every_named_curve() {
+        for (name, curve) in labelled_curves() {
+            let g = curve.base_point();
+            let sum = curve.add(&g, &curve.negate(&g));
+            assert!(sum.is_infinity(), "{name}: G + (−G)");
+        }
+    }
+
+    /// The uncompressed and compressed SEC 1 encodings of `kG` decode to
+    /// `kG`, and the multiples taken carry both values of the compression
+    /// bit `ỹ` on every curve. P-224 is the one prime field here with
+    /// `p ≡ 1 (mod 4)`, so its decompression takes the general path of rump's
+    /// `mod_sqrt` where the others take the `(p + 1)/4` exponentiation.
+    #[test]
+    fn both_point_encodings_round_trip_on_every_named_curve() {
+        for (name, curve) in labelled_curves() {
+            let g = curve.base_point();
+            let mut tags = Vec::new();
+            for k in [1u64, 2, 3, 5, 27] {
+                let point = curve.scalar_mul(&g, &BigUint::from_u64(k));
+                assert_eq!(
+                    curve.decode_point(&curve.encode_point(&point)),
+                    Some(point.clone()),
+                    "{name}: uncompressed {k}G"
+                );
+                let compressed = curve.encode_point_compressed(&point);
+                tags.push(compressed[0]);
+                assert_eq!(
+                    curve.decode_point(&compressed),
+                    Some(point),
+                    "{name}: compressed {k}G"
+                );
+            }
+            assert!(
+                tags.contains(&0x02) && tags.contains(&0x03),
+                "{name}: tags {tags:02x?}"
+            );
+        }
+    }
+
+    /// Two key pairs agree on the shared point `d_A·Q_B = d_B·Q_A`, which is
+    /// a finite point of the curve: over a prime field, and over a binary
+    /// field on a pseudorandom and on a Koblitz curve.
+    #[test]
+    fn ecdh_shared_points_agree() {
+        use crate::CtrDrbgAes256;
+
+        for (name, curve, seed) in [
+            ("P-256", p256(), 0xab),
+            ("B-163", b163(), 0x42),
+            ("K-283", k283(), 0x7f),
+        ] {
+            let mut rng = CtrDrbgAes256::new(&[seed; 48]);
+            let (d_a, q_a) = curve.generate_keypair(&mut rng);
+            let (d_b, q_b) = curve.generate_keypair(&mut rng);
+            let shared_a = curve.diffie_hellman(&d_a, &q_b);
+            let shared_b = curve.diffie_hellman(&d_b, &q_a);
+            assert_eq!(shared_a, shared_b, "{name}: shared points differ");
+            assert!(!shared_a.is_infinity(), "{name}: shared point is ∞");
+            assert!(curve.is_on_curve(&shared_a), "{name}: off the curve");
+        }
+    }
+
     // ── P-256 ──────────────────────────────────────────────────────────────
-
-    #[test]
-    fn p256_base_point_on_curve() {
-        let curve = p256();
-        let g = curve.base_point();
-        assert!(
-            curve.is_on_curve(&g),
-            "P-256 base point G must satisfy y² = x³ + ax + b"
-        );
-    }
-
-    #[test]
-    fn p256_double_equals_add_self() {
-        // 2G computed via doubling must equal G + G computed via addition.
-        let curve = p256();
-        let g = curve.base_point();
-        let via_double = curve.double(&g);
-        let via_add = curve.add(&g, &g);
-        assert_eq!(
-            via_double, via_add,
-            "2G via double must equal G+G via add for P-256"
-        );
-        assert!(curve.is_on_curve(&via_double), "2G must lie on P-256");
-    }
 
     #[test]
     fn p256_scalar_mul_matches_repeated_add() {
@@ -2925,54 +2891,6 @@ mod tests {
             four_g_scalar, four_g_add,
             "4G via scalar_mul must equal 2G+2G"
         );
-    }
-
-    #[test]
-    fn p256_order_times_base_point_is_infinity() {
-        // n·G = ∞ by definition of the subgroup order.
-        let curve = p256();
-        let g = curve.base_point();
-        let n = curve.n.clone();
-        let result = curve.scalar_mul(&g, &n);
-        assert!(
-            result.is_infinity(),
-            "n·G must be the point at infinity for P-256"
-        );
-    }
-
-    #[test]
-    fn p256_negation_sums_to_infinity() {
-        // P + (−P) = ∞.
-        let curve = p256();
-        let g = curve.base_point();
-        let neg_g = curve.negate(&g);
-        let sum = curve.add(&g, &neg_g);
-        assert!(sum.is_infinity(), "G + (−G) must be the point at infinity");
-    }
-
-    #[test]
-    fn p256_encode_decode_uncompressed_roundtrip() {
-        let curve = p256();
-        let g = curve.base_point();
-        let encoded = curve.encode_point(&g);
-        let decoded = curve
-            .decode_point(&encoded)
-            .expect("decode must succeed for a valid point");
-        assert_eq!(
-            decoded, g,
-            "uncompressed encode/decode must be the identity"
-        );
-    }
-
-    #[test]
-    fn p256_encode_decode_compressed_roundtrip() {
-        let curve = p256();
-        let g = curve.base_point();
-        let encoded = curve.encode_point_compressed(&g);
-        let decoded = curve
-            .decode_point(&encoded)
-            .expect("compressed decode must succeed");
-        assert_eq!(decoded, g, "compressed encode/decode must be the identity");
     }
 
     #[test]
@@ -3011,375 +2929,15 @@ mod tests {
         );
     }
 
-    // ── P-384 ──────────────────────────────────────────────────────────────
-
-    #[test]
-    fn p384_base_point_on_curve() {
-        let curve = p384();
-        assert!(curve.is_on_curve(&curve.base_point()));
-    }
-
-    #[test]
-    fn p384_double_equals_add_self() {
-        let curve = p384();
-        let g = curve.base_point();
-        assert_eq!(curve.double(&g), curve.add(&g, &g));
-    }
-
-    #[test]
-    fn p384_order_times_base_point_is_infinity() {
-        let curve = p384();
-        let n = curve.n.clone();
-        let result = curve.scalar_mul(&curve.base_point(), &n);
-        assert!(result.is_infinity());
-    }
-
-    // ── secp256k1 ──────────────────────────────────────────────────────────
-
-    #[test]
-    fn secp256k1_base_point_on_curve() {
-        let curve = secp256k1();
-        assert!(curve.is_on_curve(&curve.base_point()));
-    }
-
-    #[test]
-    fn secp256k1_double_equals_add_self() {
-        let curve = secp256k1();
-        let g = curve.base_point();
-        assert_eq!(curve.double(&g), curve.add(&g, &g));
-    }
-
-    #[test]
-    fn secp256k1_order_times_base_point_is_infinity() {
-        let curve = secp256k1();
-        let n = curve.n.clone();
-        let result = curve.scalar_mul(&curve.base_point(), &n);
-        assert!(result.is_infinity());
-    }
-
-    #[test]
-    fn secp256k1_encode_decode_compressed_roundtrip() {
-        let curve = secp256k1();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("decode must succeed");
-        assert_eq!(dec, g);
-    }
-
-    // ── ECDH smoke test ────────────────────────────────────────────────────
-
-    #[test]
-    fn p256_ecdh_shared_secret_agrees() {
-        use crate::CtrDrbgAes256;
-
-        let curve = p256();
-        let mut rng = CtrDrbgAes256::new(&[0xab; 48]);
-
-        let (d_a, q_a) = curve.generate_keypair(&mut rng);
-        let (d_b, q_b) = curve.generate_keypair(&mut rng);
-
-        // Both parties should derive the same shared point.
-        let shared_a = curve.diffie_hellman(&d_a, &q_b);
-        let shared_b = curve.diffie_hellman(&d_b, &q_a);
-        assert_eq!(shared_a, shared_b, "ECDH shared points must agree");
-        assert!(
-            !shared_a.is_infinity(),
-            "ECDH shared point must not be infinity"
-        );
-        assert!(
-            curve.is_on_curve(&shared_a),
-            "ECDH shared point must lie on the curve"
-        );
-    }
-
-    // ── scalar_invert ──────────────────────────────────────────────────────
-
-    // ── P-192 ──────────────────────────────────────────────────────────────
-
-    #[test]
-    fn p192_base_point_on_curve() {
-        let curve = p192();
-        assert!(curve.is_on_curve(&curve.base_point()));
-    }
-
-    #[test]
-    fn p192_double_equals_add_self() {
-        let curve = p192();
-        let g = curve.base_point();
-        assert_eq!(curve.double(&g), curve.add(&g, &g));
-    }
-
-    #[test]
-    fn p192_encode_decode_uncompressed_roundtrip() {
-        let curve = p192();
-        let g = curve.base_point();
-        let enc = curve.encode_point(&g);
-        let dec = curve.decode_point(&enc).expect("P-192 uncompressed decode");
-        assert_eq!(dec, g);
-    }
-
-    #[test]
-    fn p192_encode_decode_compressed_roundtrip() {
-        let curve = p192();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("P-192 compressed decode");
-        assert_eq!(dec, g);
-    }
-
-    // ── P-224 ──────────────────────────────────────────────────────────────
-
-    #[test]
-    fn p224_base_point_on_curve() {
-        let curve = p224();
-        assert!(curve.is_on_curve(&curve.base_point()));
-    }
-
-    #[test]
-    fn p224_double_equals_add_self() {
-        let curve = p224();
-        let g = curve.base_point();
-        assert_eq!(curve.double(&g), curve.add(&g, &g));
-    }
-
-    #[test]
-    fn p224_uncompressed_roundtrip() {
-        let curve = p224();
-        let g = curve.base_point();
-        let enc = curve.encode_point(&g);
-        let dec = curve.decode_point(&enc).expect("P-224 uncompressed decode");
-        assert_eq!(dec, g);
-    }
-
-    #[test]
-    fn p224_compressed_roundtrip() {
-        // P-224 has p ≡ 1 (mod 4), so decompression takes the general
-        // Tonelli–Shanks path in rump::mod_sqrt rather than the
-        // (p+1)/4 shortcut.
-        let curve = p224();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("P-224 compressed decode");
-        assert_eq!(dec, g);
-
-        // Scalar multiples exercise both parities of y.
-        for k in [2u64, 3, 5, 27] {
-            let point = curve.scalar_mul(&g, &BigUint::from_u64(k));
-            let enc = curve.encode_point_compressed(&point);
-            let dec = curve.decode_point(&enc).expect("compressed round trip");
-            assert_eq!(dec, point);
-        }
-    }
-
-    // ── P-521 ──────────────────────────────────────────────────────────────
-
-    #[test]
-    fn p521_base_point_on_curve() {
-        let curve = p521();
-        assert!(curve.is_on_curve(&curve.base_point()));
-    }
-
-    #[test]
-    fn p521_double_equals_add_self() {
-        let curve = p521();
-        let g = curve.base_point();
-        assert_eq!(curve.double(&g), curve.add(&g, &g));
-    }
-
-    #[test]
-    fn p521_encode_decode_compressed_roundtrip() {
-        let curve = p521();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("P-521 compressed decode");
-        assert_eq!(dec, g);
-    }
-
-    // ── scalar_invert ──────────────────────────────────────────────────────
-
     #[test]
     fn p256_scalar_invert_roundtrip() {
-        // k * k⁻¹ ≡ 1 (mod n)
         let curve = p256();
         let k = BigUint::from_u64(0x1234_5678_9abc_def0);
         let k_inv = curve
             .scalar_invert(&k)
             .expect("k is non-zero and coprime with n");
-        // Verify: k * k_inv mod n == 1
         let product = BigUint::mod_mul(&k, &k_inv, &curve.n);
         assert_eq!(product, BigUint::one(), "k * k⁻¹ must equal 1 mod n");
-    }
-
-    // ── Binary curves — base-point on-curve ───────────────────────────────
-
-    macro_rules! binary_base_point_on_curve {
-        ($name:ident, $constructor:ident) => {
-            #[test]
-            fn $name() {
-                let curve = $constructor();
-                let g = curve.base_point();
-                assert!(
-                    curve.is_on_curve(&g),
-                    "{} base point must satisfy y² + xy = x³ + ax² + b",
-                    stringify!($constructor)
-                );
-            }
-        };
-    }
-
-    binary_base_point_on_curve!(b163_base_point_on_curve, b163);
-    binary_base_point_on_curve!(k163_base_point_on_curve, k163);
-    binary_base_point_on_curve!(b233_base_point_on_curve, b233);
-    binary_base_point_on_curve!(k233_base_point_on_curve, k233);
-    binary_base_point_on_curve!(b283_base_point_on_curve, b283);
-    binary_base_point_on_curve!(k283_base_point_on_curve, k283);
-    binary_base_point_on_curve!(b409_base_point_on_curve, b409);
-    binary_base_point_on_curve!(k409_base_point_on_curve, k409);
-    binary_base_point_on_curve!(b571_base_point_on_curve, b571);
-    binary_base_point_on_curve!(k571_base_point_on_curve, k571);
-
-    // ── Binary curves — double-add consistency ────────────────────────────
-
-    macro_rules! binary_double_add_consistency {
-        ($name:ident, $constructor:ident) => {
-            #[test]
-            fn $name() {
-                let curve = $constructor();
-                let g = curve.base_point();
-                let via_double = curve.double(&g);
-                let via_add = curve.add(&g, &g);
-                assert_eq!(
-                    via_double,
-                    via_add,
-                    "2G via double must equal G+G via add for {}",
-                    stringify!($constructor)
-                );
-                assert!(
-                    curve.is_on_curve(&via_double),
-                    "2G must lie on {}",
-                    stringify!($constructor)
-                );
-            }
-        };
-    }
-
-    binary_double_add_consistency!(b163_double_add_consistency, b163);
-    binary_double_add_consistency!(k163_double_add_consistency, k163);
-    binary_double_add_consistency!(b233_double_add_consistency, b233);
-    binary_double_add_consistency!(k233_double_add_consistency, k233);
-    binary_double_add_consistency!(b283_double_add_consistency, b283);
-    binary_double_add_consistency!(k283_double_add_consistency, k283);
-    // Skip the slow 409/571 curves in base tests; covered by order tests below.
-
-    // ── Binary curves — negation ──────────────────────────────────────────
-
-    #[test]
-    fn b163_negation_sums_to_infinity() {
-        let curve = b163();
-        let g = curve.base_point();
-        let neg_g = curve.negate(&g);
-        let sum = curve.add(&g, &neg_g);
-        assert!(sum.is_infinity(), "G + (-G) must be infinity on B-163");
-    }
-
-    #[test]
-    fn k163_negation_sums_to_infinity() {
-        let curve = k163();
-        let g = curve.base_point();
-        let neg_g = curve.negate(&g);
-        let sum = curve.add(&g, &neg_g);
-        assert!(sum.is_infinity(), "G + (-G) must be infinity on K-163");
-    }
-
-    // ── Binary curves — order: n·G = ∞ ───────────────────────────────────
-
-    macro_rules! binary_order_test {
-        ($name:ident, $constructor:ident) => {
-            #[test]
-            fn $name() {
-                let curve = $constructor();
-                let g = curve.base_point();
-                let n = curve.n.clone();
-                let result = curve.scalar_mul(&g, &n);
-                assert!(
-                    result.is_infinity(),
-                    "n·G must be the point at infinity for {}",
-                    stringify!($constructor)
-                );
-            }
-        };
-    }
-
-    binary_order_test!(b163_order_times_base_is_infinity, b163);
-    binary_order_test!(k163_order_times_base_is_infinity, k163);
-    binary_order_test!(b233_order_times_base_is_infinity, b233);
-    binary_order_test!(k233_order_times_base_is_infinity, k233);
-
-    // ── Binary curves — encode/decode round-trips ─────────────────────────
-
-    #[test]
-    fn b163_encode_decode_uncompressed() {
-        let curve = b163();
-        let g = curve.base_point();
-        let enc = curve.encode_point(&g);
-        let dec = curve.decode_point(&enc).expect("B-163 uncompressed decode");
-        assert_eq!(dec, g);
-    }
-
-    #[test]
-    fn k163_encode_decode_uncompressed() {
-        let curve = k163();
-        let g = curve.base_point();
-        let enc = curve.encode_point(&g);
-        let dec = curve.decode_point(&enc).expect("K-163 uncompressed decode");
-        assert_eq!(dec, g);
-    }
-
-    #[test]
-    fn b163_encode_decode_compressed() {
-        let curve = b163();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("B-163 compressed decode");
-        assert_eq!(dec, g);
-    }
-
-    #[test]
-    fn k163_encode_decode_compressed() {
-        let curve = k163();
-        let g = curve.base_point();
-        let enc = curve.encode_point_compressed(&g);
-        let dec = curve.decode_point(&enc).expect("K-163 compressed decode");
-        assert_eq!(dec, g);
-    }
-
-    // ── Binary curves — ECDH agreement ───────────────────────────────────
-
-    #[test]
-    fn b163_ecdh_shared_secret_agrees() {
-        use crate::CtrDrbgAes256;
-        let curve = b163();
-        let mut rng = CtrDrbgAes256::new(&[0x42; 48]);
-        let (da, qa) = curve.generate_keypair(&mut rng);
-        let (db, qb) = curve.generate_keypair(&mut rng);
-        let shared_a = curve.diffie_hellman(&da, &qb);
-        let shared_b = curve.diffie_hellman(&db, &qa);
-        assert_eq!(shared_a, shared_b, "B-163 ECDH shared points must agree");
-        assert!(!shared_a.is_infinity());
-        assert!(curve.is_on_curve(&shared_a));
-    }
-
-    #[test]
-    fn k283_ecdh_shared_secret_agrees() {
-        use crate::CtrDrbgAes256;
-        let curve = k283();
-        let mut rng = CtrDrbgAes256::new(&[0x7F; 48]);
-        let (da, qa) = curve.generate_keypair(&mut rng);
-        let (db, qb) = curve.generate_keypair(&mut rng);
-        let shared_a = curve.diffie_hellman(&da, &qb);
-        let shared_b = curve.diffie_hellman(&db, &qa);
-        assert_eq!(shared_a, shared_b, "K-283 ECDH shared points must agree");
-        assert!(!shared_a.is_infinity());
     }
 
     // ── Differential test: windowed / López–Dahab scalar_mul vs an affine

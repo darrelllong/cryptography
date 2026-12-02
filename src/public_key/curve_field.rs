@@ -108,4 +108,11 @@ impl CurveField {
     pub(crate) fn decode(&self, a: &MontgomeryResidue) -> BigUint {
         self.ctx.from_residue(a).expect(Self::SAME_CTX)
     }
+
+    /// `value⁻¹ mod p` for an ordinary value, by Fermat's little theorem:
+    /// `value^(p − 2)`, valid because `p` is prime. Zero maps to zero.
+    pub(crate) fn invert(&self, value: &BigUint) -> BigUint {
+        let p_minus_2 = self.ctx.modulus().sub(&BigUint::from_u64(2));
+        self.ctx.pow(value, &p_minus_2)
+    }
 }

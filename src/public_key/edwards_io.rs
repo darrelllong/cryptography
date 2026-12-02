@@ -8,6 +8,15 @@ use rump::BigUint;
 pub(super) type PublicParts = (TwistedEdwardsCurve, EdwardsPoint, EdwardsMulTable);
 pub(super) type PrivateParts = (TwistedEdwardsCurve, BigUint, EdwardsPoint);
 
+/// The domain fields at the front of a serialized key: `p, a, d, n, Gx, Gy`.
+const DOMAIN_FIELDS: usize = 6;
+
+/// A public key's fields: the domain, then `Qx, Qy`.
+const PUBLIC_FIELDS: usize = DOMAIN_FIELDS + 2;
+
+/// A private key's fields: the domain, then the scalar.
+const PRIVATE_FIELDS: usize = DOMAIN_FIELDS + 1;
+
 fn domain_fields(curve: &TwistedEdwardsCurve) -> Vec<BigUint> {
     vec![
         curve.p.clone(),
@@ -56,7 +65,7 @@ pub(super) fn public_from_wire(curve: TwistedEdwardsCurve, bytes: &[u8]) -> Opti
 }
 
 pub(super) fn public_from_fields(fields: Vec<BigUint>) -> Option<PublicParts> {
-    if fields.len() != 8 {
+    if fields.len() != PUBLIC_FIELDS {
         return None;
     }
     let mut fields = fields.into_iter();
@@ -66,7 +75,7 @@ pub(super) fn public_from_fields(fields: Vec<BigUint>) -> Option<PublicParts> {
 }
 
 pub(super) fn private_from_fields(fields: Vec<BigUint>) -> Option<PrivateParts> {
-    if fields.len() != 7 {
+    if fields.len() != PRIVATE_FIELDS {
         return None;
     }
     let mut fields = fields.into_iter();

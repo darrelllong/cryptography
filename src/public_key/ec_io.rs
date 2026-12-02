@@ -11,7 +11,7 @@
 //! # Formats
 //!
 //! **Key blob.** One field-type octet, `00` for a prime field and `01` for a
-//! binary field, followed by the crate's DER `SEQUENCE` of positive
+//! binary field, followed by the crate's DER `SEQUENCE` of non-negative
 //! `INTEGER`s: `[p, a, b, n, h, Gx, Gy, Qx, Qy]` for a public key and
 //! `[p, a, b, n, h, Gx, Gy, d]` for a private key. On a binary field `p` is
 //! the reduction polynomial `f(x)` as a bit pattern, so the field degree is
@@ -134,23 +134,22 @@ pub(crate) fn private_key_pem(label: &str, curve: &CurveParams, d: &BigUint) -> 
     pem
 }
 
+/// The flat XML document `<root>` whose elements `names` hold `values`, in
+/// order: the element list the decoder reads the document back by.
+fn xml_document<const N: usize>(root: &str, names: &[&str; N], values: [&BigUint; N]) -> String {
+    let fields: [(&str, &BigUint); N] = core::array::from_fn(|index| (names[index], values[index]));
+    xml_wrap(root, &fields)
+}
+
 /// The flat XML document `<root>` of the public key `(curve, q)`.
 pub(crate) fn public_key_xml(root: &str, curve: &CurveParams, q: &AffinePoint) -> String {
     let h = BigUint::from_u64(curve.h);
     let degree = degree_element(curve);
-    xml_wrap(
+    xml_document(
         root,
-        &[
-            ("p", &curve.p),
-            ("a", &curve.a),
-            ("b", &curve.b),
-            ("n", &curve.n),
-            ("h", &h),
-            ("degree", &degree),
-            ("gx", &curve.gx),
-            ("gy", &curve.gy),
-            ("qx", &q.x),
-            ("qy", &q.y),
+        &PUBLIC_XML_FIELDS,
+        [
+            &curve.p, &curve.a, &curve.b, &curve.n, &h, &degree, &curve.gx, &curve.gy, &q.x, &q.y,
         ],
     )
 }
@@ -160,18 +159,11 @@ pub(crate) fn public_key_xml(root: &str, curve: &CurveParams, q: &AffinePoint) -
 pub(crate) fn private_key_xml(root: &str, curve: &CurveParams, d: &BigUint) -> String {
     let h = BigUint::from_u64(curve.h);
     let degree = degree_element(curve);
-    xml_wrap(
+    xml_document(
         root,
-        &[
-            ("p", &curve.p),
-            ("a", &curve.a),
-            ("b", &curve.b),
-            ("n", &curve.n),
-            ("h", &h),
-            ("degree", &degree),
-            ("gx", &curve.gx),
-            ("gy", &curve.gy),
-            ("d", d),
+        &PRIVATE_XML_FIELDS,
+        [
+            &curve.p, &curve.a, &curve.b, &curve.n, &h, &degree, &curve.gx, &curve.gy, d,
         ],
     )
 }
@@ -299,7 +291,7 @@ macro_rules! impl_ec_public_key_io {
             /// Encode in the crate-defined binary format: one field-type
             /// octet (`00` prime field, `01` binary field), then
             /// `[p, a, b, n, h, Gx, Gy, Qx, Qy]` as a DER `SEQUENCE` of
-            /// positive `INTEGER`s.
+            /// non-negative `INTEGER`s.
             #[must_use]
             pub fn to_key_blob(&self) -> ::std::vec::Vec<u8> {
                 crate::public_key::ec_io::public_key_blob(&self.curve, &self.q)
@@ -365,9 +357,9 @@ macro_rules! impl_ec_private_key_io {
         impl $ty {
             /// Encode in the crate-defined binary format: one field-type
             /// octet (`00` prime field, `01` binary field), then
-            /// `[p, a, b, n, h, Gx, Gy, d]` as a DER `SEQUENCE` of positive
-            /// `INTEGER`s. The DER image of `d` is wiped once copied into the
-            /// returned blob.
+            /// `[p, a, b, n, h, Gx, Gy, d]` as a DER `SEQUENCE` of
+            /// non-negative `INTEGER`s. The DER image of `d` is wiped once
+            /// copied into the returned blob.
             #[must_use]
             pub fn to_key_blob(&self) -> ::std::vec::Vec<u8> {
                 crate::public_key::ec_io::private_key_blob(&self.curve, &self.d)
@@ -438,27 +430,11 @@ macro_rules! ec_key_io_tests {
     ($namespace:ident, $public:ident, $private:ident, $public_label:expr, $private_label:expr, $public_root:literal, $private_root:literal) => {
         mod ec_key_io {
             use super::{$namespace, $private, $public};
-            use crate::public_key::ec::{b163, p256, secp256k1, CurveParams};
+            use crate::public_key::ec::{b163, p256, p256_under_negated_g, secp256k1, CurveParams};
             use rump::BigUint;
 
             fn rng() -> crate::CtrDrbgAes256 {
                 crate::CtrDrbgAes256::new(&[0xe1; 48])
-            }
-
-            /// P-256 under `−G`: sound parameters that no name covers, so
-            /// the decoders accept them by the SEC 1 validation primitive.
-            fn p256_under_negated_g() -> CurveParams {
-                let named = p256();
-                CurveParams::new(
-                    named.p.clone(),
-                    named.a.clone(),
-                    named.b.clone(),
-                    named.n.clone(),
-                    named.h,
-                    named.gx.clone(),
-                    named.p.sub(&named.gy),
-                )
-                .expect("valid parameters")
             }
 
             /// `y² = x³ + 2x + 2` over `F_17` with `G = (5, 1)` of order 19:

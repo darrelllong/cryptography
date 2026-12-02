@@ -300,6 +300,15 @@ pub(crate) fn decode_spki(
 
 // ─── ECPrivateKey ────────────────────────────────────────────────────────────
 
+/// `ecPrivkeyVer1`, the one version RFC 5915 §3 gives an `ECPrivateKey`.
+const EC_PRIVATE_KEY_VERSION: u8 = 1;
+
+/// The tag number of `parameters [0]` in `ECPrivateKey`.
+const PARAMETERS_TAG: u8 = 0;
+
+/// The tag number of `publicKey [1]` in `ECPrivateKey`.
+const PUBLIC_KEY_TAG: u8 = 1;
+
 /// RFC 5915 §3 `ECPrivateKey`, with every field, when `curve` is named:
 ///
 /// ```text
@@ -313,14 +322,14 @@ pub(crate) fn decode_spki(
 /// The module's `DEFINITIONS EXPLICIT TAGS` make both tags explicit. Every
 /// buffer holding `d` is wiped; only the returned encoding keeps it.
 pub(crate) fn sec1_der(curve: &CurveParams, d: &BigUint, q: &AffinePoint) -> Option<Vec<u8>> {
-    let parameters = der_explicit(0, &ec_parameters(curve)?);
-    let public_key = der_explicit(1, &der_bit_string(&curve.encode_point(q)));
+    let parameters = der_explicit(PARAMETERS_TAG, &ec_parameters(curve)?);
+    let public_key = der_explicit(PUBLIC_KEY_TAG, &der_bit_string(&curve.encode_point(q)));
     let mut scalar = d.to_be_bytes_padded(private_key_len(curve));
     let private_key = der_octet_string(&scalar);
     zeroize_slice(scalar.as_mut_slice());
     // Sized exactly, each part wiped once copied, so no copy of `d` survives.
     Some(der_sequence_of(vec![
-        der_integer_u8(1),
+        der_integer_u8(EC_PRIVATE_KEY_VERSION),
         private_key,
         parameters,
         public_key,
@@ -339,17 +348,19 @@ fn decode_ec_private_key(
         return None;
     }
     let mut fields = DerReader::new(body);
-    if fields.read_integer_small()? != 1 {
+    if fields.read_integer_small()? != EC_PRIVATE_KEY_VERSION {
         return None;
     }
     let private_key = fields.read_octet_string()?;
-    let parameters = if fields.peek_tag() == Some(context_tag(0, true)) {
-        Some(curve_from_ec_parameters(fields.read_explicit(0)?)?)
+    let parameters = if fields.peek_tag() == Some(context_tag(PARAMETERS_TAG, true)) {
+        Some(curve_from_ec_parameters(
+            fields.read_explicit(PARAMETERS_TAG)?,
+        )?)
     } else {
         None
     };
-    let public_key = if fields.peek_tag() == Some(context_tag(1, true)) {
-        let mut inner = DerReader::new(fields.read_explicit(1)?);
+    let public_key = if fields.peek_tag() == Some(context_tag(PUBLIC_KEY_TAG, true)) {
+        let mut inner = DerReader::new(fields.read_explicit(PUBLIC_KEY_TAG)?);
         let bits = inner.read_bit_string()?;
         if !inner.is_finished() {
             return None;
@@ -442,9 +453,9 @@ macro_rules! impl_ec_key_encodings {
             /// `id-ecPublicKey` algorithm with the curve's `namedCurve`, and
             /// the point uncompressed (SEC 1 §2.3.3).
             ///
-            /// Returns `None` unless the curve is a named curve — P-192,
+            /// Returns `None` unless the curve is a named curve (P-192,
             /// P-224, P-256, P-384, P-521, secp256k1, or a NIST B- or K-
-            /// binary curve — since a key on any other curve has no standard
+            /// binary curve), since a key on any other curve has no standard
             /// encoding. The crate-defined formats still carry it. It is also
             /// `None` for the identity point, which RFC 5480 §2.2 cannot
             /// encode.
@@ -615,8 +626,7 @@ pub(crate) use impl_ec_key_encodings;
 #[cfg(test)]
 mod tests {
     use super::NAMED_CURVES;
-    use crate::public_key::ec::{p256, AffinePoint, CurveParams};
-    use crate::public_key::ec::{p384, p521};
+    use crate::public_key::ec::{p256, p256_under_negated_g, p384, p521, AffinePoint, CurveParams};
     use crate::public_key::ecdh::{Ecdh, EcdhPrivateKey, EcdhPublicKey};
     use crate::public_key::ecdsa::{Ecdsa, EcdsaPrivateKey, EcdsaPublicKey};
     use crate::public_key::ecies::{EciesPrivateKey, EciesPublicKey};
@@ -772,20 +782,9 @@ mod tests {
 
     #[test]
     fn keys_on_curves_without_an_identifier_have_no_standard_encoding() {
-        // P-256 with −G as its base point: a sound curve no identifier names.
-        let named = p256();
-        let curve = CurveParams::new(
-            named.p.clone(),
-            named.a.clone(),
-            named.b.clone(),
-            named.n.clone(),
-            named.h,
-            named.gx.clone(),
-            named.p.sub(&named.gy),
-        )
-        .expect("valid parameters");
         let (public, private) =
-            Ecdsa::from_secret_scalar(curve, &BigUint::from_u64(7)).expect("7 < n");
+            Ecdsa::from_secret_scalar(p256_under_negated_g(), &BigUint::from_u64(7))
+                .expect("7 < n");
         assert!(public.to_spki_der().is_none() && public.to_spki_pem().is_none());
         assert!(private.to_sec1_der().is_none() && private.to_sec1_pem().is_none());
         assert!(private.to_pkcs8_der().is_none() && private.to_pkcs8_pem().is_none());

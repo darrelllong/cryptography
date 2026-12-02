@@ -1,5 +1,5 @@
 //! RFC 7748 §5's ladder, shared by X25519 and X448. A macro keeps the
-//! field operations statically resolved in the original curve modules,
+//! field operations statically resolved in each curve's own module,
 //! including their specialized inversion chains and wiping operations.
 
 macro_rules! define_ladder {

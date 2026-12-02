@@ -62,10 +62,16 @@
 //! decode fails; otherwise the root whose low bit matches the encoded sign
 //! bit is kept, as in RFC 8032 §5.1.3 step 4.
 
+use super::curve_field::CurveField;
+use super::ec::{
+    cofactor_is_hasse_quotient, from_hex, multiplicative_order_at_least, scalar_window,
+    SEC1_MIN_EMBEDDING_DEGREE,
+};
 use crate::public_key::primes::{is_probable_prime_untrusted, random_nonzero_below};
 use crate::Csprng;
-use rump::modular::mod_inverse;
-use rump::modular::{mod_sqrt, MontgomeryContext, MontgomeryResidue, MontgomeryScratch};
+use rump::modular::{
+    mod_inverse, mod_sqrt, MontgomeryContext, MontgomeryResidue, MontgomeryScratch,
+};
 use rump::number_theory::legendre;
 use rump::BigUint;
 use std::sync::OnceLock;
@@ -81,6 +87,11 @@ pub const MAX_EXPLICIT_FIELD_BITS: usize = 1024;
 /// The largest cofactor [`TwistedEdwardsCurve::from_explicit`] accepts. Both
 /// RFC 8032 curves have `h ≤ 8` (`8` for Ed25519, `4` for Ed448).
 pub const MAX_EXPLICIT_COFACTOR: u64 = 8;
+
+/// The bit of a point encoding's final octet that holds the sign of `x`: RFC
+/// 8032 §5.1.2 and §5.2.2 copy the least significant bit of `x` to "the most
+/// significant bit of the final octet".
+const X_SIGN_BIT: u8 = 0x80;
 
 // ─── Core types ─────────────────────────────────────────────────────────────
 
@@ -107,7 +118,7 @@ pub struct TwistedEdwardsCurve {
     pub gy: BigUint,
     /// Montgomery arithmetic for the field mod `p`, with the residues the
     /// extended-coordinate formulas multiply by in the hot path.
-    pub(crate) field: EdwardsFieldCtx,
+    field: EdwardsFieldCtx,
     /// Precomputed Montgomery context for scalar arithmetic mod `n`,
     /// reached through [`Self::scalar_ctx`] by the signature schemes for
     /// their products modulo the subgroup order.
@@ -130,27 +141,28 @@ pub struct TwistedEdwardsCurve {
 /// `ContextMismatch` the residue operations report is unreachable here; the
 /// methods below unwrap it and keep the formulas readable.
 #[derive(Clone, Debug)]
-pub(crate) struct EdwardsFieldCtx {
-    field: super::curve_field::CurveField,
+struct EdwardsFieldCtx {
+    field: CurveField,
     a_is_minus_one: bool,
     d_mont: MontgomeryResidue,
     d2_mont: MontgomeryResidue,
 }
 
 impl core::ops::Deref for EdwardsFieldCtx {
-    type Target = super::curve_field::CurveField;
+    type Target = CurveField;
     fn deref(&self) -> &Self::Target {
         &self.field
     }
 }
 
 impl EdwardsFieldCtx {
-    fn new(ctx: MontgomeryContext, a: &BigUint, d: &BigUint, d2: &BigUint) -> Self {
-        let a_is_minus_one = *a == ctx.modulus().sub(&BigUint::one());
+    fn new(ctx: MontgomeryContext, a: &BigUint, d: &BigUint) -> Self {
+        let p = ctx.modulus();
+        let a_is_minus_one = *a == p.sub(&BigUint::one());
         let d_mont = ctx.to_residue(d);
-        let d2_mont = ctx.to_residue(d2);
+        let d2_mont = ctx.to_residue(&BigUint::mod_add(d, d, p));
         Self {
-            field: super::curve_field::CurveField::new(ctx, a),
+            field: CurveField::new(ctx, a),
             a_is_minus_one,
             d_mont,
             d2_mont,
@@ -195,8 +207,20 @@ struct ExtendedPoint {
     t: MontgomeryResidue,
 }
 
+/// Window width of a one-off scalar multiplication, which builds its table
+/// of multiples on every call. A width `w` costs `2^w − 2` additions for the
+/// table and `⌈bits/w⌉` in the ladder; for a 256-bit scalar the sum is least
+/// at `w = 4` (78 additions, against 92 at `w = 3` and 82 at `w = 5`).
 const SCALAR_WINDOW_BITS: usize = 4;
+
+/// Window width of the Ed25519 base-point table: one byte of the scalar per
+/// addition. The table's 254 additions are paid once per process, and a
+/// 253-bit scalar then takes 32 additions in the ladder.
 const ED25519_BASE_WINDOW_BITS: usize = 8;
+
+/// Window width of an [`EdwardsMulTable`], which a key builds once for its
+/// public point and reuses for every multiplication by it: one byte of the
+/// scalar per addition, as for [`ED25519_BASE_WINDOW_BITS`].
 const CACHED_PUBLIC_WINDOW_BITS: usize = 8;
 
 /// Cached precompute table for repeated variable-base scalar multiplication.
@@ -318,8 +342,7 @@ impl ExtendedPoint {
         let y = fld.decode(&self.y);
         let z = fld.decode(&self.z);
 
-        let p_minus_2 = ctx.modulus().sub(&BigUint::from_u64(2));
-        let z_inv = ctx.pow(&z, &p_minus_2);
+        let z_inv = fld.invert(&z);
 
         let x = ctx.mul(&x, &z_inv);
         let y = ctx.mul(&y, &z_inv);
@@ -417,11 +440,17 @@ fn point_add_extended(
     }
 }
 
-/// Point doubling via the unified addition formula with `P₁ = P₂`.
+/// Point doubling `2·P₁` in extended twisted Edwards coordinates.
 ///
-/// Uses the dedicated "dbl-2008-hwcd" formula for extended twisted Edwards
-/// coordinates. For the built-in Ed25519 domain (`a = -1`) this saves field
-/// multiplications compared with reusing the unified addition formula.
+/// Uses the dedicated doubling formula of Hisil, Wong, Carter and Dawson
+/// ("dbl-2008-hwcd" in the EFD), which serves any `a` and takes fewer field
+/// multiplications than the unified addition formula with `P₁ = P₂`:
+///
+/// ```text
+/// A = X₁²,  B = Y₁²,  C = 2·Z₁²,  D = a·A
+/// E = (X₁+Y₁)² − A − B,  G = D + B,  F = G − C,  H = D − B
+/// (X₃, Y₃, T₃, Z₃) = (E·F, G·H, E·H, F·G)
+/// ```
 fn point_double_extended(
     fld: &EdwardsFieldCtx,
     p1: &ExtendedPoint,
@@ -451,18 +480,6 @@ fn point_double_extended(
         t: fld.mul(&e, &h, scratch),
         z: fld.mul(&f, &g, scratch),
     }
-}
-
-/// Extract a `width`-bit little-endian window from `k`, starting at `bit_offset`.
-#[inline]
-fn scalar_window(k: &BigUint, bit_offset: usize, width: usize) -> usize {
-    let mut value = 0usize;
-    for bit in 0..width {
-        if k.bit(bit_offset + bit) {
-            value |= 1usize << bit;
-        }
-    }
-    value
 }
 
 fn precompute_window_table(
@@ -518,13 +535,7 @@ fn cached_ed25519() -> &'static TwistedEdwardsCurve {
 }
 
 fn is_ed25519_curve(curve: &TwistedEdwardsCurve) -> bool {
-    let reference = cached_ed25519();
-    curve.p == reference.p
-        && curve.a == reference.a
-        && curve.d == reference.d
-        && curve.n == reference.n
-        && curve.gx == reference.gx
-        && curve.gy == reference.gy
+    curve.same_curve(cached_ed25519())
 }
 
 fn ed25519_base_table() -> &'static [ExtendedPoint] {
@@ -562,41 +573,6 @@ fn scalar_mul_extended(
     scalar_mul_with_table(&curve.field, k, &table, SCALAR_WINDOW_BITS)
 }
 
-// ─── Domain-parameter validation ────────────────────────────────────────────
-
-/// Whether `h = ⌊(√p + 1)² / n⌋` (SEC 1 §3.1.1.2.1 step 6), decided in
-/// integers: `(√p + 1)² = p + 1 + 2√p`, so `hn ≤ (√p + 1)²` exactly when
-/// `hn ≤ p + 1` or `(hn − p − 1)² ≤ 4p`, and `(h + 1)n > (√p + 1)²` exactly
-/// when `(h + 1)n > p + 1` and `((h + 1)n − p − 1)² > 4p`.
-fn cofactor_is_hasse_quotient(h: u64, n: &BigUint, p: &BigUint) -> bool {
-    let Some(h_plus_one) = h.checked_add(1) else {
-        return false;
-    };
-    let p_plus_one = p.add(&BigUint::one());
-    let four_p = p.mul(&BigUint::from_u64(4));
-    let lower = n.mul(&BigUint::from_u64(h));
-    let upper = n.mul(&BigUint::from_u64(h_plus_one));
-    let lower_holds = lower <= p_plus_one || lower.sub(&p_plus_one).square() <= four_p;
-    let upper_holds = upper > p_plus_one && upper.sub(&p_plus_one).square() > four_p;
-    lower_holds && upper_holds
-}
-
-/// Whether `base^B ≢ 1 (mod n)` for every `1 ≤ B < bound`: SEC 1
-/// §3.1.1.2.1 step 7 with `base = p` and `bound = 100`. This excludes the
-/// curves whose embedding degree is small enough for the
-/// Menezes–Okamoto–Vanstone and Frey–Rück reductions.
-fn no_small_embedding_degree(base: &BigUint, n: &BigUint, bound: usize) -> bool {
-    let base = base.rem(n);
-    let mut power = base.clone();
-    for _ in 1..bound {
-        if power.is_one() {
-            return false;
-        }
-        power = BigUint::mod_mul(&power, &base, n);
-    }
-    true
-}
-
 // ─── TwistedEdwardsCurve ────────────────────────────────────────────────────
 
 impl TwistedEdwardsCurve {
@@ -623,15 +599,7 @@ impl TwistedEdwardsCurve {
         let field = MontgomeryContext::new(&p).ok()?;
         let scalar = MontgomeryContext::new(&n).ok()?;
         let coord_len = (p.bits() + 1).div_ceil(8);
-        let d2 = {
-            let v = d.add(&d);
-            if v.cmp(&p).is_ge() {
-                v.sub(&p)
-            } else {
-                v
-            }
-        };
-        let field = EdwardsFieldCtx::new(field, &a, &d, &d2);
+        let field = EdwardsFieldCtx::new(field, &a, &d);
         Some(Self {
             p,
             a,
@@ -664,13 +632,14 @@ impl TwistedEdwardsCurve {
     ///    under which the addition law is complete (RFC 8032 §5.1.4, citing
     ///    §3.1 of Hisil, Wong, Carter and Dawson).
     /// 5. `G` lies on the curve.
-    /// 6. The cofactor `h = ⌊(√p + 1)² / n⌋`, decided in integers as SEC 1
-    ///    step 6 does, is at most [`MAX_EXPLICIT_COFACTOR`] and even: every
+    /// 6. The cofactor `h = ⌊(√p + 1)² / n⌋` of SEC 1 step 6, decided in
+    ///    integers, is at most [`MAX_EXPLICIT_COFACTOR`] and even: every
     ///    twisted Edwards curve contains the point `(0, −1)` of order 2, so
     ///    the group order `h·n` is even while `n` is odd.
     /// 7. `n` has no small embedding degree: `p^B ≢ 1 (mod n)` for
-    ///    `1 ≤ B < 100` (SEC 1 step 7).
-    /// 8. `[n]G` is the neutral element (SEC 1 step 5), the one scalar
+    ///    `1 ≤ B < 100` (SEC 1 step 8), which excludes the curves the
+    ///    Menezes–Okamoto–Vanstone and Frey–Rück reductions reach.
+    /// 8. `[n]G` is the neutral element (SEC 1 step 7), the one scalar
     ///    multiplication, bounded by the sizes checked above.
     ///
     /// Returns `None` when any check fails.
@@ -733,7 +702,7 @@ impl TwistedEdwardsCurve {
             return None;
         }
 
-        if !no_small_embedding_degree(&curve.p, &curve.n, 100) {
+        if !multiplicative_order_at_least(&curve.p, &curve.n, SEC1_MIN_EMBEDDING_DEGREE) {
             return None;
         }
 
@@ -896,9 +865,14 @@ impl TwistedEdwardsCurve {
     }
 
     /// Sample a uniform random scalar in `[1, n)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `n ≤ 1`, which no constructor builds and only a caller
+    /// overwriting the public field can produce, and, as
+    /// [`random_nonzero_below`] does, on a source that stalls.
     pub fn random_scalar<R: Csprng>(&self, rng: &mut R) -> BigUint {
-        random_nonzero_below(rng, &self.n)
-            .expect("curve order n is always > 1 for any valid cryptographic curve")
+        random_nonzero_below(rng, &self.n).expect("the constructors refuse n ≤ 1")
     }
 
     /// Generate a random key pair `(d, Q)` where `Q = d·G`.
@@ -947,7 +921,7 @@ impl TwistedEdwardsCurve {
     }
 
     /// Return the Montgomery context for arithmetic modulo the subgroup
-    /// order `n` — the modulus the signature schemes multiply in.
+    /// order `n`, the modulus the signature schemes multiply in.
     pub(crate) fn scalar_ctx(&self) -> &MontgomeryContext {
         &self.scalar
     }
@@ -971,8 +945,6 @@ impl TwistedEdwardsCurve {
     /// sign 0: a first octet of `0x01` and the rest zero.
     #[must_use]
     pub fn encode_point(&self, point: &EdwardsPoint) -> Vec<u8> {
-        // For the neutral element (0, 1): y = 1, x = 0 (even); encoding is
-        // 01 00 00 ... 00 in little-endian.
         let (x_ref, y_ref) = if point.neutral {
             (&BigUint::zero(), &BigUint::one())
         } else {
@@ -982,10 +954,8 @@ impl TwistedEdwardsCurve {
         // y in little-endian, written straight into one buffer: encoding a
         // shared point (Edwards-DH) leaves no second copy behind.
         let mut out = y_ref.to_le_bytes_padded(self.coord_len);
-
-        // Set MSB of last byte to the LSB (sign) of x.
         if x_ref.is_odd() {
-            *out.last_mut().expect("coord_len > 0") |= 0x80;
+            *out.last_mut().expect("coord_len > 0") |= X_SIGN_BIT;
         }
         out
     }
@@ -1006,9 +976,9 @@ impl TwistedEdwardsCurve {
         if bytes.len() != self.coord_len {
             return None;
         }
-        let x_odd = (bytes[self.coord_len - 1] & 0x80) != 0;
+        let x_odd = (bytes[self.coord_len - 1] & X_SIGN_BIT) != 0;
         let mut y_le = bytes.to_vec();
-        *y_le.last_mut().expect("length > 0") &= 0x7f;
+        *y_le.last_mut().expect("length > 0") &= !X_SIGN_BIT;
         let y = BigUint::from_le_bytes(&y_le);
         if y >= self.p {
             return None;
@@ -1022,11 +992,7 @@ impl TwistedEdwardsCurve {
         } else {
             EdwardsPoint::new(x, y)
         };
-        if self.is_on_curve(&pt) {
-            Some(pt)
-        } else {
-            None
-        }
+        self.is_on_curve(&pt).then_some(pt)
     }
 
     /// Recover `x` from `y` using the curve equation and the requested sign.
@@ -1046,22 +1012,15 @@ impl TwistedEdwardsCurve {
     fn field_recover_x(&self, y: &BigUint, x_odd: bool) -> Option<BigUint> {
         let ctx = self.field.ctx();
 
-        // x² = (y² − 1) / (d·y² − a)
-        // For a = p − 1 (i.e. a = −1): d·y² − a = d·y² + 1.
+        // x² = (y² − 1) / (d·y² − a), the division by Fermat inversion.
         let y2 = ctx.square(y);
         let numerator = BigUint::mod_sub(&y2, &BigUint::one(), &self.p);
         let dy2 = ctx.mul(&self.d, &y2);
-        let denominator = BigUint::mod_sub(&dy2, &self.a, &self.p); // d·y² − a
+        let denominator = BigUint::mod_sub(&dy2, &self.a, &self.p);
+        let x_squared = ctx.mul(&numerator, &self.field.invert(&denominator));
 
-        // Compute x² = numerator / denominator via Fermat inversion.
-        let p_minus_2 = self.p.sub(&BigUint::from_u64(2));
-        let denom_inv = ctx.pow(&denominator, &p_minus_2);
-        let x_squared = ctx.mul(&numerator, &denom_inv);
-
-        // Compute the square root of x_squared mod p.
         let x_candidate = mod_sqrt(&x_squared, &self.p)?;
-
-        // Select the root with the requested sign.
+        // The two roots have opposite parity; keep the one the sign asks for.
         let x = if x_candidate.is_odd() == x_odd {
             x_candidate
         } else {
@@ -1073,12 +1032,6 @@ impl TwistedEdwardsCurve {
 
 // ─── Named curves ────────────────────────────────────────────────────────────
 
-/// Parse a compact hexadecimal string (spaces ignored) into a `BigUint`.
-fn from_hex(hex: &str) -> BigUint {
-    let cleaned: String = hex.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    BigUint::from_str_radix(&cleaned, 16).expect("named-curve constant is valid hex")
-}
-
 /// Ed25519 twisted Edwards curve.
 ///
 /// Reference: RFC 8032.  This is the curve underlying the Ed25519 signature
@@ -1089,7 +1042,8 @@ fn from_hex(hex: &str) -> BigUint {
 /// Curve equation: `−x² + y² = 1 + d·x²·y² (mod p)`, i.e. `a = −1`.
 /// Subgroup order: `n = 2^252 + 27742317777372353535851937790883648493`.
 ///
-/// Security level: ~128-bit classical, ~64-bit quantum (Grover).
+/// Security level: ~128-bit classical; none against a quantum computer
+/// (Shor's algorithm).
 ///
 /// Encoding: RFC 8032 §5.1.2 little-endian 32-byte format.
 #[must_use]
