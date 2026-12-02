@@ -53,6 +53,14 @@ pub struct EdwardsElGamalCiphertext {
 /// Namespace wrapper for Edwards ElGamal.
 pub struct EdwardsElGamal;
 
+/// Whether `point` may be a plaintext, and so a `C2`, on `curve`: the neutral
+/// element, or a valid public point
+/// ([`TwistedEdwardsCurve::is_valid_public_point`]: canonical, on the curve,
+/// in the subgroup of order `n`).
+fn is_plaintext_point(curve: &TwistedEdwardsCurve, point: &EdwardsPoint) -> bool {
+    point.is_neutral() || curve.is_valid_public_point(point)
+}
+
 impl EdwardsElGamalPublicKey {
     /// Return the curve parameters.
     #[must_use]
@@ -79,13 +87,6 @@ impl EdwardsElGamalPublicKey {
         Some(Self { curve, q, q_table })
     }
 
-    /// Whether `message` may be a plaintext: the neutral element, or a valid
-    /// public point ([`TwistedEdwardsCurve::is_valid_public_point`]:
-    /// canonical, on the curve, in the subgroup of order `n`).
-    fn admits_plaintext(&self, message: &EdwardsPoint) -> bool {
-        message.is_neutral() || self.curve.is_valid_public_point(message)
-    }
-
     /// `(k·G, M + k·Q)`, for `M` in the subgroup of order `n` and
     /// `k ∈ [1, n)`.
     fn cipher(&self, message: &EdwardsPoint, nonce: &BigUint) -> EdwardsElGamalCiphertext {
@@ -105,7 +106,7 @@ impl EdwardsElGamalPublicKey {
         message: &EdwardsPoint,
         rng: &mut R,
     ) -> Option<EdwardsElGamalCiphertext> {
-        if !self.admits_plaintext(message) {
+        if !is_plaintext_point(&self.curve, message) {
             return None;
         }
         Some(self.cipher(message, &self.curve.random_scalar(rng)))
@@ -123,7 +124,7 @@ impl EdwardsElGamalPublicKey {
         message: &EdwardsPoint,
         nonce: &BigUint,
     ) -> Option<EdwardsElGamalCiphertext> {
-        if nonce.is_zero() || nonce >= &self.curve.n || !self.admits_plaintext(message) {
+        if nonce.is_zero() || nonce >= &self.curve.n || !is_plaintext_point(&self.curve, message) {
             return None;
         }
         Some(self.cipher(message, nonce))
@@ -198,16 +199,22 @@ impl EdwardsElGamalPrivateKey {
         }
     }
 
-    /// Decrypt a point ciphertext.
+    /// Decrypt a point ciphertext: `C2 − d·C1`.
     ///
-    /// A ciphertext holds points of the subgroup of order `n` and no others:
-    /// the encryptors refuse any other plaintext, the decoders refuse any
-    /// other point, and the sum of two ciphertexts stays in the subgroup. So
-    /// no point is validated here.
+    /// Returns `None` unless the ciphertext is one of this key's curve
+    /// ([`EdwardsElGamalCiphertext::is_ciphertext_of`]). A ciphertext value
+    /// carries no curve: it may have been decoded or encrypted for another
+    /// one, and multiplying `d` into a point off this curve or outside the
+    /// subgroup of order `n` would leak `d`. The sum of two ciphertexts whose
+    /// nonces cancel has a neutral `C1` and is refused. `Some(neutral)` is the
+    /// encrypted neutral element.
     #[must_use]
-    pub fn decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> EdwardsPoint {
+    pub fn decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> Option<EdwardsPoint> {
+        if !ciphertext.is_ciphertext_of(&self.curve) {
+            return None;
+        }
         let shared = self.curve.scalar_mul(&ciphertext.c1, &self.d);
-        self.curve.add(&ciphertext.c2, &self.curve.negate(&shared))
+        Some(self.curve.add(&ciphertext.c2, &self.curve.negate(&shared)))
     }
 
     /// Recover a small non-negative integer from a ciphertext.
@@ -231,7 +238,7 @@ impl EdwardsElGamalPrivateKey {
         if bound > Self::MAX_DECRYPT_INT_BOUND {
             return None;
         }
-        let point = self.decrypt_point(ciphertext);
+        let point = self.decrypt_point(ciphertext)?;
         bsgs_dlog(&self.curve, &point, bound)
     }
 
@@ -296,19 +303,28 @@ impl EdwardsElGamalCiphertext {
         Self::from_coordinates(curve, decode_biguint_array(blob)?)
     }
 
-    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when `C1`
-    /// is a valid public point of `curve`
-    /// ([`TwistedEdwardsCurve::is_valid_public_point`]) and `C2` is one or
-    /// the neutral element. `C1 = k·G` is neutral for no nonce in `[1, n)`.
+    /// Whether this is a ciphertext of `curve`: `C1` a valid public point
+    /// ([`TwistedEdwardsCurve::is_valid_public_point`]) and `C2` one or the
+    /// neutral element. `C1 = k·G` is neutral for no nonce in `[1, n)`.
     /// `C2 = M + k·Q` is neutral for the message `M = −k·Q`, an ordinary
     /// ciphertext, as in
     /// [`EcElGamalCiphertext`](crate::public_key::ec_elgamal::EcElGamalCiphertext).
+    /// Every decoder and [`EdwardsElGamalPrivateKey::decrypt_point`] apply
+    /// this test.
+    #[must_use]
+    pub fn is_ciphertext_of(&self, curve: &TwistedEdwardsCurve) -> bool {
+        curve.is_valid_public_point(&self.c1) && is_plaintext_point(curve, &self.c2)
+    }
+
+    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when it is
+    /// one of `curve` ([`Self::is_ciphertext_of`]).
     fn from_coordinates(curve: &TwistedEdwardsCurve, coordinates: [BigUint; 4]) -> Option<Self> {
         let [c1x, c1y, c2x, c2y] = coordinates;
-        let c1 = EdwardsPoint::new(c1x, c1y);
-        let c2 = EdwardsPoint::new(c2x, c2y);
-        (curve.is_valid_public_point(&c1) && (c2.is_neutral() || curve.is_valid_public_point(&c2)))
-            .then_some(Self { c1, c2 })
+        let ciphertext = Self {
+            c1: EdwardsPoint::new(c1x, c1y),
+            c2: EdwardsPoint::new(c2x, c2y),
+        };
+        ciphertext.is_ciphertext_of(curve).then_some(ciphertext)
     }
 
     /// Encode as PEM text armor over the binary blob, using the
@@ -483,7 +499,7 @@ mod tests {
             decode_hex("b03ed935d1de5bba7f51574b9fd88239083116ff867ee8562ae990c487579623")
         );
         assert_eq!(
-            curve.encode_point(&private.decrypt_point(&ciphertext)),
+            curve.encode_point(&private.decrypt_point(&ciphertext).expect("a ciphertext")),
             message_bytes
         );
         assert_eq!(private.decrypt_int(&ciphertext, 16), Some(5));
@@ -689,11 +705,14 @@ mod tests {
         let neutral = public
             .encrypt_point_with_nonce(&EdwardsPoint::neutral(), &k)
             .expect("the neutral element is a plaintext");
-        assert!(private.decrypt_point(&neutral).is_neutral());
+        assert_eq!(
+            private.decrypt_point(&neutral),
+            Some(EdwardsPoint::neutral())
+        );
         let sealed = public
             .encrypt_point(&m, &mut rng(0x6b))
             .expect("a subgroup point is a plaintext");
-        assert_eq!(private.decrypt_point(&sealed), m);
+        assert_eq!(private.decrypt_point(&sealed), Some(m.clone()));
 
         let off_curve = EdwardsPoint::new(m.x.clone(), m.y.add(&BigUint::one()));
         let order_two = EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one()));
@@ -720,7 +739,7 @@ mod tests {
             .encrypt_point_with_nonce(&m, &k)
             .expect("a subgroup point and a nonce in range");
         assert!(ct.c2().is_neutral());
-        assert_eq!(private.decrypt_point(&ct), m);
+        assert_eq!(private.decrypt_point(&ct), Some(m.clone()));
 
         for decoded in [
             EdwardsElGamalCiphertext::from_key_blob(&curve, &ct.to_key_blob()),
@@ -728,8 +747,45 @@ mod tests {
             EdwardsElGamalCiphertext::from_xml(&curve, &ct.to_xml()),
         ] {
             let decoded = decoded.expect("a neutral C2 is a ciphertext");
-            assert_eq!(private.decrypt_point(&decoded), m);
+            assert_eq!(private.decrypt_point(&decoded), Some(m.clone()));
             assert!(decoded.c2().is_neutral());
+        }
+    }
+
+    /// A ciphertext value carries no curve, so decryption validates both
+    /// points before the private scalar touches them: a neutral `C1` (which
+    /// the sum of two ciphertexts with cancelling nonces has), a `C1` of
+    /// order 2, and a `C2` off the curve are refused.
+    #[test]
+    fn decrypt_point_refuses_what_is_not_a_ciphertext_of_the_key_curve() {
+        let curve = ed25519();
+        let (public, private) = EdwardsElGamal::generate(curve.clone(), &mut rng(0x6d));
+        let k = BigUint::from_u64(0x0bad_cafe);
+        let m = curve.scalar_mul_base(&BigUint::from_u64(9));
+        let seal = |nonce: &BigUint| {
+            public
+                .encrypt_point_with_nonce(&m, nonce)
+                .expect("a subgroup point and a nonce in range")
+        };
+        let good = seal(&k);
+        assert_eq!(private.decrypt_point(&good), Some(m.clone()));
+
+        let cancelling = public.add_ciphertexts(&good, &seal(&curve.n.sub(&k)));
+        assert!(cancelling.c1().is_neutral());
+        assert!(private.decrypt_point(&cancelling).is_none());
+        assert!(private.decrypt_int(&cancelling, 64).is_none());
+
+        let order_two_c1 = EdwardsElGamalCiphertext {
+            c1: EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one())),
+            c2: good.c2.clone(),
+        };
+        let off_curve_c2 = EdwardsElGamalCiphertext {
+            c1: good.c1.clone(),
+            c2: EdwardsPoint::new(m.x.clone(), m.y.add(&BigUint::one())),
+        };
+        for refused in [&order_two_c1, &off_curve_c2] {
+            assert!(!refused.is_ciphertext_of(&curve));
+            assert!(private.decrypt_point(refused).is_none());
         }
     }
 

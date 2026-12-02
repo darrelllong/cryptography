@@ -1536,7 +1536,8 @@ Operations:
 - `encrypt_point_with_nonce(...) -> Option<EdwardsElGamalCiphertext>` (also
   `None` for a nonce outside `[1, n)`)
 - `encrypt_int(...)`
-- `decrypt_point(...)`
+- `decrypt_point(...) -> Option<EdwardsPoint>` (`None` unless both points are
+  valid for the key's curve)
 - `decrypt_int(ciphertext, bound)`
 - `add_ciphertexts(...)`
 

@@ -2142,7 +2142,7 @@ EdwardsElGamalPublicKey::encrypt_point<R: Csprng>(&self, message: &EdwardsPoint,
 EdwardsElGamalPublicKey::encrypt_point_with_nonce(&self, message: &EdwardsPoint, nonce: &BigUint) -> Option<EdwardsElGamalCiphertext>
 EdwardsElGamalPublicKey::encrypt_int<R: Csprng>(&self, message: u64, rng: &mut R) -> EdwardsElGamalCiphertext
 EdwardsElGamalPublicKey::add_ciphertexts(&self, lhs: &EdwardsElGamalCiphertext, rhs: &EdwardsElGamalCiphertext) -> EdwardsElGamalCiphertext
-EdwardsElGamalPrivateKey::decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> EdwardsPoint
+EdwardsElGamalPrivateKey::decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> Option<EdwardsPoint>
 EdwardsElGamalPrivateKey::decrypt_int(&self, ciphertext: &EdwardsElGamalCiphertext, bound: u64) -> Option<u64>
 EdwardsElGamalPrivateKey::MAX_DECRYPT_INT_BOUND: u64 = 1 << 40
 
@@ -2160,9 +2160,9 @@ and a nonce is in $[1, n)$: `encrypt_point` and `encrypt_point_with_nonce`
 return `None` for any other point or nonce. The ciphertext decoders take the
 curve and validate: $C_1$ must be a valid public point, so a neutral $C_1$ is
 refused, and $C_2$ must be a valid public point or the neutral element. A
-neutral $C_2$ is the encryption of $M = -kQ$. A ciphertext value therefore
-holds points of the subgroup only, as does the sum of two, and
-`decrypt_point` validates nothing.
+neutral $C_2$ is the encryption of $M = -kQ$. A ciphertext value carries no
+curve, so `decrypt_point` applies the same test against the key's curve
+before the private scalar is used, and returns `None` when it fails.
 
 The ciphertext blob is the four affine coordinates `[C1x, C1y, C2x, C2y]` as
 integers, not two compressed points.
@@ -2207,7 +2207,7 @@ let m = curve.negate(&curve.scalar_mul(public.public_point(), &k));
 let ciphertext = public.encrypt_point_with_nonce(&m, &k).expect("M is in the subgroup");
 assert!(ciphertext.c2().is_neutral());
 let reread = EdwardsElGamalCiphertext::from_pem(&curve, &ciphertext.to_pem()).expect("accepted");
-assert_eq!(private.decrypt_point(&reread), m);
+assert_eq!(private.decrypt_point(&reread), Some(m.clone()));
 
 // A point outside the subgroup and a nonce outside [1, n) are refused.
 let order_two = EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one()));
@@ -2215,14 +2215,14 @@ assert!(public.encrypt_point_with_nonce(&order_two, &k).is_none());
 assert!(public.encrypt_point_with_nonce(&m, &BigUint::zero()).is_none());
 assert!(public.encrypt_point_with_nonce(&m, &curve.n).is_none());
 
-// Nonces k and n - k cancel in a sum, whose C1 is neutral. It decrypts, and
-// every decoder refuses it.
+// Nonces k and n - k cancel in a sum, whose C1 is neutral. Decryption and
+// every decoder refuse it.
 let cancelling = public.add_ciphertexts(
     &public.encrypt_point_with_nonce(&m, &k).unwrap(),
     &public.encrypt_point_with_nonce(&m, &curve.n.sub(&k)).unwrap(),
 );
 assert!(cancelling.c1().is_neutral());
-assert_eq!(private.decrypt_point(&cancelling), curve.add(&m, &m));
+assert!(private.decrypt_point(&cancelling).is_none());
 assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &cancelling.to_key_blob()).is_none());
 assert!(EdwardsElGamalCiphertext::from_xml(&curve, &cancelling.to_xml()).is_none());
 ```
