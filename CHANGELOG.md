@@ -40,6 +40,22 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   trailing `0xff` bytes, and some of those counters are secret (CTR_DRBG's
   `V`, GCM's pre-counter block for an IV that is not 96 bits). They share
   `ct::increment_be`, which visits every byte.
+- `scripts/ct_codegen.sh` looked a callee up by its label and passed over one
+  it did not find, so a callee LLVM emits as an alias of an identical
+  function (`_a = _b` on Mach-O, `.set a, b` on ELF) was never read: SHA-256's
+  `update` under the tag comparison and `DesCt::new` under `des-ct`. Aliases
+  are resolved, a callee with no code found fails the run, and the two claims
+  were read again on all three targets: the tag comparison has two more
+  branches, both on the message length, and `des-ct` has the documented
+  refusal of a weak key. Their budgets are 5 and 1.
+- `bench_public_key` took 529 bits as the smallest modulus for RSAES-OAEP
+  with SHA-256, which left the message out of RFC 8017 §7.1.1 step 1b; sizes
+  from 529 to 776 bits, and odd sizes, panicked. The bound is computed from
+  the message.
+- `bench_mlkem_ref.sh` and `bench_mldsa_ref.sh` called `mktemp` with a
+  template GNU `mktemp` refuses, and `bench_ees_only.sh` expanded an empty
+  array under `set -u`, which bash 3.2 rejects. The radar chart generator
+  wrote titles and units into the SVG unescaped.
 - The README's command for the RFC 7748 million-iteration test ran no test.
 
 ### Changed
@@ -57,6 +73,14 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   (`test_utils::Xorshift64Star`) and observe drops through one probe
   (`test_utils::drop_probe`), where several modules each had their own; test
   bodies repeated per curve, per cipher or per parameter set are tables.
+- The harness: `pilot_pk` has one timing loop and one function per family of
+  parameter sets, with the same 161 operation names and iteration counts; the
+  bench drivers share one Pilot invocation, which gives each case its own
+  result directory when `PILOT_OUTPUT_ROOT` is set; the integration tests
+  share their CAVP, DRBGVS and signature-encoding helpers; the fuzz targets
+  share their round-trip and bit-flip helpers, with input layouts and
+  selectors unchanged; and the two `fast/` crates compile one copy of their
+  portable code from `fast/shared/`.
 - Comments describe the present design and cite the sections they rely on;
   constants carry a name and a derivation.
 
