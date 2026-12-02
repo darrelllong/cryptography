@@ -75,6 +75,12 @@ pub(crate) fn fe_sub(a: &Fe, b: &Fe) -> Fe {
 }
 
 /// Schoolbook 5×5 limb multiply mod `p`, with two-pass carry reduction.
+///
+/// `#[inline]` makes the body available to callers in other codegen units.
+/// Without it the X25519 ladder called this function in some builds and held
+/// it inline in others, at 0.0357 ms and 0.0276 ms an agreement on a Ryzen AI
+/// Max+ 395 (`bench/sweep-2026-12-01/README.md`).
+#[inline]
 pub(crate) fn fe_mul(a: &Fe, b: &Fe) -> Fe {
     let a0 = a.0[0] as u128;
     let a1 = a.0[1] as u128;

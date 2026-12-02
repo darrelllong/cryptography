@@ -74,6 +74,29 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   has the measurements: no operation under test is flagged on the Ryzen AI
   Max+ 395 or the Cortex-X925 in five runs each, and the Apple M4 Pro
   separates two X25519 scalar pairs unless `PSTATE.DIT` is set.
+- The `Ct` types of AES, Grasshopper, Twofish and SNOW 3G take every run-time
+  field product of a secret byte, key schedules included, through
+  `ct::gf2_mul_ct` and `ct::gf2_mul_x_ct`, whose masks pass an optimization
+  barrier, as HQC and UOV do. In AES one macro generates `xtime`, MixColumns
+  and InvMixColumns over the const form, which builds the tables, and over
+  the barrier form. CAST-128, Camellia, Twofish and SNOW 3G select the
+  table-driven or `Ct` path by a const generic, so a `Ct` type's machine code
+  holds no table-driven arm.
+- `scripts/ct_codegen.sh` reads the key schedule and both block directions of
+  every `Ct` block cipher at every key size, initialisation and `fill` of
+  `Snow3gCt` and `Zuc128Ct`, X448 agreement and Ed25519 key generation beside
+  its earlier claims. It follows the functions whose address a claim takes,
+  and lists every load that reads constant data at a register index. The
+  budgets in `scripts/ct_budgets/` record the unclassified branches and the
+  indexed loads of each claim on the three targets.
+- `fe25519::fe_mul` is `#[inline]`. Without the attribute the compiler held it
+  inline in the X25519 ladder in some builds and called it in others. Three
+  runs with and without it on the Ryzen AI Max+ 395, the Cortex-X925 and the
+  Cortex-A76: `x25519_agree` 0.0357 to 0.0276 ms, 0.0374 to 0.0280 ms and
+  0.274 to 0.219 ms; `ed25519_sign` 0.0190 to 0.0168 ms, 0.0188 to 0.0165 ms
+  and 0.113 to 0.099 ms; `ed25519_keygen` 0.0231 to 0.0207 ms, 0.0233 to
+  0.0208 ms and 0.143 to 0.128 ms; `ed25519_verify` unchanged.
+  `#[inline(always)]` measured within 1% of `#[inline]` on each.
 - The crate package leaves out `bench/` and `review/`: 200 files, 4.2 MiB
   compressed.
 
@@ -143,6 +166,12 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   constants carry a name and a derivation.
 
 ### Fixed
+- On `x86_64-unknown-linux-gnu` the compiler turned the mask of the MDS field
+  product of `Twofish128Ct`, `Twofish192Ct` and `Twofish256Ct` into a branch
+  on each bit of a secret byte, in the key schedule and in both block
+  directions: the widened assembly check counts 40 unclassified branches in
+  each of those claims on the earlier code and 8, all on the key length,
+  with the barrier product.
 - `scrub::tests::manifest_enables_rump_wipe_and_declares_no_wipe_feature`
   failed in a package unpacked from `cargo package`, whose `Cargo.toml` is
   rewritten without the path to rump. It reads `Cargo.toml.orig` where there
