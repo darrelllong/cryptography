@@ -123,7 +123,7 @@ Pilot's presets:
 
 ```
 | Cipher               | Block |   Key |   MB/s   | CI width (90%) | Runs  |
-| aes128               |   128 |   128 |    535.5 |    5.553 |    50 |
+| aes128               |   128 |   128 |    534.8 |    3.539 |    50 |
 ```
 
 - **MB/s** or **ms/op** is Pilot's mean of the readings. A throughput is
@@ -145,7 +145,7 @@ The cases that search for primes are the ones that approach the limit:
 `rsa_keygen_*`, `dsa_keygen_1024`, `elgamal_keygen_1024` and the key
 generation of Paillier, Cocks, Rabin and Schmidt-Samoa. Their timing has a
 long tail, so they need several times the minimum number of rounds. In the
-sweep of 2026-12-01 `elgamal_keygen_1024` took 359 to 424 rounds on the three
+sweep of 2026-12-01 `elgamal_keygen_1024` took 371 to 416 rounds on the three
 hosts and none stopped at the limit.
 
 Records before 2026-09-28 print the same width under a `±CI` heading.
@@ -253,11 +253,12 @@ at most 2.9% for a symmetric case and 6.2% for a prime search. In 38 of the
 
 **A build of nearly the same source.** The release profile compiles the crate
 in sixteen code-generation units, and an edit to one function can change what
-the compiler inlines in another. Between 0.8.1 and 0.8.2 the four X25519
-cases take 0.78 of their time because the compiler inlined the field
-multiplication into the ladder in one build and called it in the other, with
-no change to either function. The record lists the cases that moved this way
-and the instruction counts behind the X25519 one.
+the compiler inlines in another. Two commits of 0.8.2 that differ in no line of
+X25519 read `x25519_agree` at 0.02775 ms and at 0.03561 ms: the compiler
+inlined the field multiplication into the ladder in the first and called it in
+the second. Between those two commits 50 of the 231 cases differ by more than
+2%. The record lists the largest and the instruction counts behind the X25519
+one.
 
 A difference between two releases is therefore read against a second run of
 the older build, which is what `compare_pilot_sweeps.py` does when it is

@@ -18,9 +18,9 @@ platform_profile balanced
 transparent_hugepage [always] madvise never
 PRETTY_NAME="AMD Ryzen AI Developer Platform 1 (rex)"
 pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
-cryptography dc10608d2b0c93b10ffc84c730207fa3a04c2d96 (binaries); scripts from dc10608d2b0c93b10ffc84c730207fa3a04c2d96
+cryptography 4faab9279863614611c7d466becccf2eef499f0c (binaries); scripts from 4faab9279863614611c7d466becccf2eef499f0c
 rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
 pinning: taskset -c 9; frequency sampler on CPU 0 at 50 Hz
-a5b28da6772be8736362604dee96d9edbc0f550758b1fad1d47600c79df79427  /home/darrell/bench-runs/main-dc10608-b/bin/pilot_cipher
-bea9b93eb6c5655cc96c96abdccbdc243fc214a71da9d38687038fe6efcc3978  /home/darrell/bench-runs/main-dc10608-b/bin/pilot_hash
-683c50b12ff6f0e4f984d7afac67bbbfcb42079136ab87dbdfed2e395e429fac  /home/darrell/bench-runs/main-dc10608-b/bin/pilot_pk
+48435f4ebecb6486c13d03ecfb96136ead12d318725c7672ff217c500298d62f  /home/darrell/bench-runs/final-4faab92/bin/pilot_cipher
+31f20eb15963f8d1e83cb8f2a0589e541dc53b1a8e34ab48b57aec5159683afe  /home/darrell/bench-runs/final-4faab92/bin/pilot_hash
+ec1ff82d0bbeb49a5262aa7ccfe6f2d9e030b21ac0859e4a80f94f7df31b6fa7  /home/darrell/bench-runs/final-4faab92/bin/pilot_pk

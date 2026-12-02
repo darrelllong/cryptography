@@ -24,9 +24,9 @@ platform_profile n/a
 transparent_hugepage always [madvise] never
 PRETTY_NAME="Ubuntu 24.04.5 LTS"
 pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
-cryptography dc10608d2b0c93b10ffc84c730207fa3a04c2d96 (binaries); scripts from dc10608d2b0c93b10ffc84c730207fa3a04c2d96
+cryptography 4faab9279863614611c7d466becccf2eef499f0c (binaries); scripts from 4faab9279863614611c7d466becccf2eef499f0c
 rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
 pinning: taskset -c 9; frequency sampler on CPU 0 at 50 Hz
-fbc78e308a685998c54dbba1621dff987d711aada7f5a7eb5bf323f3168cbbe4  /home/darrell/bench-runs/audit-dc10608/bin/pilot_cipher
-41588d21afd54e069c876c5075f64b9ed15303f939467dfd5ecb29a3e01558ac  /home/darrell/bench-runs/audit-dc10608/bin/pilot_hash
-67c3f302b2700b00411cfc541f77737ad50630e60a312e1d8d240a38a4c25972  /home/darrell/bench-runs/audit-dc10608/bin/pilot_pk
+f2b943a76806f23b66d87b9a42fbf5df972119e8c9d7e84fff1eda9bc0700f4d  /home/darrell/bench-runs/final-4faab92/bin/pilot_cipher
+af44b3dc5ad6cdffeab98808defb6adf26bad0d3530d32ad339c49c2beb4f195  /home/darrell/bench-runs/final-4faab92/bin/pilot_hash
+9320e05cf89f6b4da714f9dfdffd18c3021ae905f96963ecdb9efacf67f5595f  /home/darrell/bench-runs/final-4faab92/bin/pilot_pk

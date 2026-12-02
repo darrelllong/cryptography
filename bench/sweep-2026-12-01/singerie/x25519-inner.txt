@@ -4,7 +4,9 @@
     sha256 0190babd6919dd19fa8cafe97232731de7a75e3c67b580435c71d21ffdd802c8
 b3315dc                        765 instructions, 10 calls to fe_mul
     sha256 adfa585907c8e0da8ce4f95f012c388b7f0b40a53ce4fb12f575bfe3ddb1dbd7
-0.8.2                         2966 instructions,  0 calls to fe_mul
+dc10608                       2966 instructions,  0 calls to fe_mul
     sha256 683c50b12ff6f0e4f984d7afac67bbbfcb42079136ab87dbdfed2e395e429fac
 one-codegen-unit              2983 instructions,  0 calls to fe_mul
     sha256 1d695a7a28aaf980a34852d91dcb376172ef505874943dc23edd46ecc27dbe41
+4faab92                        705 instructions, 10 calls to fe_mul
+    sha256 ec1ff82d0bbeb49a5262aa7ccfe6f2d9e030b21ac0859e4a80f94f7df31b6fa7

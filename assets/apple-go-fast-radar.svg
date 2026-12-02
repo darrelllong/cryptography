@@ -25,7 +25,7 @@
   <line class="axis" x1="310" y1="250" x2="310.0" y2="430.0" />
   <line class="axis" x1="310" y1="250" x2="130.0" y2="250.0" />
 
-  <polygon class="base-fill" points="310.0,240.7 318.1,250.0 310.0,275.7 305.5,250.0" />
+  <polygon class="base-fill" points="310.0,241.6 317.8,250.0 310.0,274.6 305.1,250.0" />
   <polygon class="fast-fill" points="310.0,70.0 490.0,250.0 310.0,430.0 130.0,250.0" />
 
   <text class="small" x="347" y="215">20%</text>
@@ -35,13 +35,13 @@
   <text class="small" x="347" y="71">100%</text>
 
   <text class="label" x="310.0" y="34.0" text-anchor="middle">AES-128</text>
-  <text class="small" x="310.0" y="48.0" text-anchor="middle">11,065 / 570.3 MiB/s</text>
+  <text class="small" x="310.0" y="48.0" text-anchor="middle">11,736 / 546.0 MiB/s</text>
   <text class="label" x="514.0" y="254.0" text-anchor="start">AES-256</text>
-  <text class="small" x="514.0" y="268.0" text-anchor="start">8,692 / 389.7 MiB/s</text>
+  <text class="small" x="514.0" y="268.0" text-anchor="start">8,730 / 379.1 MiB/s</text>
   <text class="label" x="310.0" y="454.0" text-anchor="middle">SHA-256</text>
-  <text class="small" x="310.0" y="468.0" text-anchor="middle">2,749 / 391.9 MiB/s</text>
+  <text class="small" x="310.0" y="468.0" text-anchor="middle">2,665 / 364.6 MiB/s</text>
   <text class="label" x="106.0" y="254.0" text-anchor="end">GHASH</text>
-  <text class="small" x="106.0" y="268.0" text-anchor="end">428.9 / 10.69 Mops/s</text>
+  <text class="small" x="106.0" y="268.0" text-anchor="end">367.1 / 10.01 Mops/s</text>
 
   <text class="label" x="20" y="566">Apple-Silicon Go-Fast Throughput Curves (per-axis normalized)</text>
   <text class="small" x="20" y="584">Published set uses a ≥5× promotion gate; GHASH baseline is Ct software reference</text>

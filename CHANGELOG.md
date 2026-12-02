@@ -91,7 +91,7 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   `bench/sweep-2026-09-23/`. The keystream-size table, the fast-and-Ct chart
   and the `fast/` comparisons were measured again at the same commit, the
   last on an Apple M4 Pro and on the Ryzen. Against 0.8.1 on the Ryzen,
-  Rabbit is 1.35 times faster and Salsa20 1.10 times, and Rabin encryption
+  Rabbit is 1.35 times faster and Salsa20 1.11 times, and Rabin encryption
   takes 0.43 of its time. `bench/sweep-2026-12-01/README.md` has the hosts,
   the procedure, the case-by-case comparison, and a record of how far single
   cases moved between builds of nearly the same source.

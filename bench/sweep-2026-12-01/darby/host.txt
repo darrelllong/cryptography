@@ -16,13 +16,13 @@ scaling_min_freq 1500000 scaling_max_freq 2400000
 boost 0
 platform_profile n/a
 transparent_hugepage n/a
-start: temp=64.2'C throttled=0x0
+start: temp=60.4'C throttled=0x0
 PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
 pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
-cryptography dc10608d2b0c93b10ffc84c730207fa3a04c2d96 (binaries); scripts from dc10608d2b0c93b10ffc84c730207fa3a04c2d96
+cryptography 4faab9279863614611c7d466becccf2eef499f0c (binaries); scripts from 4faab9279863614611c7d466becccf2eef499f0c
 rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
 pinning: taskset -c 3; frequency sampler on CPU 0 at 50 Hz
-9cfdcdc7b8b7a986567ae029e8cb2520ab3fc85a9868caf069d345147e81e6fa  /home/darrell/bench-runs/audit-dc10608/bin/pilot_cipher
-a5cfce0cc1933ce6fa22281b0db9d34ddadc65547e04567b0fafcf6bbdf7be93  /home/darrell/bench-runs/audit-dc10608/bin/pilot_hash
-80f0284e15ccdde24d394e215bab46f50aa0267142cbf1b4dc64ba3647cbf699  /home/darrell/bench-runs/audit-dc10608/bin/pilot_pk
-end: temp=59.3'C throttled=0x0
+496bde8c31eec8fdad5df9ce23ffc785655bfa416024f04c5c8c99d73d5944fd  /home/darrell/bench-runs/final-4faab92/bin/pilot_cipher
+ecb952e65e6db0d4d4a3d8b1c17cd6abaf2b5bb36a327c76fc998daf3dad9491  /home/darrell/bench-runs/final-4faab92/bin/pilot_hash
+b07d6384a9f5fc7ec8f5099e31b6f8beee73fa39993a57de0cce85aa3e5519ce  /home/darrell/bench-runs/final-4faab92/bin/pilot_pk
+end: temp=58.2'C throttled=0x0
