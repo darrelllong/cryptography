@@ -62,12 +62,13 @@ Variable-time, and documented as such: RSA, DSA, Diffie-Hellman, ElGamal,
 Paillier, Rabin, Cocks and Schmidt-Samoa run `rump` big-integer arithmetic
 whose timing depends on the operands; generic Weierstrass and Edwards schemes
 (ECDSA, ECDH, EC-ElGamal, ECIES, EdDSA, Edwards DH and ElGamal) run
-curve arithmetic on the same numbers; the NTRUEncrypt SVES-3 parameter sets
-run their ring arithmetic the same way.
+curve arithmetic on the same numbers. NTRUEncrypt SVES-3 instead uses inline
+`u16` polynomial arrays and sparse index lists. Its variable-time behavior comes
+from rejection loops, secret-indexed sparse convolutions and recovered-length
+hashing, as detailed in [ntru_ees_core.rs](ntru_ees_core.rs).
 
-Written to keep secret-dependent branches, table indices and divisions out of
-their secret-key operations, each stating the extent of it in its own module
-documentation:
+Fixed-width or masked implementations have more specific operation boundaries,
+as stated in their module documentation:
 
 - `x25519.rs` and `x448.rs`: fixed-radix limbs (5×51 and 8×56 bits) and a
   mask-driven conditional swap in the RFC 7748 Montgomery ladder.
@@ -187,15 +188,16 @@ tabulated in `pkix.rs`.
 
 - `*_with_nonce` — a deterministic entry point that takes its randomness
   from the caller.
-- `to_wire_bytes` / `from_wire_bytes` — the compact encoding a scheme's own
-  specification defines, without algorithm parameters.
+- `to_wire_bytes` / `from_wire_bytes` — compact scheme encodings without
+  algorithm parameters; the scheme documentation identifies a standard or
+  crate-defined interoperability profile.
 - `to_key_blob` / `from_key_blob`, `to_pem` / `from_pem`, `to_xml` /
   `from_xml` — the crate-defined encodings of `io.rs`, positional and
   schema-shaped; the PEM label and the XML root tag name the type.
 - `to_spki_der` / `from_spki_der`, `to_pkcs8_der` / `from_pkcs8_der`,
   `from_pkcs8_ber`, `to_spki_pem` / `from_spki_pem`, `to_pkcs8_pem` /
-  `from_pkcs8_pem` — the PKIX containers, for every family that has a
-  registered algorithm identifier.
+  `from_pkcs8_pem` — the PKIX containers for the supported families listed
+  above, with their specified algorithm identifiers.
 - `to_sec1_der` / `from_sec1_der` / `from_sec1_ber` / `from_sec1_pem` and
   the PKCS #1 `to_pkcs1_*` / `from_pkcs1_*` — the bare key structures of
   RFC 5915 and RFC 8017.

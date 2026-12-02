@@ -84,8 +84,9 @@ for Low Entropy Random Numbers in TLS* (PhD thesis, 2022). Local copy:
 
 The public surface follows these naming rules:
 
-- `to_wire_bytes` / `from_wire_bytes` are compact standard encodings that do
-  not carry full algorithm parameters
+- `to_wire_bytes` / `from_wire_bytes` are compact scheme encodings that do
+  not carry full algorithm parameters; use the documented standard or crate
+  profile for that scheme
 - `to_key_blob` / `from_key_blob` are the crate-defined schema-shaped binary
   encodings; the PEM label or XML root element names the type
 - `to_raw_bytes` / `from_raw_bytes` are used where the standard representation
@@ -761,9 +762,9 @@ PEM and XML wrappers are available on most key types:
 ### Standard key encodings
 
 The crate-defined formats above stay the defaults: `to_key_blob`, `to_pem`
-and `to_xml` keep their exact behaviour. Beside them, every key type with a
-published PKIX encoding has explicitly named methods for it, in DER and in RFC
-7468 PEM, each with a matching `from_*` decoder:
+and `to_xml` keep their exact behaviour. The supported PKIX families below
+also have explicitly named methods for DER and RFC 7468 PEM, each with a
+matching `from_*` decoder:
 
 | Family | Public key | Private key | Domain parameters |
 |---|---|---|---|

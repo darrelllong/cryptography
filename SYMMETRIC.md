@@ -1,277 +1,250 @@
-# SYMMETRIC
+# Symmetric cryptography
 
-The symmetric side follows the same project-wide implementation rule as the
-rest of the crate: pure idiomatic Rust, no C/FFI, and as few dependencies as
-possible. Architecture intrinsics are intentionally avoided in the cipher
-cores; the only intrinsic path in the in-tree library is an aarch64
-`FEAT_SHA3` Keccak-f[1600] fast path, gated on runtime feature detection,
-with the portable scalar Keccak as the always-correct fallback. Where a fast
-table-driven path and a portable software constant-time path pull in
-different directions, the crate keeps both visible rather than hiding the
-tradeoff.
+This guide explains the implemented cipher, mode, hash and generator families,
+the choices visible in the API, and how to interpret their measurements. The
+[manual](MANUAL.md) gives complete application examples; the source-directory
+guides provide detailed [cipher](src/ciphers/README.md),
+[mode](src/modes/README.md), [hash](src/hash/README.md) and
+[generator](src/cprng/README.md) contracts. All sizes are bytes unless marked
+as bits. Benchmark tables at the end retain their recorded build and host.
 
 ## Common Block-Cipher API
 
-Every block cipher implements:
+A block cipher is a keyed permutation on a fixed-width block. It does not
+choose an IV, pad a message, authenticate ciphertext or manage a stream cursor.
+Every block cipher implements this interface:
 
-```rust
-pub trait BlockCipher {
+```text
+trait BlockCipher {
     const BLOCK_LEN: usize;
     fn encrypt(&self, block: &mut [u8]);
     fn decrypt(&self, block: &mut [u8]);
 }
 ```
 
-Most block-cipher types also expose typed `encrypt_block` / `decrypt_block`
-helpers for callers that know the block size at compile time.
+The slice must have exactly `BLOCK_LEN` bytes; other lengths panic. Concrete
+types also offer fixed-array block methods. Key schedules are reusable; their
+owned secret storage is wiped on drop. A borrowed key passed to `new` remains
+owned by the caller. See each constructor's `*_wiping` alternative when the
+caller wants its input array erased after expansion.
 
-The dedicated `Ct` types are the software constant-time variants. They exist
-only where the portable fast implementation would otherwise rely on
-secret-indexed table lookups or similarly awkward software tradeoffs. `SIMON`
-and `SPECK` do not have separate `Ct` types because their shipped round
-functions are already table-free ARX / bitwise designs.
+### Fast and Ct paths have the same wire behavior
 
-## Modes, Hashes, and MACs
+For table-driven families, bare names such as `Aes256` select the software
+throughput path; secret-indexed tables make that path variable-time. The `Ct`
+siblings implement the same permutation with masked operations, circuits or
+fixed table scans. Serpent's `Ct` aliases name its existing bitsliced core.
+SIMON and SPECK have no separate `Ct` types: their specified bitwise/ARX rounds
+already avoid S-box lookups. These distinctions are about the implementation,
+not a different key, ciphertext format or number of rounds.
 
-### Recent Additions
+```rust
+use cryptography::{Aes256, Aes256Ct, BlockCipher};
 
-The following primitives were completed during the most recent round of work.
-The focus was filling in missing hash and mode surface APIs rather than adding
-new block-cipher families.
+let key = [0x42; 32]; // test fixture
+let mut fast = [0x24; 16];
+let mut masked = fast;
+Aes256::new(&key).encrypt(&mut fast);
+Aes256Ct::new(&key).encrypt(&mut masked);
+assert_eq!(fast, masked);
+Aes256Ct::new(&key).decrypt(&mut masked);
+assert_eq!(masked, [0x24; 16]);
+```
 
-- Hashes completed for compatibility: `Md5`, `Sha1`
-- Stream-cipher extended-nonce variant: `XChaCha20`
-- AEAD and misuse-resistant modes:
-  `Eax`, `Ocb`, `Siv`, `AesGcmSiv<C>` (aliases `Aes128GcmSiv`, `Aes256GcmSiv`
-  on the T-table AES and `Aes128GcmSivCt`, `Aes256GcmSivCt` on the
-  constant-time AES), `ChaCha20Poly1305`
-- AES key wrapping surface: `AesKeyWrap`
-
-### Modes
-
-The generic mode layer in `src/modes/` supplies:
-
-- SP 800-38A: `Ecb`, `Cbc`, `Cfb`, `Cfb8`, `Ofb`, `Ctr`
-- SP 800-38B: `Cmac`
-- SP 800-38C: `Ccm`
-- SP 800-38D: `Gcm`, `GcmVt`, `Gmac`, `GmacVt`
-- SP 800-38E: `Xts`
-- SP 800-38F / RFC 3394: `AesKeyWrap` (no-padding AES key wrap)
-- RFC 5297: `Siv`
-- RFC 7253: `Ocb`
-- Bellare-Rogaway-Wagner EAX: `Eax`
-- RFC 8452: `AesGcmSiv<C>` (`Aes128GcmSiv`, `Aes256GcmSiv`, `Aes128GcmSivCt`, `Aes256GcmSivCt`)
-- RFC 8439: `Poly1305`, `ChaCha20Poly1305`
-
-Reference set for the newly added mode paths:
-
-- `Ccm`: NIST SP 800-38C (`pubs/sp800-38c.pdf`)
-- `AesKeyWrap`: RFC 3394 and NIST SP 800-38F
-  (`pubs/rfc3394-aes-key-wrap.pdf`, `pubs/sp800-38f.pdf`)
-- `Siv`: RFC 5297 (`pubs/rfc5297-siv.pdf`)
-- `Ocb`: RFC 7253 (`pubs/rfc7253-ocb.pdf`)
-- `AesGcmSiv<C>`: RFC 8452 (`pubs/rfc8452-aes-gcm-siv.pdf`); POLYVAL constant-time,
-  the AES calls those of `C`
-- GCM test cases 3–18: McGrew & Viega, *The Galois/Counter Mode of Operation
-  (GCM)*, revised 2005-05-31 (`pubs/mcgrew-viega-2005-gcm-revised-spec.pdf`,
-  Internet Archive capture of the NIST-hosted file; Appendix B)
-- `Poly1305` / `ChaCha20Poly1305`: RFC 8439 (`pubs/rfc8439-chacha20-poly1305.pdf`)
-
-These wrappers are generic over any `BlockCipher`, so the same mode code works
-across AES, DES, Camellia, PRESENT, CAST-128, and the other block ciphers.
-
-Operational caveats:
-
-- `ECB` is included for completeness and test coverage, not because it is a
-  good default.
-- `CBC`, `CFB`, `OFB`, and block-cipher `CTR` require correct IV / counter
-  discipline from the caller.
-- `GCM` requires nonce uniqueness and enforces the SP 800-38D per-call payload
-  bound of $(2^{32}-2)$ counter blocks (`68_719_476_704` bytes) to prevent
-  counter wrap. `Gcm`/`Gmac` are the default constant-time GHASH path and
-  `GcmVt`/`GmacVt` are explicit variable-time reference paths whose GHASH
-  is variable-time in both operands (the data and the hash subkey `H`).
-- `XTS` is for storage-style sector encryption, not general message transport.
-  Data units are 1 to 2^20 blocks (`XTS_MAX_DATA_UNIT_BLOCKS`, SP 800-38E §4).
-- `Siv` (RFC 5297) accepts at most 2^36 − 16 bytes per message (32-bit counter
-  addition, §2.5) and 126 associated-data components (§7); `decrypt` returns
-  `false` beyond either bound.
-
-### Hashes and XOFs
-
-Implemented hash families:
-
-- MD5 (`Md5`) for legacy compatibility
-- RIPEMD-160 (`Ripemd160`) for legacy compatibility
-- SHA-1
-- SHA-2: `Sha224`, `Sha256`, `Sha384`, `Sha512`, `Sha512_224`, `Sha512_256`
-- SHA-3: `Sha3_224`, `Sha3_256`, `Sha3_384`, `Sha3_512`
-- XOFs: `Shake128`, `Shake256`
-
-Reference set for the newly added hash paths:
-
-- MD5: RFC 1321 (`pubs/rfc1321-md5.pdf`)
-- RIPEMD-160: Dobbertin/Bosselaers/Preneel, FSE 1996
-  (`pubs/ripemd-160-a-strengthened-version-of-ripemd.pdf`)
-
-SHA-1 / SHA-2 are Merkle-Damgard constructions and therefore inherit the usual
-length-extension caveat when used as raw keyed digests. For keyed integrity:
-
-- use `Hmac<H>`
-- or prefer SHA-3 / SHAKE if sponge semantics are the better fit
-
-### MACs
-
-Implemented message-authentication layers:
-
-- `Hmac<H>` over any in-tree `Digest`
-- `Cmac`
-- `Gmac`
-
-These provide integrity and authenticity, not signatures or non-repudiation.
-
-## CSPRNGs
-
-Implemented generators:
-
-- `CtrDrbgAes256` (`CtrDrbg<Aes256>`, T-table AES, variable-time)
-- `CtrDrbgAes256Ct` (`CtrDrbg<Aes256Ct>`, constant-time AES)
-
-The shipped generator is `CtrDrbg<C>`, which follows SP 800-90A Rev. 1
-CTR_DRBG with AES-256 and keys an encrypt-only schedule once per update; the
-two aliases produce identical output and differ only in whether the DRBG key
-can leak through the cache.
+A generic mode inherits the cipher's timing. `Gcm<Aes256>` combines masked
+GHASH with variable-time AES. The portable library uses software AES; the
+separate `fast/` crates are experiments. The root `arm-sha3` feature accelerates
+Keccak after runtime detection and falls back to the portable permutation.
 
 ## Cipher Families
 
 ### Block Ciphers
 
-Implemented block-cipher families:
+The table names the actual structure that a reader will find in the source.
+Key sizes are encoded key bytes; DES's parity bits do not add key entropy.
 
-- DES / Triple-DES
-- AES
-- CAST-128 / CAST5
-- Camellia
-- Serpent
-- Twofish
-- SEED
-- PRESENT
-- Magma
-- Grasshopper
-- SM4
-- SIMON
-- SPECK
+| Family and source | Key / block bytes | Round structure and implementation distinction |
+|---|---|---|
+| [AES](src/ciphers/aes.rs), FIPS 197 | 16/24/32; block 16 | 10/12/14 substitution-permutation rounds; table path versus Boyar–Peralta Boolean S-box circuit |
+| [DES / Triple-DES](src/ciphers/des.rs), FIPS 46-3 / SP 800-67 | DES 8; TDEA 16/24; block 8 | DES's 16-round Feistel permutation, composed as EDE for TDEA; weak/degenerate-key rejection ignores the parity bits |
+| [CAST-128](src/ciphers/cast128.rs), RFC 2144 | 5–16; block 8 | 12 rounds for keys up to 10 bytes, otherwise 16; fixed S-boxes with key-dependent masking/rotation subkeys; Ct scans tables |
+| [Camellia](src/ciphers/camellia.rs), RFC 3713 | 16/24/32; block 16 | Feistel rounds with FL/FLINV layers inserted between groups of rounds; 18 rounds for 128-bit keys, 24 for longer keys |
+| [Serpent](src/ciphers/serpent.rs) | 16/24/32; block 16 | 32 bitsliced substitution/linear rounds; plain and Ct names share one core |
+| [Twofish](src/ciphers/twofish.rs) | 16/24/32; block 16 | 16 Feistel rounds with whitening, q permutations, keyed S-box composition and MDS/RS arithmetic; Ct uses fixed table scans |
+| [SEED](src/ciphers/seed.rs), RFC 4269 | 16; block 16 | 16-round Feistel construction; G transforms and subkey schedule remain explicit |
+| [PRESENT](src/ciphers/present.rs) | 10/16; block 8 | 31 rounds of 4-bit substitution and bit permutation, followed by final key addition |
+| [Magma](src/ciphers/magma.rs), RFC 8891 | 32; block 8 | 32-round Feistel structure; nibble substitution and rotate after key addition |
+| [Grasshopper](src/ciphers/grasshopper.rs), RFC 7801 | 32; block 16 | Key addition/substitution and a byte-field linear transform; ten round keys, with final key addition |
+| [SM4](src/ciphers/sm4.rs) | 16; block 16 | 32 rounds using `T = L(tau(x))`; key scheduling uses its distinct linear map |
+| [SIMON](src/ciphers/simon.rs) | Ten parameter sets; blocks 4–16 | Feistel rounds with AND, XOR and rotations; word width, key words and round count follow the named variant |
+| [SPECK](src/ciphers/speck.rs) | Ten parameter sets; blocks 4–16 | Addition/rotation/XOR rounds; word width and round count follow the named variant |
 
-Design philosophy by family:
+DES, MD5 and other historical primitives are retained for compatibility,
+reproduction and comparison. The library inventory is not a recommendation to
+substitute one family for another in a protocol. Small-block ciphers also have
+different per-key data-volume limits from 128-bit block ciphers; accepting a
+mode trait does not remove those limits.
 
-- `DES / Triple-DES`: the classic U.S. IBM / NIST line. It is a Feistel design
-  from the hardware-centric 1970s, so the tiny S-boxes and heavy bit
-  permutations reflect gate-count and wiring concerns more than modern software
-  taste. The implementation preserves the traditional fast table-driven shape
-  because the whole point of DES in software is how far that old design can be
-  pushed, while `DesCt` and `TripleDesCt` make the constant-time tradeoff
-  explicit instead of pretending the two goals coincide.
-- `AES`: the U.S. federal standard selected by NIST, but designed in Belgium
-  as Rijndael. Its SP-network structure is a software/hardware compromise: fast
-  table-driven software on one hand, compact byte-oriented hardware on the
-  other. The crate keeps both views visible: the fast path for ordinary
-  software benchmarking, and a separate Boyar-Peralta-style `Ct` path so the
-  constant-time cost is concrete.
-- `CAST-128 / CAST5`: a Canadian design from Carlisle Adams and Stafford
-  Tavares. It is a round-function-heavy Feistel cipher built around large keyed
-  S-boxes, sitting between DES-era Feistel design and the later AES finalists.
-  The implementation keeps the keyed-round shape obvious rather than hiding it
-  behind abstractions.
-- `Camellia`: a Japanese design (NTT and Mitsubishi) from the AES era. It
-  deliberately blends an SP-network core with Feistel-style `FL` / `FLINV`
-  layers, reflecting a design culture that wanted AES-class performance without
-  abandoning older structural ideas. The writeup and code keep that hybrid
-  structure visible because that split personality is the whole design.
-- `Serpent`: a European AES finalist (Anderson, Biham, Knudsen) built as the
-  conservative answer to AES selection. Its philosophy is “simple boolean
-  layers, many rounds, wide security margin,” so the implementation keeps the
-  bitslice round structure explicit rather than chasing table speed tricks.
-- `Twofish`: the U.S. AES-finalist line from Schneier and collaborators. Its
-  design mixes key-dependent S-boxes, an MDS layer, and whitening, reflecting a
-  software-first philosophy that squeezes complexity into precomputation and
-  linear algebra instead of just adding rounds. The code keeps the `q`
-  permutations, RS/MDS layers, and keyed `h()` transform visible because
-  Twofish’s design is about the interaction of those components, not just the
-  Feistel shell around them.
-- `SEED`: the Korean national standard. It is a Feistel cipher that leans on
-  large 8-bit S-boxes and a compact algebraic round mix, closer in feel to the
-  1990s national-standard school than to the later ARX stream ciphers. The
-  implementation favors readability of the round algebra and the key schedule
-  over trying to disguise it as “just another AES-like block cipher.”
-- `PRESENT`: a lightweight European academic design aimed at tiny hardware. Its
-  philosophy is minimum area and simple logic, so the code keeps the 4-bit
-  S-box / bit permutation structure direct and simple.
-- `Magma`: the older Russian standard line (GOST 28147-89). It is a 32-round
-  Feistel design with 4-bit substitution and a single rotate, intentionally
-  small and regular in the style of older Soviet/Russian block-cipher design.
-  The implementation keeps the nibble structure obvious and treats the `Ct`
-  path as a software side-channel concession rather than a redesign.
-- `Grasshopper`: the newer Russian standard (Kuznyechik / GOST R 34.12-2015).
-  It is a byte-oriented SP-network whose identity is its linear $L$ transform
-  over $GF(2^8)$. Compared to `Magma`, it reflects a much more modern
-  byte-oriented design style. The code emphasizes that linear layer because it
-  is the part that makes Grasshopper look and cost different from AES.
-- `SM4`: the Chinese national standard. Its round function is a compact
-  “S-box then linear diffusion” transform, a pragmatic software/hardware middle
-  ground that looks closer to the East Asian national-standard family than to
-  the Bernstein ARX line. The implementation keeps the
-  $T = L(\tau(\cdot))$
-  structure front and center because that is the design’s defining rhythm.
-- `SIMON`: the U.S. NSA minimalist bitwise line. Its philosophy is “only the
-  operations hardware and software both like”: rotates, AND, XOR. That is why
-  there is no separate `Ct` split; the native round function is already close
-  to the ideal constant-time software shape.
-- `SPECK`: the U.S. NSA ARX counterpart to `SIMON`. Its design philosophy is
-  software-first simplicity: add, rotate, XOR, and nothing else. The
-  implementation therefore focuses on exactness and endianness rather than
-  alternate `Ct` variants.
+The shared byte-field helpers retain each algorithm's reduction polynomial.
+AES uses `0x1b`, Grasshopper `0xc3`; byte widths alone do not make their field
+multiplications interchangeable. See [ANALYSIS.md](ANALYSIS.md#small-binary-fields-share-the-operation-retain-its-parameters)
+for the shared/helper boundary and the difference between compile-time tables
+and runtime masked arithmetic.
 
 ### Stream Ciphers
 
-Implemented stream-cipher families:
+A stream cipher evolves a keyed state and XORs generated bytes into data.
+`StreamCipher::fill` also **XORs**: it is not the overwriting `Csprng::fill_bytes`
+interface. Partial keystream blocks survive byte-call boundaries, so processing
+one buffer or arbitrary chunks gives the same ciphertext.
 
-- Rabbit
-- Salsa20
-- ChaCha20
-- XChaCha20
-- SNOW 3G
-- ZUC-128
+| Family | Key / nonce bytes | Implementation and position contract |
+|---|---|---|
+| [ChaCha20](src/ciphers/chacha20.rs), RFC 8439 | 32 / 12 | 20 ARX rounds, 64-byte blocks, bounded 32-bit block counter |
+| [XChaCha20](src/ciphers/chacha20.rs) | 32 / 24 | HChaCha20 subkey derivation followed by the ChaCha20 stream; same counter bound |
+| [Salsa20](src/ciphers/salsa20.rs) | 16 or 32 / 8 | 20 ARX rounds with Salsa's state layout and a 64-bit block counter |
+| [Rabbit](src/ciphers/rabbit.rs), RFC 4503 | 16 / 8 | Coupled counters and nonlinear g functions; explicit no-IV construction is also available |
+| [SNOW 3G](src/ciphers/snow3g.rs) | 16 / 16 | LFSR/FSM state and byte substitutions; table and Ct variants share byte buffering |
+| [ZUC-128](src/ciphers/zuc.rs) | 16 / 16 | 31-bit LFSR words, bit reorganization and nonlinear filter; table and Ct variants |
 
-Design philosophy by family:
+```rust
+use cryptography::XChaCha20;
 
-- `Rabbit`: an eSTREAM-era software stream cipher built around eight coupled
-  counters and a nonlinear integer `g`-function rather than a pure ARX quarter
-  round. Its design philosophy is software throughput with a more structured
-  internal state than the Bernstein line, and the implementation keeps that
-  counter/state split explicit because that is what makes Rabbit distinct.
-- `Salsa20`: the U.S. Bernstein line, built around a fast ARX core. The
-  quarter-round structure is intentionally simple and pipeline-friendly, so the
-  implementation keeps the core word-mixing visible.
-- `ChaCha20`: also Bernstein’s work, and explicitly a refinement of Salsa20
-  rather than a different design family. It pushes for better diffusion per
-  round while keeping the same ARX spirit. The code keeps the quarter-round and
-  state layout explicit because ChaCha’s design is evolutionary.
-- `XChaCha20`: not a new core cipher, but a longer-nonce construction around
-  ChaCha20. Its design philosophy is operational robustness: keep ChaCha20’s
-  fast core, but fix nonce-management pain by stretching a 24-byte nonce into a
-  subkey plus ordinary ChaCha20 state.
-- `SNOW 3G`: the 3GPP telecom stream-cipher core used underneath UEA2/UIA2.
-  Like ZUC, it is state-machine-centric rather than ARX-centric: a 16-word
-  LFSR feeds a three-register FSM and two byte-oriented S-box layers. The
-  crate keeps both the fast table-driven path and a separate `Ct` path because
-  the secret-indexed nonlinear steps are exactly where the software side-
-  channel tradeoff lives.
-- `ZUC-128`: the Chinese mobile-stream-cipher line (standardized through the
-  3GPP / LTE world). It is very different from the ARX family: a word-structured
-  LFSR plus a nonlinear filter and S-box layer, reflecting a telecom-stream-
-  cipher tradition rather than the Bernstein ARX line. The implementation leaves
-  that contrast obvious, because the cost profile comes from that architectural
-  choice.
+let key = [0x42; 32];
+let nonce = [0x24; 24];
+let mut a = [0xa5; 145];
+let mut b = a;
+XChaCha20::new(&key, &nonce).fill(&mut a);
+let mut stream = XChaCha20::new(&key, &nonce);
+stream.fill(&mut b[..5]);
+stream.fill(&mut b[5..67]);
+stream.fill(&mut b[67..]);
+assert_eq!(a, b);
+```
+
+Recreating a stream with the same key/nonce repeats its output. ChaCha20 and
+XChaCha20 panic when a request exceeds `keystream_remaining`; their counter
+cannot silently wrap. Repositioning with `set_counter` clears the buffer but
+can repeat an already-used range. The explicit SNOW/ZUC word API discards
+pending bytes before producing another word. These are position controls, not
+nonce allocation or authentication mechanisms. Telecom bearer/direction framing
+is not supplied by the raw SNOW/ZUC constructors.
+
+## Modes, Hashes, and MACs
+
+### Modes
+
+| Purpose | Types | Shape restrictions |
+|---|---|---|
+| Unauthenticated block/feedback modes | `Ecb`, `Cbc`, `Cfb`, `Cfb8`, `Ofb`, `Ctr` | ECB/CBC/full-block CFB require whole blocks; other byte modes allow a tail; IV/counter is one cipher block |
+| Block-cipher authentication | `Cmac`, `Gmac`, `GmacVt` | CMAC supports 8/16-byte blocks; GMAC requires 16; only full tags are accepted |
+| Authenticated encryption | `Ccm`, `Gcm`, `GcmVt`, `Eax`, `Ocb`, `Siv` | This implementation requires 16-byte cipher blocks; each construction has its own nonce/tag limits |
+| AES-GCM-SIV | `Aes128GcmSiv`, `Aes256GcmSiv`, and their Ct aliases | Sealed AES-128/256 implementations, 12-byte nonce, 16-byte tag |
+| ChaCha20-Poly1305 | `ChaCha20Poly1305` | 32-byte key, 12-byte nonce, 16-byte tag |
+| Storage data units | `Xts` | Two independent 16-byte-block cipher keys; at least one block, up to 2^20 blocks; **no authentication** |
+| Key wrapping | `AesKeyWrap` | RFC 3394; plaintext at least 16 bytes and multiple of 8; no padded RFC 5649 form |
+
+The [complete shape table](src/modes/README.md#compatibility-and-input-shapes)
+records nonce ranges, tag choices and payload bounds. For example, CCM's nonce
+length determines its length-field width and therefore its maximum message.
+OCB's tag length is part of the algorithm parameterization, not truncation of a
+16-byte OCB result. SIV takes separate MAC/CTR keys and bounds its S2V associated
+data vector. These differences are part of a protocol's wire profile.
+
+For GCM, the maximum payload is `(2^32 - 2) * 16` bytes. Encryption asserts
+this bound; decryption returns `false` with the ciphertext unchanged. A bad tag
+also preserves the ciphertext. Invalid API preconditions can still panic,
+including an empty GCM nonce or an incompatible cipher block size. A parser
+must validate those shapes before calling. Do not expose plaintext before the
+returned authentication result succeeds.
+
+```rust
+use cryptography::{Aes128Ct, Gcm};
+
+let aead = Gcm::new(Aes128Ct::new(&[0x42; 16]));
+let nonce = [0x24; 12]; // fixture; unique under the key in a protocol
+let mut data = b"record body".to_vec();
+let tag = aead.encrypt(&nonce, b"version and header", &mut data);
+let ciphertext = data.clone();
+assert!(!aead.decrypt(&nonce, b"different header", &mut data, &tag));
+assert_eq!(data, ciphertext);
+assert!(aead.decrypt(&nonce, b"version and header", &mut data, &tag));
+assert_eq!(data, b"record body");
+```
+
+CTR/OFB wrappers restart from each supplied counter/IV; they do not retain
+stream position between calls. Reusing the starting counter for successive
+chunks repeats keystream. CBC needs an unpredictable IV; none of these basic
+modes supplies authenticity. SIV and GCM-SIV have specified nonce-misuse
+resistance, but still reveal repeated-message relationships and do not prevent
+replay. The [bounded record example](MANUAL.md#worked-example-a-bounded-authenticated-record)
+shows framing and rejection, while leaving nonce allocation to the caller.
+
+### Hashes and XOFs
+
+Fixed-output hashes include MD5, RIPEMD-160, SHA-1, SHA-224/256/384/512,
+SHA-512/224, SHA-512/256, and SHA3-224/256/384/512. Their `Digest` interface
+supports arbitrary update chunking, consuming finalization, and a reset that
+wipes the previous state. The [hash table](src/hash/README.md) lists exact
+output and block/rate sizes. SHA-512/256 is a specified IV/algorithm variant,
+not simply the first 32 bytes of ordinary SHA-512.
+
+SHAKE128/256 implement `Xof`: absorb with `update`, then read as much output as
+needed with `squeeze`. The first squeeze ends absorption, even if its output is
+empty; updating afterward panics. Further squeezes continue the same stream.
+A shorter SHAKE output is a prefix of a longer one for the same input.
+
+### MACs and key derivation
+
+`Hmac<H>` is the keyed authentication construction for fixed-output hashes.
+`verify` requires a full-length tag; it does not accept an arbitrary truncated
+prefix. Raw prefix hashing is not a substitute. SHA-3's resistance to the
+Merkle–Damgård length-extension attack does not itself define a MAC protocol.
+CMAC/GMAC live in the mode layer; Poly1305 is a one-time authenticator whose
+one-time key must not be reused.
+
+`Hkdf<H>` separates extract from expand. Importing a PRK requires exactly one
+hash output's bytes here. Expansion refuses beyond 255 hash-output blocks and
+leaves the output unchanged on that refusal. Each expansion starts from block
+one; distinct key roles need distinct agreed `info` labels.
+
+```rust
+use cryptography::{Hmac, Hkdf, Sha256};
+
+let hkdf = Hkdf::<Sha256>::extract(Some(b"example salt"), &[0x42; 32]);
+let mut key = [0u8; 32];
+assert!(hkdf.expand(b"example/v1/authentication", &mut key));
+let tag = Hmac::<Sha256>::compute(&key, b"record");
+assert!(Hmac::<Sha256>::verify(&key, b"record", &tag));
+assert!(!Hmac::<Sha256>::verify(&key, b"changed", &tag));
+assert!(!Hmac::<Sha256>::verify(&key, b"record", &tag[..16]));
+```
+
+## CSPRNGs
+
+All generators are deterministic and require external secret seed material.
+They do not obtain OS entropy, validate its entropy content, or automatically
+heal state compromise. The entropy repository supplies OS and lifecycle policy.
+
+| Mechanism | Public type | Seeding and state contract |
+|---|---|---|
+| SP 800-90A CTR_DRBG, no DF | `CtrDrbgAes256`, `CtrDrbgAes256Ct` | 48-byte conditioned seed; AES-256 encrypt-only schedule; table/Ct aliases agree byte for byte |
+| SP 800-90A Hash_DRBG | `HashDrbg` | SHA-256, 440-bit state; at least 32 entropy bytes plus 16 nonce bytes at instantiate |
+| SP 800-90A HMAC_DRBG | `HmacDrbg` | HMAC-SHA-256; same minimum seed/nonce lengths |
+| ChaCha20 fast key erasure | `FastKeyErasure` | 32-byte key; each 512-byte refill reserves 32 bytes as next key and erases output as it is served |
+
+A direct SP 800-90A Generate request is at most 65,536 bytes; reseeding is required
+past 2^48 requests. CTR_DRBG uses assertions for these violations; HashDrbg and
+HmacDrbg return `DrbgError`. The `Csprng::fill_bytes` adapters split large
+buffers into requests and cannot return reseed errors. Generate-call boundaries
+change output because each request updates state. FastKeyErasure instead
+preserves stream continuity across arbitrary request splitting. None of these
+`fill_bytes` methods XORs; they overwrite the destination.
+
+See the [generator guide](src/cprng/README.md) for refusal examples, entropy versus
+length checks, compromise boundaries, and the exact meaning of reseeding.
+HKDF is the separate interface for deriving labeled keys from existing key
+material. Expanding a password through a DRBG does not make it a strong seed.
 
 ## Symmetric Performance
 
@@ -594,5 +567,6 @@ x86 go-fast throughput Kiviat diagram (radar chart, two curves; per-axis normali
 
 ## References
 
-The primary standards and papers are stored in `pubs/`. The BibTeX index is in
-[README.md](README.md).
+The [bibliography](BIBLIOGRAPHY.md) contains the BibTeX entries and the complete
+local source inventory. [SPECIFICATIONS.md](SPECIFICATIONS.md) connects each
+implemented construction to its specification and known-answer tests.

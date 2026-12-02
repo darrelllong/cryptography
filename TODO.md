@@ -1,158 +1,101 @@
-# TODO
+# Work queue
 
-The work queue. The outside review's findings are in `AUDIT.md` and its
-proposals in `SUGGESTIONS.md`; this file lists only what is still to be done.
-Items are marked **owner** when only the repository owner can do them.
+Open work for the 0.8.2 tree. Completed changes belong in
+[CHANGELOG.md](CHANGELOG.md); September's findings remain in
+[AUDIT.md](AUDIT.md) with a resolution index. An item is complete when its
+acceptance evidence is recorded, not merely when code or a Markdown paragraph
+exists. Publication and destructive history decisions require the repository
+owner's explicit direction; they are not part of the ordinary test workflow.
 
-## Publication and history
+## Current documentation and measurement work
 
-1. **Published releases carry the pre-audit code (owner).** The crates.io API
-   on 2026-09-16 lists 0.5.0, 0.6.0, 0.6.1 and 0.6.2, none yanked; docs.rs
-   serves the same sources. Yank them, and request deletion where crates.io
-   policy allows it.
-2. **The history rewrite is not published (owner).** `main` on GitHub and
-   sequoia continues the original history (the review and later commits sit
-   on `342989a`), and the tags `v0.5.0`–`v0.6.2` are the original commits.
-   The rewritten history prepared on 2026-09-11 (scratch clone at `da4432b`;
-   the commands are in the owner's local notes) predates every commit since
-   `342989a`, which must be replayed onto it before a force-push.
-3. **A fresh clone does not build on its own (owner, with rump).** The
-   manifest takes `rust-mp = { version = "0.3.0", path = "../rump" }`, and
-   crates.io's newest `rust-mp` is 0.2.0, which lacks the APIs this crate
-   uses (little-endian encoders, `mod_neg`, the FIPS 186-4 Lucas test). Until
-   0.3 is published, building needs a checkout of
-   [rump](https://github.com/darrelllong/rump) beside this one, as CI does;
-   this crate cannot be published either. Once it is, depend on the registry
-   version and keep the sibling path as a local override, and update the
-   manifest gate in `src/scrub.rs` that requires the path.
+| Work | Why it remains open | Acceptance evidence |
+|---|---|---|
+| Cross-review the rewritten guides | API examples and accurate constraints must agree across the README, manual, family guides and source documentation | Independent source review, all guide doctests, local links/source inventory, and correction of reported discrepancies |
+| Integrate the December benchmark sweep | New measurements must replace the appropriate columns without silently mixing compiler, source or averaging conventions | Per-host source/build identity, raw case results, merge commands, regenerated figures and recomputed prose ratios; retain older runs as dated records |
+| Refresh experimental hardware comparisons when making new claims | Some `fast/` tables use an older GHASH comparator and older Pilot averaging conventions | Fresh parity checks and matched baselines on the named hardware; a primitive microbenchmark is not a whole-application speedup |
 
-## Documentation that is known stale
+The existing tables state their measurement dates. Do not call a table current
+because its document was edited today. Use [BENCHMARKING.md](BENCHMARKING.md)
+for the evidence needed to publish a replacement.
 
-4. **Performance tables (done, with one gap).** `SYMMETRIC.md`,
-   `ASYMMETRIC.md` and `POSTQUANTUM.md` carry the 2026-09-17 sweep: four
-   columns — Intel i5-8259U (`dmz`), Apple M1 (`tolkien`), Cortex-X925
-   (`baase`) and Cortex-A76 (`darby`) — merged, with every radar redrawn and
-   every ratio in the surrounding prose recomputed. The staleness notes are
-   gone where the numbers are now current, and narrowed where they are not:
-   `SYMMETRIC.md`'s go-fast comparison sections remain older single-host
-   snapshots whose GHASH baseline is the comparator the SP 800-38D multiply
-   replaced.
+## Timing and secret-state evidence
 
-   The gap is the x86-64 column: it is a mobile part, because both EPYC hosts
-   carried other users' work throughout. `twilight`'s attempt was discarded
-   when another user's job took it to load 118 partway through. An EPYC column
-   would be worth adding when one of those machines is genuinely free.
+### Repeat complete-operation experiments across builds and hosts
 
-   The three sweep scripts took exactly three platforms until this round;
-   they take any number now, which is what let a fourth host in.
+The [timing results](scripts/ct_timing/RESULTS.md) include input-dependent signals,
+process-placement artifacts and attempted countermeasures. Build repeated
+process runs into the harness and retain their distributions, controls, host
+conditions and binary identities. Reproduce the recorded X25519 input-class
+behavior before attributing it to a particular instruction or adopting a fix.
+A candidate must preserve RFC 7748 behavior for every accepted input, including
+twist points, and must be measured on the complete operation.
 
-## Security contracts and evidence
+The [assembly checker](scripts/ct_codegen.sh) follows selected claims and callees
+on three target architectures; its branch budgets are change detectors, not
+proofs about all execution paths or all compilers. Extend coverage only with
+an explicit public/secret-input model and review of memory indices as well as
+branch conditions. Do not describe a passing script as universal timing
+qualification.
 
-5. **A message-encryption API.** RFC 9180 HPKE over
-   `DHKEM(X25519, HKDF-SHA256)` is implemented in `src/public_key/hpke.rs`,
-   in all four modes and with three AEADs, and checked against the whole of
-   the RFC's Appendix A.1 and A.2 along with the refusals a composition owes:
-   a changed encapsulation, info string, associated data or ciphertext, a
-   low-order encapsulation, and the wrong key on either side. What is not
-   here is the rest of §7: the P-256 and P-521 KEMs, HKDF-SHA384 and
-   HKDF-SHA512, and the export-only AEAD.
-6. **Timing qualification beyond the primitives.** `scripts/ct_codegen.sh`
-   classifies every conditional branch in the machine code of each claim the
-   crate makes: the tag comparison, every `Ct` block cipher, the ChaCha20
-   keystream, the Poly1305 MAC, the X25519 and X448 ladders, a complete
-   X25519 key agreement, a complete ChaCha20-Poly1305 open, the three
-   constant-time KEM decapsulations (ML-KEM, NTRU round 3 and HQC) and UOV
-   signing. On aarch64-apple-darwin, aarch64-unknown-linux-gnu and
-   x86_64-unknown-linux-gnu every branch is a loop the source bounds, a guard
-   that ends in a panic or the allocator, a comparison of a public length,
-   round count, encoding width or path selector, or one of the retries the
-   specifications make on key-derived values (UOV's singular systems, HQC's
-   SampleSupport1 rejections); the claims table in the script says what each
-   reading found, `scripts/ct_budgets/` holds the counts, and CI fails the
-   build when a claim gains a branch nobody has read. `scripts/ct_timing` adds
-   the measured half: the dudect experiment with both a positive and a
-   negative control, over pairs of fixed inputs, whose runs are in its
-   `RESULTS.md`.
+HQC's arithmetic, decoding and selection use masked operations, but private
+vector regeneration uses key-dependent rejection sampling. **Complete HQC
+decapsulation is variable-time in the key.** UOV singular-system retries and
+ML-DSA rejection loops also retain their specified behavior. Any proposed
+sampler change needs conformance evidence and a justified distribution, not
+only a lower branch count. The current scope is in
+[README.md](README.md#timing-and-secret-handling).
 
-   What the measurement found, and what is still open: on an Apple M4 Pro the
-   ladder separates scalars by how often its conditional swap fires, for
-   ordinary keys as well as degenerate ones (alternating bits against long
-   runs, `|t|` 11 to 13), while an idle x86-64 host separates nothing and a
-   Cortex-A76 separates only a low-order peer point. One countermeasure was
-   tried and not kept: `RESULTS.md` records that it halved the statistic at an
-   11% cost without removing it.
+### Continue targeted fuzz campaigns
 
-   Ed25519 signing, which the same instrument then caught publishing its
-   nonce at `|t|` of 7 to 244, is rewritten on a fixed-width field with a
-   masked-read comb: constant time by construction, read by
-   `scripts/ct_codegen.sh` on all three targets, and at the noise floor on
-   every host in the runs that survive the instrument's own artifacts.
-   `RESULTS.md` records four of those artifacts now, and its repeats show the
-   Intel host reading 0.9 in one process and 60 in the next on the same
-   binary, which is placement rather than a path. The instrument gained a
-   negative control of the operations' own weight for that reason; what it
-   still lacks is repeats built in, so that a flag is a distribution rather
-   than one process's luck.
+The [fuzz package](fuzz/) contains parser, AEAD, key-consistency and counter
+state targets. The [campaign records](fuzz/campaigns/) identify what has actually
+run; compiling a new target is not a campaign. Select the current target list,
+record revisions/features/corpus/duration, and include targets added since the
+last full run. Replay [saved regressions](scripts/fuzz_regressions.sh) before
+and after a campaign. Preserve a refused AEAD call's original buffer and test
+counter exhaustion with direct boundary tests, since a fuzzer cannot practically
+allocate every maximum-length case.
 
-   Scalar blinding for X25519, the candidate that would make
-   the swap pattern differ per call rather than per key, is priced in
-   `RESULTS.md` and not taken: the modulus that leaves every input unchanged —
-   including the twist points RFC 7748 accepts — is `lcm(8l, 4l') = 8ll'` at
-   508 bits, so the ladder would take 2.24 times as long, and the cheaper
-   1.25-fold blinding by the curve order alone changes the result for twist
-   inputs and is therefore not X25519. What is left is the whole battery on
-   the remaining supported targets; four hosts are in `RESULTS.md`.
-7. **Targeted fuzzing.** The 49 targets cover the parsers, the AEAD failure
-   path — including, since this campaign, that a refused decryption leaves the
-   caller's buffer as it found it — and every public-key surface;
-   `scripts/fuzz_regressions.sh` replays the inputs behind repaired defects,
-   and counter exhaustion is checked by tests, which can reach lengths a
-   fuzzer cannot. Explicit domain parameters are now their own target,
-   `fuzz_explicit_curve`, which perturbs one field of a named curve at a time
-   so the deep checks are reached, and key-pair consistency is
-   `fuzz_key_pair`, which crosses two generated pairs in five schemes and
-   splices an ML-KEM decapsulation key so only FIPS 203's pair-wise test can
-   refuse it. Counter reuse across calls is `fuzz_counter_reuse`, which
-   requires a chunked encryption to equal a single call, an advanced counter
-   to equal a later start, and the remaining-keystream count to fall by what
-   was taken. Campaign
-   records, with corpus, duration, features and revisions, are in
-   `fuzz/campaigns/`; the 2026-09-17 campaign ran all 45 targets then defined
-   for four hours each at 69d9fa6 with no crash and no regression input
-   broken. The four targets written after it — HPKE, explicit curve
-   parameters, key-pair consistency and counter reuse — have had an hour each
-   on a busy machine with no crash, recorded in
-   `fuzz/campaigns/2026-09-17-new-targets.txt`; they belong in the next full
-   campaign on quiet hosts.
+## Scheme coverage and documentary gaps
 
-8. **Named constants across the tree.** Every block cipher, stream cipher,
-   hash, the DRBGs, the modes, the curve modules, HMAC, HKDF, RFC 6979,
-   ML-KEM, ML-DSA, NTRU and the prime policy now name their widths, round
-   counts, table sizes and bounds, and derive the ones that follow from
-   another (AES's expanded key from `Nb(Nr + 1)`, SHA-3's rate from its
-   capacity, Camellia's rounds from its six-round stages). What remains are
-   byte offsets inside a word or a block, such as AES's four-byte column
-   boundaries, where the literal reads better than a name.
-9. **A specification-to-test map.** `SPECIFICATIONS.md` carries it: per
-   algorithm, the document and section it is written from, where its known
-   answers come from, and the tests that refuse malformed input, with
-   conformance, interoperability and refusal kept apart, each public-key row
-   naming the operations its known answers cover, and a table under it naming
-   the test behind each of those operations — 106 of them, each checked to
-   exist. Building that table found three rows claiming more than the tree
-   holds, which are corrected, and one operation with no test, which now has
-   one.
+| Work or decision | Current boundary | Acceptance criteria |
+|---|---|---|
+| Additional HPKE suites | RFC 9180 X25519/HKDF-SHA256 with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305; all four modes exist | Implement any new KEM/KDF or export-only suite from its specified profile, with independent vectors and malformed-input/context/sequence tests |
+| RSA PKCS #1 v1.5 policy | OAEP and PSS are implemented; v1.5 encryption/signatures are absent | Decide whether interoperability requires verification only, more, or an explicit omission; do not document unsupported padding as present |
+| Dense NTRUEncrypt parameter provenance | The source separates published fields, interoperability-derived values and a mathematically derived precomputation rule | Obtain and identify the relevant complete normative tables if claiming those profiles; compare every field and retain contradictions rather than hiding them behind passing KATs |
+| Further shared-code changes | Shared binary-field, buffering, encoding and RNG mechanics exist; specialized layouts remain intentional | Apply [the refactor review criteria](ANALYSIS.md#reviewing-the-next-consolidation), including independent oracles, emitted-code review and downstream feature graphs |
 
-10. **RSA PKCS #1 v1.5 is not implemented (owner's call).** `SPECIFICATIONS.md`
-   claimed it until the map above was built; the crate has RSAES-OAEP and
-   RSASSA-PSS and nothing for §7.2 or §8.2. Verifying v1.5 signatures is what
-   interoperating with older systems asks for, and the padding's decryption
-   side is the one Bleichenbacher broke. Whether to add verification only, add
-   both behind a name that says what they are, or state the omission as
-   policy, is a decision rather than an oversight to fix.
+The [NTRUEncrypt source notes](src/public_key/ntru_ees_core.rs) already derive
+`minCallsR`/`minCallsMask` for the implemented dense profile and test output
+independence from precomputation. That work is complete; the remaining gap is
+normative provenance for the fields the notes explicitly identify. Similarly,
+HashDrbg, HmacDrbg and FastKeyErasure now belong to cryptography, so moving their
+cores out of entropy is no longer an open task.
 
-## Statistical residuals to decide on
+## Statistical report calibration
 
-11. **Calibration covers one stream length.** The gap test's pooling depth
-   depends on the stream length, so a battery run at any other `--bytes` needs
-   its own calibration campaign.
+The R report's gap-test pooling depends on stream length. A campaign using a
+new `--bytes` value needs calibration at that length, recorded alongside its
+null-generator samples and decision rule. Preserve the distinction between a
+valid p-value, a failed statistical test and an invalid/incomplete run. The
+script self-test checks those rules; it does not calibrate a new sample length
+or prove cryptographic security. See [R-REPORT.md](R-REPORT.md) for the dated
+experiment and [VALIDATION.md](VALIDATION.md) for the producer self-test.
+
+## Publication and history decisions
+
+The manifest currently requires `rust-mp` **0.4.0** through `../rump`. A source
+checkout therefore needs the sibling checkout described in [README.md](README.md#building).
+Before publishing a package, verify the registry availability and compatibility
+of the exact dependency version, run package validation, and review the path
+requirement enforced by `src/scrub.rs`. Do not infer today's registry state from
+September's recorded queries. Keep a reproducible source-build path even if a
+registry-only consumption path is added.
+
+The September notes also proposed handling pre-audit published packages and a
+prepared history rewrite. Those are separate owner decisions: first inventory
+today's releases, tags, remotes and downstream references; identify which history
+and later fixes would be retained; then obtain explicit direction for any yank,
+delete or force-push. No history rewrite or publication is implied by the
+ordinary 0.8.2 integration or by this work queue.
