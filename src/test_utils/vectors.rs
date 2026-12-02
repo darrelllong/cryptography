@@ -109,3 +109,48 @@ pub(crate) fn parse_vector_map(contents: &str) -> HashMap<&str, &str> {
     }
     fields
 }
+
+/// One record of a known-answer file that groups its records by parameter
+/// set: the set it was made under, its number within that set, and its other
+/// fields by key.
+pub(crate) struct KatRecord<'a, P> {
+    pub(crate) params: P,
+    pub(crate) count: usize,
+    pub(crate) fields: HashMap<&'a str, &'a str>,
+}
+
+/// The records of a `KEY=VALUE` file in which a `set` line opens each
+/// parameter set and a `count` line each record under it. `set_named` gives
+/// the parameter set a file's name for it stands for.
+///
+/// # Panics
+///
+/// Panics on a malformed line, a `count` before any `set`, a `count` that is
+/// not a number, and a field before any `count`.
+pub(crate) fn kat_records<'a, P: Copy>(
+    contents: &'a str,
+    set_named: impl Fn(&str) -> P,
+) -> Vec<KatRecord<'a, P>> {
+    let mut records: Vec<KatRecord<'a, P>> = Vec::new();
+    let mut params = None;
+    for (key, value) in vector_fields(contents) {
+        match key {
+            "set" => params = Some(set_named(value)),
+            "count" => records.push(KatRecord {
+                params: params.expect("a set line precedes the first count"),
+                count: value
+                    .parse()
+                    .unwrap_or_else(|_| panic!("count {value:?} is not a number")),
+                fields: HashMap::new(),
+            }),
+            _ => {
+                records
+                    .last_mut()
+                    .expect("a count line precedes the first field")
+                    .fields
+                    .insert(key, value);
+            }
+        }
+    }
+    records
+}

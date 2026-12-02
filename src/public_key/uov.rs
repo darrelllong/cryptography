@@ -1405,7 +1405,7 @@ impl Uov {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{decode_hex, decode_hex_array, vector_fields, Xorshift64Star};
+    use crate::test_utils::{decode_hex, decode_hex_array, Xorshift64Star};
     use crate::{CtrDrbgAes256, Sha256};
 
     const VARIANTS: [UovVariant; 3] = [UovVariant::Classic, UovVariant::Pkc, UovVariant::PkcSkc];
@@ -1712,41 +1712,26 @@ mod tests {
     // (scripts/gen_uov_ref_vectors.sh). Each record's seed starts the KAT
     // DRBG, from which key generation draws seed_sk and signing the salt.
 
-    struct KatRecord {
-        params: UovParameterSet,
-        count: usize,
-        fields: std::collections::HashMap<&'static str, &'static str>,
+    type KatRecord = crate::test_utils::KatRecord<'static, UovParameterSet>;
+
+    /// The parameter set the vector file calls `name`: the specification's
+    /// name for it, such as `uov-Ip`, which is the variant's name with a
+    /// hyphen in it.
+    fn set_named(name: &str) -> UovParameterSet {
+        UovParameterSet::ALL
+            .into_iter()
+            .find(|p| format!("{p:?}").to_lowercase() == name.replace('-', "").to_lowercase())
+            .unwrap_or_else(|| panic!("unknown set {name}"))
     }
 
     fn kat_records() -> Vec<KatRecord> {
-        let mut records: Vec<KatRecord> = Vec::new();
-        let mut params = None;
-        for (key, value) in vector_fields(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/vectors/uov_r3_kat.txt"
-        ))) {
-            match key {
-                "set" => {
-                    params = UovParameterSet::ALL.into_iter().find(|p| {
-                        format!("{p:?}").to_lowercase() == value.replace('-', "").to_lowercase()
-                    });
-                    assert!(params.is_some(), "unknown set {value}");
-                }
-                "count" => records.push(KatRecord {
-                    params: params.expect("set before count"),
-                    count: value.parse().expect("count"),
-                    fields: std::collections::HashMap::new(),
-                }),
-                _ => {
-                    records
-                        .last_mut()
-                        .expect("count first")
-                        .fields
-                        .insert(key, value);
-                }
-            }
-        }
-        records
+        crate::test_utils::kat_records(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/vectors/uov_r3_kat.txt"
+            )),
+            set_named,
+        )
     }
 
     fn replay(record: &KatRecord) {

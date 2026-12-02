@@ -1777,36 +1777,16 @@ mod tests {
     // PQCkemKAT_32.rsp files (scripts/gen_hqc_vectors.sh), with ek and c as
     // SHA-256 digests.
 
-    struct KatRecord {
-        params: HqcParameterSet,
-        count: usize,
-        fields: HashMap<&'static str, &'static str>,
-    }
+    type KatRecord = crate::test_utils::KatRecord<'static, HqcParameterSet>;
 
     fn kat_records() -> Vec<KatRecord> {
-        let mut records: Vec<KatRecord> = Vec::new();
-        let mut params = None;
-        for (key, value) in vector_fields(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/vectors/hqc_kat.txt"
-        ))) {
-            match key {
-                "set" => params = Some(set_named(value)),
-                "count" => records.push(KatRecord {
-                    params: params.expect("set first"),
-                    count: value.parse().expect("count"),
-                    fields: HashMap::new(),
-                }),
-                _ => {
-                    records
-                        .last_mut()
-                        .expect("count first")
-                        .fields
-                        .insert(key, value);
-                }
-            }
-        }
-        records
+        crate::test_utils::kat_records(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/vectors/hqc_kat.txt"
+            )),
+            set_named,
+        )
     }
 
     fn replay(record: &KatRecord) {

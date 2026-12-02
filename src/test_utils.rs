@@ -61,7 +61,8 @@ mod vectors;
 pub(crate) use drop_probe::nonzero_bytes_before_and_after_drop;
 pub(crate) use rng::{StuckRng, Xorshift64Star};
 pub(crate) use vectors::{
-    decode_hex, decode_hex_array, encode_hex, parse_vector_map, vector_fields,
+    decode_hex, decode_hex_array, encode_hex, kat_records, parse_vector_map, vector_fields,
+    KatRecord,
 };
 
 /// Which `openssl` tool is installed, from the first two words of
