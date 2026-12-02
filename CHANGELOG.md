@@ -83,7 +83,7 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ### Changed
 - The published benchmark tables are one sweep: every column was measured on
-  2026-12-01 at this release, with Pilot `a6e6e77`, one preset and one
+  December 1–2, 2026 at this release, with Pilot `a6e6e77`, one preset and one
   procedure, on a Cortex-A76 (`darby`), a Cortex-X925 (`hathor`) and a Ryzen
   AI Max+ 395 (`singerie`). HQC and UOV are in the full public-key suite, and
   the radar charts are redrawn from the same tables. The EPYC 7452 and

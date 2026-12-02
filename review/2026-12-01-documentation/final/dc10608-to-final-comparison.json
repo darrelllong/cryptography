@@ -1,0 +1,239 @@
+{
+  "symmetric": {
+    "cases": 67,
+    "median_ratio": 1.0,
+    "within_2pct": 66,
+    "largest_moves": [
+      {
+        "case": "simon96_96 96 96",
+        "before": 167.8,
+        "after": 173.2,
+        "after_over_before": 1.0321811680572108
+      },
+      {
+        "case": "snow3g stream 128",
+        "before": 671.0,
+        "after": 679.4,
+        "after_over_before": 1.0125186289120716
+      },
+      {
+        "case": "speck96_96 96 96",
+        "before": 430.0,
+        "after": 426.0,
+        "after_over_before": 0.9906976744186047
+      },
+      {
+        "case": "speck128_256 128 256",
+        "before": 1006.0,
+        "after": 1014.0,
+        "after_over_before": 1.0079522862823063
+      },
+      {
+        "case": "salsa20 stream 256",
+        "before": 1112.0,
+        "after": 1120.0,
+        "after_over_before": 1.0071942446043165
+      },
+      {
+        "case": "speck128_128 128 128",
+        "before": 1105.0,
+        "after": 1112.0,
+        "after_over_before": 1.0063348416289593
+      },
+      {
+        "case": "zuc128 stream 128",
+        "before": 664.9,
+        "after": 660.8,
+        "after_over_before": 0.9938336591968717
+      },
+      {
+        "case": "cast128 64 128",
+        "before": 217.1,
+        "after": 215.8,
+        "after_over_before": 0.9940119760479043
+      },
+      {
+        "case": "simon64_96 64 96",
+        "before": 176.0,
+        "after": 175.0,
+        "after_over_before": 0.9943181818181818
+      },
+      {
+        "case": "aes192 128 192",
+        "before": 453.1,
+        "after": 450.7,
+        "after_over_before": 0.9947031560361951
+      },
+      {
+        "case": "speck128_192 128 192",
+        "before": 1064.0,
+        "after": 1059.0,
+        "after_over_before": 0.9953007518796992
+      },
+      {
+        "case": "simon128_128 128 128",
+        "before": 284.4,
+        "after": 285.6,
+        "after_over_before": 1.0042194092827006
+      }
+    ]
+  },
+  "hash": {
+    "cases": 15,
+    "median_ratio": 0.9978726066825178,
+    "within_2pct": 12,
+    "largest_moves": [
+      {
+        "case": "ripemd160 160",
+        "before": 397.0,
+        "after": 452.4,
+        "after_over_before": 1.1395465994962215
+      },
+      {
+        "case": "sha384 384",
+        "before": 611.9,
+        "after": 599.1,
+        "after_over_before": 0.979081549272757
+      },
+      {
+        "case": "sha512 512",
+        "before": 615.1,
+        "after": 602.4,
+        "after_over_before": 0.9793529507397171
+      },
+      {
+        "case": "sha512_256 256",
+        "before": 610.1,
+        "after": 598.5,
+        "after_over_before": 0.9809867234879528
+      },
+      {
+        "case": "sha512_224 224",
+        "before": 611.2,
+        "after": 602.8,
+        "after_over_before": 0.9862565445026177
+      },
+      {
+        "case": "shake256 xof",
+        "before": 617.7,
+        "after": 611.4,
+        "after_over_before": 0.9898008742107818
+      },
+      {
+        "case": "sha3_224 224",
+        "before": 646.9,
+        "after": 644.2,
+        "after_over_before": 0.9958262482609369
+      },
+      {
+        "case": "sha3_512 512",
+        "before": 325.9,
+        "after": 327.1,
+        "after_over_before": 1.0036821110770175
+      },
+      {
+        "case": "sha224 224",
+        "before": 388.2,
+        "after": 386.9,
+        "after_over_before": 0.9966512107161257
+      },
+      {
+        "case": "md5 128",
+        "before": 799.1,
+        "after": 797.4,
+        "after_over_before": 0.9978726066825178
+      },
+      {
+        "case": "shake128 xof",
+        "before": 760.7,
+        "after": 762.2,
+        "after_over_before": 1.0019718680163008
+      },
+      {
+        "case": "sha3_256 256",
+        "before": 618.1,
+        "after": 617.1,
+        "after_over_before": 0.9983821388124899
+      }
+    ]
+  },
+  "pk": {
+    "cases": 149,
+    "median_ratio": 1.0,
+    "within_2pct": 103,
+    "largest_moves": [
+      {
+        "case": "x25519_scalar_mult_base",
+        "before": 0.02775,
+        "after": 0.03563,
+        "after_over_before": 1.283963963963964
+      },
+      {
+        "case": "x25519_agree",
+        "before": 0.02775,
+        "after": 0.03561,
+        "after_over_before": 1.2832432432432432
+      },
+      {
+        "case": "x25519_scalar_mult",
+        "before": 0.02775,
+        "after": 0.03561,
+        "after_over_before": 1.2832432432432432
+      },
+      {
+        "case": "x25519_keygen",
+        "before": 0.0282,
+        "after": 0.03606,
+        "after_over_before": 1.2787234042553193
+      },
+      {
+        "case": "uov_v_classic_keygen",
+        "before": 46.75,
+        "after": 37.8,
+        "after_over_before": 0.8085561497326202
+      },
+      {
+        "case": "uov_v_pkcskc_keygen",
+        "before": 33.92,
+        "after": 27.73,
+        "after_over_before": 0.8175117924528301
+      },
+      {
+        "case": "uov_iii_classic_keygen",
+        "before": 15.4,
+        "after": 12.69,
+        "after_over_before": 0.824025974025974
+      },
+      {
+        "case": "uov_iii_pkcskc_keygen",
+        "before": 11.39,
+        "after": 9.502,
+        "after_over_before": 0.8342405618964004
+      },
+      {
+        "case": "uov_ip_classic_keygen",
+        "before": 2.718,
+        "after": 2.338,
+        "after_over_before": 0.8601913171449596
+      },
+      {
+        "case": "ntruees1171ep1_encrypt",
+        "before": 0.1262,
+        "after": 0.1456,
+        "after_over_before": 1.1537242472266245
+      },
+      {
+        "case": "ntruees1499ep1_encrypt",
+        "before": 0.1213,
+        "after": 0.1395,
+        "after_over_before": 1.1500412201154164
+      },
+      {
+        "case": "uov_ip_pkcskc_keygen",
+        "before": 2.078,
+        "after": 1.808,
+        "after_over_before": 0.8700673724735324
+      }
+    ]
+  }
+}

@@ -246,7 +246,7 @@ material. Expanding a password through a DRBG does not make it a strong seed.
 
 ## Symmetric Performance
 
-Every number in this section was measured on 2026-12-01 at cryptography
+Every number in this section was measured on December 1–2, 2026 at cryptography
 `4faab92` (0.8.2). The cipher and hash tables are one sweep on three hosts;
 [bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md) has the per-host
 tables, the host records, the procedure and the merge commands. It also

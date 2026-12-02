@@ -1,0 +1,56 @@
+[
+  {
+    "branch": "audit/ciphers",
+    "tip": "de58879164e10e54ee6b147d6bc166f16136d0ff",
+    "patch_equivalent_commits": 4,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-ciphers"
+  },
+  {
+    "branch": "audit/ecschemes",
+    "tip": "168e8c174186e3f721444ce032135258c26cfd9d",
+    "patch_equivalent_commits": 7,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-ecschemes"
+  },
+  {
+    "branch": "audit/ffc",
+    "tip": "7e87af7b992084e2ae70a3b39d93afc3bea08bb2",
+    "patch_equivalent_commits": 7,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-ffc"
+  },
+  {
+    "branch": "audit/harness",
+    "tip": "ad574f802ffbfcbedd947d994d7e60d43a9e91f0",
+    "patch_equivalent_commits": 7,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-harness"
+  },
+  {
+    "branch": "audit/lattice",
+    "tip": "0825343493796a2e5207c0f819dbf7fb56f8a6b4",
+    "patch_equivalent_commits": 4,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-lattice"
+  },
+  {
+    "branch": "audit/lead",
+    "tip": "27fe6dadde789f460fa77b28e3f44ea2cdbe5abd",
+    "patch_equivalent_commits": 2,
+    "preserved_worktree": null
+  },
+  {
+    "branch": "audit/ntru",
+    "tip": "62ecc1434c32c00963a633c99b2a744286d4f371",
+    "patch_equivalent_commits": 3,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-ntru"
+  },
+  {
+    "branch": "audit/pkcore",
+    "tip": "d80af8bd53a82e702d39e6d13e49f3dbb09b19a8",
+    "patch_equivalent_commits": 3,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-pkcore"
+  },
+  {
+    "branch": "audit/sym",
+    "tip": "dbcb8883716ba488cc8c48db06465d0da6d8f120",
+    "patch_equivalent_commits": 5,
+    "preserved_worktree": "/Users/darrell/cryptography-audit-sym"
+  }
+]

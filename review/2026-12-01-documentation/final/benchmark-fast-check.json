@@ -1,0 +1,48 @@
+{
+  "x86": [
+    {
+      "primitive": "AES-128 encrypt",
+      "fast": 14736.87,
+      "baseline": 514.05,
+      "ratio": 28.67
+    },
+    {
+      "primitive": "AES-256 encrypt",
+      "fast": 9450.28,
+      "baseline": 379.15,
+      "ratio": 24.92
+    },
+    {
+      "primitive": "GHASH multiply",
+      "fast": 100.64,
+      "baseline": 7.67,
+      "ratio": 13.12
+    }
+  ],
+  "Apple-Silicon": [
+    {
+      "primitive": "AES-128 encrypt",
+      "fast": 11735.99,
+      "baseline": 546.04,
+      "ratio": 21.49
+    },
+    {
+      "primitive": "AES-256 encrypt",
+      "fast": 8730.42,
+      "baseline": 379.15,
+      "ratio": 23.03
+    },
+    {
+      "primitive": "SHA-256 digest",
+      "fast": 2664.87,
+      "baseline": 364.65,
+      "ratio": 7.31
+    },
+    {
+      "primitive": "GHASH multiply",
+      "fast": 367.08,
+      "baseline": 10.01,
+      "ratio": 36.67
+    }
+  ]
+}

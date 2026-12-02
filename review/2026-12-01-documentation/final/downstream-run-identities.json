@@ -1,0 +1,18 @@
+{
+  "cryptography": {
+    "commit": "edb24359366b52f4557c9656bfa1347065125600",
+    "status": "M README.md\n M TODO.md\n M VALIDATION.md\n M scripts/bench_all.sh\n M scripts/bench_all_hash.sh"
+  },
+  "rump": {
+    "commit": "87a6e46b12d6cd2202c71340bb601133cbbd264e",
+    "status": ""
+  },
+  "entropy": {
+    "commit": "a69b2a637e63f7bb8cab958e9989a1016b22688b",
+    "status": ""
+  },
+  "factoring": {
+    "commit": "3d11e8e4dda4cc5abc3c10cbf6efcb92cebe52af",
+    "status": ""
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "darby": {
+    "mldsa65_87_intervals_overlap": true,
+    "ntruhps509_over_mlkem512_keygen": 19.0,
+    "mlkem768_encaps_ci_percent": 0.5531710442024343
+  },
+  "hathor": {
+    "mldsa65_87_intervals_overlap": false,
+    "ntruhps509_over_mlkem512_keygen": 18.5,
+    "mlkem768_encaps_ci_percent": 2.002799552071669
+  },
+  "singerie": {
+    "mldsa65_87_intervals_overlap": true,
+    "ntruhps509_over_mlkem512_keygen": 13.5,
+    "mlkem768_encaps_ci_percent": 0.4093859649122807
+  },
+  "mldsa_sign_over_verify_range": [
+    7.343516022761305,
+    10.662753468516541
+  ],
+  "within_2pct_of_081": {
+    "symmetric": 64,
+    "hash": 11,
+    "pk": 112
+  },
+  "fast_ct_chart_values": 28
+}

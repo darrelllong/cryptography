@@ -1693,7 +1693,7 @@ level:
 
 ## Benchmarks
 
-Every number in this section was measured on 2026-12-01 at cryptography
+Every number in this section was measured on December 1–2, 2026 at cryptography
 `4faab92` (0.8.2), in one sweep on three hosts.
 [bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md) has the per-host
 tables, the host records, the procedure and the merge commands. It also

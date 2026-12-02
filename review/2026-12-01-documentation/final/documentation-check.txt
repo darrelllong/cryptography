@@ -1,0 +1,3 @@
+Documentation tree: b329682 plus final date, TODO and review-record edits.
+Checked 27 guides, 496 local links, 100 bibliography files, and 122 exact function references.
+External URLs, abbreviated test ranges and historical archive contents were not checked.

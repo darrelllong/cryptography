@@ -10,12 +10,10 @@ remain in [the September record](bench/sweep-2026-09-23/README.md). Use the
 [December procedure](BENCHMARKING.md#a-sweep-for-publication) when adding new columns.
 
 The [December comparison](bench/sweep-2026-12-01/README.md#what-a-build-decided)
-found that the compiler called X25519's `fe25519::fe_mul` in one build and
-inlined it in another. The four Ryzen X25519 cases took about 0.78 times their
-former latency; Cortex-X925 agreement took about 0.75 times its earlier reading.
-Measure X25519 and Ed25519 together across builds before deciding whether an
-inline attribute helps. Include emitted-code review and complete-operation
-timing measurements.
+shows X25519 performance changing when LLVM inlines `fe25519::fe_mul`;
+the final Ryzen build again calls it out of line. Measure X25519 and Ed25519
+together across builds before deciding whether an inline attribute helps.
+Include emitted-code review and complete-operation timing measurements.
 
 The [timing results](scripts/ct_timing/RESULTS.md) include input-dependent
 signals and process-placement artifacts. Add repeated process runs to the

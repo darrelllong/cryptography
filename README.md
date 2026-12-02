@@ -317,7 +317,8 @@ and [`fuzz/`](fuzz/) contains the fuzz targets.
 [VALIDATION.md](VALIDATION.md) gives the full release checklist, Miri commands,
 and the limits of each check. [SPECIFICATIONS.md](SPECIFICATIONS.md) records vector sources and negative-test
 coverage. [AUDIT.md](AUDIT.md) and [`review/`](review/) preserve provenance and
-review evidence.
+review evidence. The [final 0.8.2 review](review/2026-12-01-documentation/FINAL.md)
+records the cross-review, measurements and validation results.
 
 ## How To Benchmark
 
@@ -355,7 +356,7 @@ The sweep scripts accept these settings:
 Tables report the mean and **full confidence-interval width**, not a half-width.
 Pilot chooses repetitions and stopping points from the measurements.
 [BENCHMARKING.md](BENCHMARKING.md) explains the conventions. The
-[sweep of December 1, 2026](bench/sweep-2026-12-01/README.md) records the hosts,
+[sweep of December 1–2, 2026](bench/sweep-2026-12-01/README.md) records the hosts,
 settings and per-host tables behind the published columns. The earlier
 [HQC run](bench/hqc-2026-11-30/README.md) preserves the source revision,
 settings and raw results for that scheme's targeted review.

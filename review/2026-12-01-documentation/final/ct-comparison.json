@@ -1,0 +1,14 @@
+{
+  "mac": {
+    "claims": 24,
+    "same_as_prior_after_symbol_and_path_normalization": true
+  },
+  "x86": {
+    "claims": 24,
+    "same_as_prior_after_symbol_and_path_normalization": true
+  },
+  "arm": {
+    "claims": 24,
+    "same_as_prior_after_symbol_and_path_normalization": true
+  }
+}

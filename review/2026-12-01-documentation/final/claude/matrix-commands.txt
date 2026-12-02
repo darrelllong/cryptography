@@ -1,0 +1,23 @@
+#!/bin/bash
+# Final verification matrix for the integration tree.
+cd /Users/darrell/cryptography-audit || exit 1
+S=/private/tmp/claude-501/-Users-darrell-cryptography/c7f84c9e-7773-4821-a640-3e5fca04989e/scratchpad
+L=$S/matrix2.log; D=$S/matrix2; mkdir -p "$D"; : > "$L"
+echo "HEAD $(git rev-parse --short HEAD)" >> "$L"
+step() { name=$1; shift; "$@" > "$D/$name.out" 2>&1; rc=$?; echo "$name rc=$rc" >> "$L"; }
+step fmt cargo fmt --all -- --check
+step clippy cargo clippy --all-targets -- -D warnings
+step clippy_ct_profile cargo clippy --features ct_profile --all-targets -- -D warnings
+step clippy_arm_sha3 cargo clippy --features arm-sha3 --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" step doc cargo doc --no-deps
+step test cargo test
+step test_arm_sha3 cargo test --features arm-sha3 --lib sha3
+PATH="$HOME/.cargo/bin:$PATH" step msrv rustup run 1.87 cargo check --all-targets --target-dir target/msrv
+step fuzz_check cargo check --manifest-path fuzz/Cargo.toml
+step benches_check cargo check --manifest-path benchmarks/Cargo.toml --all-targets --offline
+step ct_probe_check cargo check --manifest-path scripts/ct_probe/Cargo.toml
+step ct_timing_check cargo check --manifest-path scripts/ct_timing/Cargo.toml
+step fast_apple cargo test --manifest-path fast/Apple-Silicon/aarch64-alt/Cargo.toml
+step release_bins cargo build --release --bins
+step manual_doctests cargo test --doc
+echo DONE >> "$L"

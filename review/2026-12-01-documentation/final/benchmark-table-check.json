@@ -1,0 +1,15 @@
+{
+  "source_commit": "4faab9279863614611c7d466becccf2eef499f0c",
+  "source_counts": {
+    "symmetric": 67,
+    "hash": 15,
+    "pk": 149
+  },
+  "published_counts": {
+    "SYMMETRIC.md": 82,
+    "ASYMMETRIC.md": 116,
+    "POSTQUANTUM.md": 90
+  },
+  "comparison_rows": 231,
+  "csv_values": 240
+}
