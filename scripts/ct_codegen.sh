@@ -98,13 +98,7 @@ awk '
     }
 ' $asm | sort -u > "$aliases"
 resolve() {
-    local name=$1 target
-    for _ in 1 2 3 4; do
-        target=$(awk -v name="$name" '$1 == name { print $2; exit }' "$aliases")
-        [ -n "$target" ] || break
-        name=$target
-    done
-    printf '%s\n' "$name"
+    awk -v name="$1" '$1 == name { name = $2; exit } END { print name }' "$aliases"
 }
 
 # A wrapper's whole body is the register shuffling around one call, which is

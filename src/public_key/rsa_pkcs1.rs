@@ -12,8 +12,9 @@
 
 use core::marker::PhantomData;
 
-use crate::ct::eq_mask_u8;
+use crate::ct::{eq_mask_u8, xor_in_place};
 use crate::hash::Digest;
+use crate::public_key::io::i2osp;
 use crate::public_key::rsa::{RsaPrivateKey, RsaPublicKey};
 use crate::zeroize_slice;
 use crate::Csprng;
@@ -64,22 +65,6 @@ fn mgf1<H: Digest>(seed: &[u8], out_len: usize) -> Option<Vec<u8>> {
     }
     zeroize_slice(block.as_mut_slice());
     Some(out)
-}
-
-/// `target ⊕ mask`, octet by octet, in place: how RFC 8017 applies an MGF1
-/// mask to a seed or a data block of the mask's length.
-fn xor_mask(target: &mut [u8], mask: &[u8]) {
-    for (byte, mask) in target.iter_mut().zip(mask) {
-        *byte ^= *mask;
-    }
-}
-
-/// RFC 8017 §4.1 I2OSP: the `len`-octet big-endian encoding of `value`, or
-/// `None` ("integer too large") when `value ≥ 256^len`. rump writes the
-/// octets straight into the returned buffer, so no second copy of a secret
-/// representative is left in freed memory.
-fn i2osp(value: &BigUint, len: usize) -> Option<Vec<u8>> {
-    (value.bits().div_ceil(8) <= len).then(|| value.to_be_bytes_padded(len))
 }
 
 /// RFC 8017 §4.2 OS2IP: the non-negative integer a big-endian octet string
@@ -135,11 +120,11 @@ impl<H: Digest> RsaOaep<H> {
         // block can be recovered independently.
         let mut db_mask = mgf1::<H>(seed, k - h_len - 1)?;
         let mut masked_db = db;
-        xor_mask(&mut masked_db, &db_mask);
+        xor_in_place(&mut masked_db, &db_mask);
 
         let mut seed_mask = mgf1::<H>(&masked_db, h_len)?;
         let mut masked_seed = seed.to_vec();
-        xor_mask(&mut masked_seed, &seed_mask);
+        xor_in_place(&mut masked_seed, &seed_mask);
 
         let mut encoded = Vec::with_capacity(k);
         // RFC 8017 requires a leading zero octet so the encoded message is
@@ -250,12 +235,12 @@ impl<H: Digest> RsaOaep<H> {
         // Steps 3c–3d.
         let mut seed_mask = mgf1::<H>(masked_db, h_len)?;
         let mut seed = masked_seed.to_vec();
-        xor_mask(&mut seed, &seed_mask);
+        xor_in_place(&mut seed, &seed_mask);
 
         // Steps 3e–3f.
         let mut db_mask = mgf1::<H>(&seed, k - h_len - 1)?;
         let mut db = masked_db.to_vec();
-        xor_mask(&mut db, &db_mask);
+        xor_in_place(&mut db, &db_mask);
         // Only the recovered message leaves this function; the encoded
         // message, seed, masks and data block are wiped on every path.
         zeroize_slice(encoded.as_mut_slice());
@@ -325,7 +310,7 @@ impl<H: Digest> RsaPss<H> {
         db.extend_from_slice(salt);
 
         let db_mask = mgf1::<H>(&h, em_len - h_len - 1)?;
-        xor_mask(&mut db, &db_mask);
+        xor_in_place(&mut db, &db_mask);
 
         let unused_bits = (8 * em_len) - em_bits;
         if unused_bits != 0 {
@@ -446,7 +431,7 @@ impl<H: Digest> RsaPss<H> {
         let Some(db_mask) = mgf1::<H>(&h, h_index) else {
             return false;
         };
-        xor_mask(masked_db, &db_mask);
+        xor_in_place(masked_db, &db_mask);
         if unused_bits != 0 {
             masked_db[0] &= 0xff_u8 >> unused_bits;
         }

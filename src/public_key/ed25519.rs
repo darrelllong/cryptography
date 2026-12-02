@@ -70,7 +70,7 @@ use std::sync::OnceLock;
 use super::{ed25519_group, sc25519};
 use crate::public_key::curve_pkix::{self, ID_ED25519};
 use crate::public_key::ec_edwards::{cached_ed25519, EdwardsMulTable, EdwardsPoint};
-use crate::public_key::io::{pem_unwrap, pem_wrap};
+use crate::public_key::io::{i2osp, pem_unwrap, pem_wrap};
 use crate::public_key::pkix::{pem_decode, pem_encode, PRIVATE_KEY_LABEL, PUBLIC_KEY_LABEL};
 use crate::Csprng;
 use crate::Sha512;
@@ -260,7 +260,7 @@ impl Ed25519PublicKey {
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let public = fields.next()?;
-        let bytes = biguint_to_fixed_be(&public, SEED_LEN)?;
+        let bytes = i2osp(&public, SEED_LEN)?;
         Self::from_key_blob(&bytes)
     }
 
@@ -451,7 +451,7 @@ impl Ed25519PrivateKey {
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let seed = fields.next()?;
-        let mut bytes = biguint_to_fixed_be(&seed, SEED_LEN)?;
+        let mut bytes = i2osp(&seed, SEED_LEN)?;
         let key = Self::from_key_blob(&bytes);
         crate::ct::zeroize_slice(bytes.as_mut_slice());
         key
@@ -710,14 +710,6 @@ const COFACTOR_LOG2: u32 = 3;
 /// (step 4). Every other string yields its point, of whatever order.
 fn decode_point(bytes: &[u8]) -> Option<EdwardsPoint> {
     cached_ed25519().decode_point(bytes)
-}
-
-/// `value` as exactly `len` big-endian octets, or `None` if it needs more.
-///
-/// The private-key XML path passes the seed through here. The octets are
-/// written straight into the returned buffer, so no second copy is made.
-fn biguint_to_fixed_be(value: &BigUint, len: usize) -> Option<Vec<u8>> {
-    (value.bits() <= 8 * len).then(|| value.to_be_bytes_padded(len))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

@@ -330,7 +330,7 @@ impl Dh {
         );
         let x = random_nonzero_below(rng, q)
             .expect("validated DH parameters have a prime subgroup order q >= 2^15");
-        Self::key_pair(p, q, g, x).expect("validated DH parameters have an odd prime modulus")
+        Self::key_pair(p, q, g, x)
     }
 
     /// Derive a DH key pair from explicit subgroup parameters and secret
@@ -365,7 +365,7 @@ impl Dh {
         if secret.is_zero() || secret >= q {
             return None;
         }
-        Self::key_pair(p, q, g, secret.clone())
+        Some(Self::key_pair(p, q, g, secret.clone()))
     }
 }
 

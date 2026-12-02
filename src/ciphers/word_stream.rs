@@ -74,10 +74,10 @@ macro_rules! byte_stream_tests {
             assert_eq!(ct_buf, buf, "constant-time path");
         }
 
-        /// `total` keystream bytes of each path, drawn by `fill` calls of the
-        /// lengths in `lens`.
-        fn chunked_fills(lens: &[usize], total: usize) -> (Vec<u8>, Vec<u8>) {
-            assert_eq!(lens.iter().sum::<usize>(), total);
+        /// The keystream of each path, drawn by `fill` calls of the lengths
+        /// in `lens`.
+        fn chunked_fills(lens: &[usize]) -> (Vec<u8>, Vec<u8>) {
+            let total = lens.iter().sum();
             let mut fast_out = vec![0u8; total];
             let mut ct_out = vec![0u8; total];
             let mut fast = $Fast::new(&STREAM_KEY, &STREAM_IV);
@@ -121,7 +121,7 @@ macro_rules! byte_stream_tests {
         fn chunked_fill_matches_one_shot() {
             let mut one_shot = [0u8; 29];
             both_paths_fill(&mut one_shot);
-            let (fast, ct) = chunked_fills(&[1, 3, 7, 4, 9, 5], 29);
+            let (fast, ct) = chunked_fills(&[1, 3, 7, 4, 9, 5]);
             assert_eq!(fast, one_shot);
             assert_eq!(ct, one_shot);
         }
@@ -139,7 +139,7 @@ macro_rules! byte_stream_tests {
                 &[3, 1, 1, 1, 2, 1, 1, 2],
                 &[2, 1, 1, 3, 3, 2],
             ] {
-                let (fast, ct) = chunked_fills(lens, 12);
+                let (fast, ct) = chunked_fills(lens);
                 assert_eq!(fast, one_shot, "chunking {lens:?}");
                 assert_eq!(ct, one_shot, "chunking {lens:?} (ct)");
             }

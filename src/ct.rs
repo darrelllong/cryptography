@@ -272,6 +272,14 @@ pub(crate) fn increment_be(counter: &mut [u8]) {
     }
 }
 
+/// `dst ⊕ src`, octet by octet, in place, over the shorter of the two.
+#[inline]
+pub(crate) fn xor_in_place(dst: &mut [u8], src: &[u8]) {
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d ^= *s;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Small binary fields
 // ---------------------------------------------------------------------------

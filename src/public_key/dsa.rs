@@ -449,7 +449,7 @@ impl Dsa {
         if secret.is_zero() || secret >= q {
             return None;
         }
-        Self::key_pair(p, q, g, secret.clone())
+        Some(Self::key_pair(p, q, g, secret.clone()))
     }
 
     /// Generate `DSA` domain parameters by FIPS 186-4: `p` and `q` by
@@ -513,7 +513,7 @@ impl Dsa {
         );
         let secret = random_nonzero_below(rng, q)
             .expect("validated DSA parameters have a prime subgroup order q >= 2^15");
-        Self::key_pair(p, q, g, secret).expect("validated DSA parameters have an odd prime modulus")
+        Self::key_pair(p, q, g, secret)
     }
 }
 

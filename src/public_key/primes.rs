@@ -1378,23 +1378,23 @@ macro_rules! impl_ffc_keys {
                 {
                     return None;
                 }
-                Some($scheme::key_pair(&p, &q, &g, x)?.1)
+                Some($scheme::key_pair(&p, &q, &g, x).1)
             }
         }
 
         impl $scheme {
             /// The key pair of the secret `x ∈ [1, q)` over a validated
-            /// group, with its cached Montgomery context. `None` only for an
-            /// even `p`, which no validated group has.
+            /// group, with its cached Montgomery context.
             fn key_pair(
                 p: &crate::vt::BigUint,
                 q: &crate::vt::BigUint,
                 g: &crate::vt::BigUint,
                 x: crate::vt::BigUint,
-            ) -> Option<($public, $private)> {
-                let p_ctx = ::rump::modular::MontgomeryContext::new(p).ok()?;
+            ) -> ($public, $private) {
+                let p_ctx = ::rump::modular::MontgomeryContext::new(p)
+                    .expect("a validated group has an odd prime modulus");
                 let y = p_ctx.pow(g, &x);
-                Some((
+                (
                     $public {
                         p: p.clone(),
                         q: q.clone(),
@@ -1410,7 +1410,7 @@ macro_rules! impl_ffc_keys {
                         y,
                         p_ctx,
                     },
-                ))
+                )
             }
         }
     };

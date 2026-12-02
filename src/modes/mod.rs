@@ -24,7 +24,7 @@
 //! one block cipher implementation can be dropped into several standardized
 //! operating modes without duplicating the mode logic in every cipher module.
 
-use crate::ct::{increment_be, zeroize_value};
+use crate::ct::{increment_be, xor_in_place, zeroize_value};
 use crate::BlockCipher;
 use ghash::{HashSubkey, SubkeyTable, VariableTimeSubkey};
 
@@ -51,13 +51,6 @@ fn assert_block_multiple<C: BlockCipher>(buf: &[u8]) {
         0,
         "buffer length must be a multiple of the block length"
     );
-}
-
-#[inline]
-fn xor_in_place(dst: &mut [u8], src: &[u8]) {
-    for (d, s) in dst.iter_mut().zip(src.iter()) {
-        *d ^= *s;
-    }
 }
 
 /// Block length of a 128-bit block cipher, in bytes.
@@ -439,21 +432,6 @@ fn gcm_decrypt<C: BlockCipher, K: HashSubkey>(
     }
     crate::ct::zeroize_slice(expected.as_mut_slice());
     crate::ct::zeroize_slice(j0.as_mut_slice());
-    authentic
-}
-
-/// Shared body of `Gmac::verify` and `GmacVt::verify`.
-///
-/// The genuine tag is wiped: for attacker-chosen `aad` it is a forgery.
-fn gmac_verify<C: BlockCipher, K: HashSubkey>(
-    cipher: &C,
-    nonce: &[u8],
-    aad: &[u8],
-    tag: &[u8],
-) -> bool {
-    let mut expected = gcm_compute_tag::<_, K>(cipher, nonce, aad, &[]);
-    let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
-    crate::ct::zeroize_slice(expected.as_mut_slice());
     authentic
 }
 
@@ -1645,7 +1623,11 @@ impl<C: BlockCipher> Gmac<C> {
     /// Panics as [`Gmac::compute`] does: non-128-bit block, empty `nonce`,
     /// or an over-long `aad` or `nonce`.
     pub fn verify(&self, nonce: &[u8], aad: &[u8], tag: &[u8]) -> bool {
-        gmac_verify::<_, SubkeyTable>(&self.cipher, nonce, aad, tag)
+        // The genuine tag is wiped: for attacker-chosen `aad` it is a forgery.
+        let mut expected = self.compute(nonce, aad);
+        let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
+        crate::ct::zeroize_slice(expected.as_mut_slice());
+        authentic
     }
 }
 
@@ -1659,7 +1641,11 @@ impl<C: BlockCipher> GmacVt<C> {
     /// Verify a GMAC tag in constant time, with the tag-length contract of
     /// [`Gmac::verify`]: `tag` must be the full 16 bytes.
     pub fn verify(&self, nonce: &[u8], aad: &[u8], tag: &[u8]) -> bool {
-        gmac_verify::<_, VariableTimeSubkey>(&self.cipher, nonce, aad, tag)
+        // The genuine tag is wiped: for attacker-chosen `aad` it is a forgery.
+        let mut expected = self.compute(nonce, aad);
+        let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
+        crate::ct::zeroize_slice(expected.as_mut_slice());
+        authentic
     }
 }
 

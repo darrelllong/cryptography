@@ -644,7 +644,6 @@ macro_rules! define_bsgs_dlog {
         /// Time and space are `O(√bound)`. The caller keeps `bound` at most
         /// `MAX_DLOG_BOUND`, which bounds the table reservation.
         fn bsgs_dlog(curve: &$curve, target: &$point, bound: u64) -> Option<u64> {
-            debug_assert!(bound <= $crate::public_key::ec_elgamal::MAX_DLOG_BOUND);
             if bound == 0 {
                 return None;
             }

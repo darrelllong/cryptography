@@ -1352,6 +1352,14 @@ pub(crate) fn ber_to_der(ber: &[u8]) -> Option<WipedBytes> {
     reader.is_finished().then_some(der)
 }
 
+/// RFC 8017 §4.1 I2OSP: the `len`-octet big-endian encoding of `value`, or
+/// `None` ("integer too large") when `value ≥ 256^len`. rump writes the
+/// octets straight into the returned buffer, so no second copy of a secret
+/// representative is left in freed memory.
+pub(crate) fn i2osp(value: &BigUint, len: usize) -> Option<Vec<u8>> {
+    (value.bits().div_ceil(8) <= len).then(|| value.to_be_bytes_padded(len))
+}
+
 /// The crate's integer-sequence blob: a DER `SEQUENCE` of non-negative
 /// `INTEGER`s in schema order. The fields may be private-key components, so
 /// the blob is sized exactly and no intermediate copy survives.
