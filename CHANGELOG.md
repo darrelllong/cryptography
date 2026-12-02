@@ -45,7 +45,12 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   first byte that did not carry, so their time depended on the counter's
   trailing `0xff` bytes, and some of those counters are secret (CTR_DRBG's
   `V`, GCM's pre-counter block for an IV that is not 96 bits). They share
-  `ct::increment_be`, which visits every byte.
+  `ct::increment_be`, which reads and writes every byte and carries through
+  64-bit words: two additions for a counter block, with no branch on the
+  counter. Keystream-heavy callers gained from it: UOV verification under a
+  compressed public key and signing under a compressed secret key, which
+  expand the public map with AES-CTR, take 0.82 to 0.84 of their former time
+  on a Ryzen AI Max+ 395.
 - `scripts/ct_codegen.sh` looked a callee up by its label and passed over one
   it did not find, so a callee LLVM emits as an alias of an identical
   function (`_a = _b` on Mach-O, `.set a, b` on ELF) was never read: SHA-256's
