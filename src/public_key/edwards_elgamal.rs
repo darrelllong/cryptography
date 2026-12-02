@@ -267,14 +267,18 @@ impl EdwardsElGamalCiphertext {
         Self::from_coordinates(curve, decode_biguint_array(blob)?)
     }
 
-    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when each
-    /// pair is a valid public point of `curve`
-    /// ([`TwistedEdwardsCurve::is_valid_public_point`]).
+    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when `C1`
+    /// is a valid public point of `curve`
+    /// ([`TwistedEdwardsCurve::is_valid_public_point`]) and `C2` is one or
+    /// the neutral element. `C1 = k·G` is neutral for no nonce in `[1, n)`.
+    /// `C2 = M + k·Q` is neutral for the message `M = −k·Q`, an ordinary
+    /// ciphertext, as in
+    /// [`EcElGamalCiphertext`](crate::public_key::ec_elgamal::EcElGamalCiphertext).
     fn from_coordinates(curve: &TwistedEdwardsCurve, coordinates: [BigUint; 4]) -> Option<Self> {
         let [c1x, c1y, c2x, c2y] = coordinates;
         let c1 = EdwardsPoint::new(c1x, c1y);
         let c2 = EdwardsPoint::new(c2x, c2y);
-        (curve.is_valid_public_point(&c1) && curve.is_valid_public_point(&c2))
+        (curve.is_valid_public_point(&c1) && (c2.is_neutral() || curve.is_valid_public_point(&c2)))
             .then_some(Self { c1, c2 })
     }
 
@@ -289,8 +293,8 @@ impl EdwardsElGamalCiphertext {
     /// points against `curve`.
     ///
     /// Returns `None` if the label does not match, the payload is malformed,
-    /// or either point is neutral, off the curve, or outside the order-`n`
-    /// subgroup.
+    /// either point is off the curve or outside the order-`n` subgroup, or
+    /// `C1` is neutral. A neutral `C2` is a ciphertext.
     #[must_use]
     pub fn from_pem(curve: &TwistedEdwardsCurve, pem: &str) -> Option<Self> {
         let blob = pem_unwrap(EDWARDS_ELGAMAL_CT_LABEL, pem)?;
@@ -316,8 +320,8 @@ impl EdwardsElGamalCiphertext {
     /// validating both points against `curve`.
     ///
     /// Returns `None` if the root element, tag names, or integer encoding is
-    /// invalid, or if either point is neutral, off the curve, or outside the
-    /// order-`n` subgroup.
+    /// invalid, if either point is off the curve or outside the order-`n`
+    /// subgroup, or if `C1` is neutral. A neutral `C2` is a ciphertext.
     #[must_use]
     pub fn from_xml(curve: &TwistedEdwardsCurve, xml: &str) -> Option<Self> {
         let coordinates = xml_unwrap(
@@ -620,7 +624,8 @@ mod tests {
     }
 
     /// The neutral element spelled as the coordinates `(0, 1)` is neither a
-    /// public key (`C2 = M + k·Q` would be `M`) nor a ciphertext component.
+    /// public key (`C2 = M + k·Q` would be `M`) nor a first ciphertext
+    /// component (`C1 = k·G` is neutral for no nonce in `[1, n)`).
     #[test]
     fn imports_refuse_the_neutral_element_spelled_as_coordinates() {
         let curve = ed25519();
@@ -632,12 +637,34 @@ mod tests {
         assert!(EdwardsElGamalPublicKey::from_xml(&public_xml(&fields)).is_none());
 
         let ct = public.encrypt_int(5, &mut rng(0x68));
-        for neutral_at in [0, 2] {
-            let mut coords = ciphertext_coordinates(&ct, &curve.p, None);
-            coords[neutral_at] = BigUint::zero();
-            coords[neutral_at + 1] = BigUint::one();
-            assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &blob_of(&coords)).is_none());
-            assert!(EdwardsElGamalCiphertext::from_xml(&curve, &ciphertext_xml(&coords)).is_none());
+        let mut coords = ciphertext_coordinates(&ct, &curve.p, None);
+        coords[0] = BigUint::zero();
+        coords[1] = BigUint::one();
+        assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &blob_of(&coords)).is_none());
+        assert!(EdwardsElGamalCiphertext::from_xml(&curve, &ciphertext_xml(&coords)).is_none());
+    }
+
+    /// `M = −k·Q` under the nonce `k` gives `C2 = M + k·Q`, the neutral
+    /// element: an ordinary ciphertext. It crosses the blob, PEM and XML
+    /// encodings intact and decrypts to `M`.
+    #[test]
+    fn ciphertext_with_a_neutral_c2_round_trips() {
+        let curve = ed25519();
+        let (public, private) = EdwardsElGamal::generate(curve.clone(), &mut rng(0x69));
+        let k = BigUint::from_u64(0x1357_9bdf);
+        let m = curve.negate(&curve.scalar_mul(public.public_point(), &k));
+        let ct = public.encrypt_point_with_nonce(&m, &k);
+        assert!(ct.c2().is_neutral());
+        assert_eq!(private.decrypt_point(&ct), m);
+
+        for decoded in [
+            EdwardsElGamalCiphertext::from_key_blob(&curve, &ct.to_key_blob()),
+            EdwardsElGamalCiphertext::from_pem(&curve, &ct.to_pem()),
+            EdwardsElGamalCiphertext::from_xml(&curve, &ct.to_xml()),
+        ] {
+            let decoded = decoded.expect("a neutral C2 is a ciphertext");
+            assert_eq!(private.decrypt_point(&decoded), m);
+            assert!(decoded.c2().is_neutral());
         }
     }
 

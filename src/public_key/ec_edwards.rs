@@ -631,7 +631,10 @@ impl TwistedEdwardsCurve {
     /// 4. `a` is a square and `d` a non-square modulo `p`: the condition
     ///    under which the addition law is complete (RFC 8032 §5.1.4, citing
     ///    §3.1 of Hisil, Wong, Carter and Dawson).
-    /// 5. `G` lies on the curve.
+    /// 5. `G` lies on the curve and is not the neutral element `(0, 1)`. With
+    ///    `n` prime and step 8, `G` then has order exactly `n`; the neutral
+    ///    element would pass step 8 with order 1, and every key over it
+    ///    would be the neutral element too.
     /// 6. The cofactor `h = ⌊(√p + 1)² / n⌋` of SEC 1 step 6, decided in
     ///    integers, is at most [`MAX_EXPLICIT_COFACTOR`] and even: every
     ///    twisted Edwards curve contains the point `(0, −1)` of order 2, so
@@ -692,7 +695,7 @@ impl TwistedEdwardsCurve {
         }
 
         let g = curve.base_point();
-        if !curve.is_on_curve(&g) {
+        if g.is_neutral() || !curve.is_on_curve(&g) {
             return None;
         }
 
@@ -1273,6 +1276,9 @@ mod tests {
         // 4 is a square; the d check comes before the base-point check.
         assert!(explicit(p, a, &BigUint::from_u64(4), n, gx, gy.clone()).is_none());
         assert!(explicit(p, a, d, n, gx, gy.add(&BigUint::one())).is_none());
+        // The neutral element is on the curve and `[n](0, 1)` is neutral, so
+        // only the check that names it refuses it as a base point.
+        assert!(explicit(p, a, d, n, &BigUint::zero(), BigUint::one()).is_none());
 
         let (p448, a448, d448, _, gx448, gy448) = ed448_parameters();
         assert!(explicit(&p448, &a448, &d448, n, &gx448, gy448).is_none());
