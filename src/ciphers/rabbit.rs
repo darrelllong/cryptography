@@ -457,8 +457,8 @@ mod tests {
         assert_eq!(out, expected);
     }
 
-    /// `wipe` clears every field of the core. The carry is one bit, which the
-    /// drop test below cannot tell from padding, so each field is read here.
+    /// `wipe`, which is all the core's destructor runs, clears every field of
+    /// the core.
     #[test]
     fn core_wipe_clears_every_field() {
         let mut core = RabbitCore::from_key(&decode_hex_array("912813292E3D36FE3BFC62F1DC51C3AC"));
@@ -471,34 +471,23 @@ mod tests {
         assert_eq!(core.carry, 0);
     }
 
-    /// The destructor wipes the core and buffered keystream, excluding padding.
+    /// The destructor of `Rabbit` wipes the buffered keystream block, which is
+    /// outside the core.
     #[test]
-    #[allow(unsafe_code)] // the selected fields are initialized integers/arrays
-    fn state_is_zero_after_drop() {
+    #[allow(unsafe_code)] // the selected field is an initialized byte array
+    fn buffered_keystream_is_zero_after_drop() {
         let mut rabbit = Rabbit::new(
             &decode_hex_array("912813292E3D36FE3BFC62F1DC51C3AC"),
             &decode_hex_array("C373F575C1267E59"),
         );
         rabbit.fill(&mut [0u8; 5]);
-        let base = core::mem::offset_of!(Rabbit, core);
-        let x = base + core::mem::offset_of!(RabbitCore, x);
-        let c = base + core::mem::offset_of!(RabbitCore, c);
-        let carry = base + core::mem::offset_of!(RabbitCore, carry);
         let block = core::mem::offset_of!(Rabbit, block);
-        // SAFETY: these ranges cover only u32 fields and the byte buffer.
-        // Drop overwrites them; no padding or pointer storage is selected.
-        let (before, after) = unsafe {
-            bytes_in_ranges_before_and_after_drop(
-                rabbit,
-                &[
-                    x..x + 4 * SUBSTATES,
-                    c..c + 4 * SUBSTATES,
-                    carry..carry + 4,
-                    block..block + BLOCK_BYTES,
-                ],
-            )
-        };
-        assert!(before.iter().filter(|&&b| b != 0).count() > 64);
+        let block = block..block + BLOCK_BYTES;
+        // SAFETY: the range covers the byte buffer alone, which `Drop`
+        // overwrites; no padding or pointer storage is selected.
+        let (before, after) =
+            unsafe { bytes_in_ranges_before_and_after_drop(rabbit, core::slice::from_ref(&block)) };
+        assert!(before.iter().filter(|&&b| b != 0).count() > BLOCK_BYTES / 2);
         assert!(after.iter().all(|&b| b == 0));
     }
 

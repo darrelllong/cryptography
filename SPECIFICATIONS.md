@@ -145,7 +145,7 @@ signed, is listed once and said to do both.
 | HPKE | encap, decap | `kem_matches_the_appendix` |
 | HPKE | key schedule, nonces | `key_schedule_matches_the_appendix`, `computed_nonces_match_the_appendix` |
 | HPKE | seal, open, export | `appendix_a1_aes_128_gcm_base` … `appendix_a2_chacha20poly1305_auth_psk`, one per suite and mode |
-| HPKE | refusals | `a_changed_field_refuses_to_open`, `a_low_order_encapsulation_is_refused`, `a_wrong_key_cannot_open`, `key_schedule_refuses_inconsistent_psk_inputs`, `a_spent_context_seals_nothing_further` |
+| HPKE | refusals | `a_changed_field_refuses_to_open`, `a_low_order_encapsulation_is_refused`, `a_wrong_key_cannot_open`, `key_schedule_refuses_inconsistent_psk_inputs`, `a_spent_context_seals_and_opens_nothing_further` |
 | EC-ElGamal | keygen | `to_public_key_matches`, `private_key_whose_public_point_is_the_identity_is_refused` |
 | EC-ElGamal | encrypt, decrypt | `bytes_roundtrip_p256`, `point_roundtrip_p256`, `bytes_at_the_koblitz_capacity_round_trip_and_one_more_is_refused` |
 | EC-ElGamal | homomorphism | `add_ciphertexts_homomorphic` |

@@ -161,6 +161,8 @@ mod tests {
             root.join("src").join("hash").join("sha3.rs"),
             root.join("src").join("scrub.rs"),
             root.join("src").join("test_utils").join("drop_probe.rs"),
+            root.join("tests").join("wipe_behaviour.rs"),
+            root.join("tests").join("wipe_modes.rs"),
         ];
         let markers = [
             concat!("unsafe", " {"),
@@ -172,7 +174,6 @@ mod tests {
             concat!("expect(unsafe", "_code)"),
         ];
         let test_callers = [
-            "src/ciphers/word_stream.rs",
             "src/ciphers/rabbit.rs",
             "src/public_key/ed25519.rs",
             "src/modes/gcm_siv.rs",
@@ -180,7 +181,6 @@ mod tests {
             "src/modes/poly1305.rs",
             "src/modes/ocb.rs",
         ];
-        let integration_callers = ["tests/wipe_behaviour.rs", "tests/wipe_modes.rs"];
         let mut offenders = Vec::new();
         for path in repository_rust_sources()
             .iter()
@@ -188,12 +188,6 @@ mod tests {
         {
             let source = std::fs::read_to_string(path).expect("source is UTF-8");
             let relative = path.strip_prefix(root).expect("repository source");
-            if integration_callers
-                .iter()
-                .any(|name| relative == std::path::Path::new(name))
-            {
-                continue;
-            }
             let text = if test_callers
                 .iter()
                 .any(|name| relative == std::path::Path::new(name))

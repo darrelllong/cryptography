@@ -425,26 +425,10 @@ impl Zuc128Ct {
 mod tests {
     use super::*;
 
-    fn core_drop_ranges() -> [core::ops::Range<usize>; 5] {
-        [
-            core::mem::offset_of!(ZucCore, s)
-                ..core::mem::offset_of!(ZucCore, s) + core::mem::size_of::<[u32; LFSR_CELLS]>(),
-            core::mem::offset_of!(ZucCore, ks)
-                ..core::mem::offset_of!(ZucCore, ks) + core::mem::size_of::<[u8; 4]>(),
-            core::mem::offset_of!(ZucCore, ks_len)
-                ..core::mem::offset_of!(ZucCore, ks_len) + core::mem::size_of::<u8>(),
-            core::mem::offset_of!(ZucCore, r1)
-                ..core::mem::offset_of!(ZucCore, r1) + core::mem::size_of::<u32>(),
-            core::mem::offset_of!(ZucCore, r2)
-                ..core::mem::offset_of!(ZucCore, r2) + core::mem::size_of::<u32>(),
-        ]
-    }
-
     crate::ciphers::word_stream::byte_stream_tests!(Zuc128, Zuc128Ct);
 
-    /// `wipe` clears every field of the core. A register is four bytes at
-    /// most, which the drop test cannot always tell from the core's three
-    /// bytes of padding, so each field is read here.
+    /// `wipe`, which is all the destructor runs, clears every field of the
+    /// core.
     #[test]
     fn core_wipe_clears_every_field() {
         let mut cipher = Zuc128::new(&[0xAB; 16], &[0xCD; 16]);

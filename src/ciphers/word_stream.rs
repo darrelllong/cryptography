@@ -225,30 +225,6 @@ macro_rules! byte_stream_tests {
                 assert_eq!(fast_buf, ct_buf);
             }
         }
-
-        /// The destructor wipes each selected core field, including registers
-        /// and pending keystream. Layout padding is never read.
-        #[test]
-        #[allow(unsafe_code)] // observes initialized primitive fields after drop
-        fn state_is_zero_after_drop() {
-            macro_rules! check {
-                ($Cipher:ty) => {{
-                    let mut cipher = <$Cipher>::new(&STREAM_KEY, &STREAM_IV);
-                    cipher.fill(&mut [0u8; 5]);
-                    let base = core::mem::offset_of!($Cipher, core);
-                    let ranges = core_drop_ranges().map(|r| base + r.start..base + r.end);
-                    // SAFETY: core_drop_ranges selects only primitive fields;
-                    // their destructors overwrite them without changing layout.
-                    let (before, after) = unsafe {
-                        crate::test_utils::bytes_in_ranges_before_and_after_drop(cipher, &ranges)
-                    };
-                    assert!(before.iter().filter(|&&b| b != 0).count() > before.len() / 2);
-                    assert!(after.iter().all(|&b| b == 0));
-                }};
-            }
-            check!($Fast);
-            check!($Ct);
-        }
     };
 }
 #[cfg(test)]

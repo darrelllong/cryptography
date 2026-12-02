@@ -96,7 +96,7 @@ Install Miri for a nightly toolchain and run the affected probes:
 rustup component add --toolchain nightly miri
 cargo +nightly miri test --lib selected_fields_exclude_uninitialized_padding
 cargo +nightly miri test --lib unwiped_control_retains_its_bytes
-cargo +nightly miri test --lib state_is_zero_after_drop
+cargo +nightly miri test --lib buffered_keystream_is_zero_after_drop
 cargo +nightly miri test --lib drop_leaves_no_secret_bytes_in_the_key
 cargo +nightly miri test --lib wiped_on_drop
 cargo +nightly miri test --test wipe_behaviour --test wipe_modes
@@ -107,7 +107,7 @@ positive control retains a plain array, so the instrument cannot pass merely by
 returning zeros. Field-level assertions cover the named secret storage, not
 all copies, registers, allocator behavior or swap. Production volatile wiping
 and the test-only observer have separate unsafe-code allowlists. The source
-policy test scans the repository for additional exceptions. In seven modules
+policy test scans the repository for additional exceptions. In six modules
 with drop probes, it scans only the prefix before the first `#[cfg(test)]`
 section: review must also establish that everything after that boundary is
 test-only. This text scan is not a Rust parser or a substitute for the crate's

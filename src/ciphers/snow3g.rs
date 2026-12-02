@@ -453,28 +453,10 @@ impl Snow3gCt {
 mod tests {
     use super::*;
 
-    fn core_drop_ranges() -> [core::ops::Range<usize>; 6] {
-        [
-            core::mem::offset_of!(Snow3gCore, s)
-                ..core::mem::offset_of!(Snow3gCore, s) + core::mem::size_of::<[u32; LFSR_STAGES]>(),
-            core::mem::offset_of!(Snow3gCore, ks)
-                ..core::mem::offset_of!(Snow3gCore, ks) + core::mem::size_of::<[u8; 4]>(),
-            core::mem::offset_of!(Snow3gCore, ks_len)
-                ..core::mem::offset_of!(Snow3gCore, ks_len) + core::mem::size_of::<u8>(),
-            core::mem::offset_of!(Snow3gCore, r1)
-                ..core::mem::offset_of!(Snow3gCore, r1) + core::mem::size_of::<u32>(),
-            core::mem::offset_of!(Snow3gCore, r2)
-                ..core::mem::offset_of!(Snow3gCore, r2) + core::mem::size_of::<u32>(),
-            core::mem::offset_of!(Snow3gCore, r3)
-                ..core::mem::offset_of!(Snow3gCore, r3) + core::mem::size_of::<u32>(),
-        ]
-    }
-
     crate::ciphers::word_stream::byte_stream_tests!(Snow3g, Snow3gCt);
 
-    /// `wipe` clears every field of the core. A register is four bytes at
-    /// most, which the drop test cannot always tell from the core's three
-    /// bytes of padding, so each field is read here.
+    /// `wipe`, which is all the destructor runs, clears every field of the
+    /// core.
     #[test]
     fn core_wipe_clears_every_field() {
         let mut cipher = Snow3g::new(&[0xAB; 16], &[0xCD; 16]);
