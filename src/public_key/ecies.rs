@@ -872,9 +872,10 @@ impl EciesEncryption {
     const fn key_len(self, data_len: usize) -> usize {
         match self {
             Self::Xor | Self::XorBackwardsCompatible => data_len,
-            Self::Aes128Cbc | Self::Aes128Ctr => 16,
-            Self::TdesCbc | Self::Aes192Cbc | Self::Aes192Ctr => 24,
-            Self::Aes256Cbc | Self::Aes256Ctr => 32,
+            Self::TdesCbc => TDES_KEY_BYTES,
+            Self::Aes128Cbc | Self::Aes128Ctr => AES128_KEY_BYTES,
+            Self::Aes192Cbc | Self::Aes192Ctr => AES192_KEY_BYTES,
+            Self::Aes256Cbc | Self::Aes256Ctr => AES256_KEY_BYTES,
         }
     }
 
@@ -900,17 +901,16 @@ impl EciesEncryption {
     /// Whether this scheme takes `len` octets: CBC only whole blocks, one or
     /// more (SP 800-38A Appendix A); XOR and CTR any length.
     fn accepts_len(self, len: usize) -> bool {
-        match self {
-            Self::TdesCbc => len != 0 && len.is_multiple_of(8),
-            Self::Aes128Cbc | Self::Aes192Cbc | Self::Aes256Cbc => {
-                len != 0 && len.is_multiple_of(16)
-            }
+        let block_len = match self {
+            Self::TdesCbc => TripleDes::BLOCK_LEN,
+            Self::Aes128Cbc | Self::Aes192Cbc | Self::Aes256Cbc => Aes128::BLOCK_LEN,
             Self::Xor
             | Self::XorBackwardsCompatible
             | Self::Aes128Ctr
             | Self::Aes192Ctr
-            | Self::Aes256Ctr => true,
-        }
+            | Self::Aes256Ctr => return true,
+        };
+        len != 0 && len.is_multiple_of(block_len)
     }
 
     /// The encryption operation of §3.8.3: `EM = ENC_EK(M)`.
@@ -997,6 +997,10 @@ fn aes256(key: &[u8]) -> Aes256 {
     Aes256::new_wiping(&mut schedule_input)
 }
 
+/// The 3-key TDES key length of SEC 1 §3.8: `K1 ‖ K2 ‖ K3`, eight octets
+/// each.
+const TDES_KEY_BYTES: usize = 24;
+
 /// 3-key TDES from a 24-octet key, as §3.8 describes: `K1 ‖ K2 ‖ K3`, eight
 /// octets each, with "the appropriate bits" replaced by parity bits, which
 /// FIPS 46-3 places in the low bit of every octet and sets for odd parity.
@@ -1005,7 +1009,7 @@ fn aes256(key: &[u8]) -> Aes256 {
 /// repeated-component screen compares with them stripped. It is done so
 /// that the key octets are the ones §3.8 names.
 fn tdes_3key(key: &[u8]) -> Result<TripleDes, EciesError> {
-    let mut schedule_input = [0u8; 24];
+    let mut schedule_input = [0u8; TDES_KEY_BYTES];
     for (dst, &src) in schedule_input.iter_mut().zip(key) {
         let key_bits = src & 0xFE;
         *dst = key_bits | u8::from(key_bits.count_ones().is_multiple_of(2));

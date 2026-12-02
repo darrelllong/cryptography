@@ -241,7 +241,8 @@ impl Ed25519PublicKey {
     /// 32-byte key that passes the same validation as [`Self::from_key_blob`].
     #[must_use]
     pub fn from_spki_der(der: &[u8]) -> Option<Self> {
-        Self::from_key_blob(curve_pkix::public_key_from_spki(der, &ID_ED25519, 32)?)
+        let public = curve_pkix::public_key_from_spki(der, &ID_ED25519, SEED_LEN)?;
+        Self::from_key_blob(public)
     }
 
     /// Decode RFC 7468 `PUBLIC KEY` text (§13) with [`Self::from_spki_der`].
@@ -259,7 +260,7 @@ impl Ed25519PublicKey {
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let public = fields.next()?;
-        let bytes = biguint_to_fixed_be(&public, 32)?;
+        let bytes = biguint_to_fixed_be(&public, SEED_LEN)?;
         Self::from_key_blob(&bytes)
     }
 
@@ -426,7 +427,7 @@ impl Ed25519PrivateKey {
     /// ignored.
     #[must_use]
     pub fn from_pkcs8_der(der: &[u8]) -> Option<Self> {
-        let (seed, public_key) = curve_pkix::private_key_from_pkcs8(der, &ID_ED25519, 32)?;
+        let (seed, public_key) = curve_pkix::private_key_from_pkcs8(der, &ID_ED25519, SEED_LEN)?;
         let key = Self::from_key_blob(seed)?;
         match public_key {
             Some(public_key) if public_key != key.public.to_key_blob() => None,
@@ -449,7 +450,7 @@ impl Ed25519PrivateKey {
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let seed = fields.next()?;
-        let mut bytes = biguint_to_fixed_be(&seed, 32)?;
+        let mut bytes = biguint_to_fixed_be(&seed, SEED_LEN)?;
         let key = Self::from_key_blob(&bytes);
         crate::ct::zeroize_slice(bytes.as_mut_slice());
         key
@@ -549,7 +550,7 @@ impl Ed25519Signature {
     /// The response scalar `S`.
     #[must_use]
     pub fn response(&self) -> BigUint {
-        le_to_biguint(&self.encoded_s)
+        BigUint::from_le_bytes(&self.encoded_s)
     }
 
     /// Standard 64-byte signature encoding `R || S`.
@@ -634,7 +635,7 @@ fn curve() -> &'static TwistedEdwardsCurve {
 fn expand_seed(mut seed: [u8; SEED_LEN]) -> Ed25519PrivateKey {
     let mut digest = Sha512::digest(&seed);
     let mut scalar_bytes = [0u8; SEED_LEN];
-    scalar_bytes.copy_from_slice(&digest[..32]);
+    scalar_bytes.copy_from_slice(&digest[..SEED_LEN]);
     clamp_scalar(&mut scalar_bytes);
     let scalar = BigUint::from_le_bytes(&scalar_bytes);
 
@@ -647,7 +648,10 @@ fn expand_seed(mut seed: [u8; SEED_LEN]) -> Ed25519PrivateKey {
     let public_point = ed25519_group::scalar_mul_base(&scalar_bytes);
     let encoded = ed25519_group::compress(&public_point);
     let (public_x, public_y) = ed25519_group::affine(&public_point);
-    let point = EdwardsPoint::new(le_to_biguint(&public_x), le_to_biguint(&public_y));
+    let point = EdwardsPoint::new(
+        BigUint::from_le_bytes(&public_x),
+        BigUint::from_le_bytes(&public_y),
+    );
     let public = Ed25519PublicKey {
         point,
         point_table: OnceLock::new(),
@@ -691,13 +695,6 @@ fn challenge_digest(
     Sha512::digest(&transcript)
 }
 
-/// A 32-byte little-endian coordinate as a big integer.
-fn le_to_biguint(bytes: &[u8; SEED_LEN]) -> BigUint {
-    let mut be = *bytes;
-    be.reverse();
-    BigUint::from_be_bytes(&be)
-}
-
 /// Compute the Ed25519 challenge scalar `k = H(R || A || M) mod n`.
 fn challenge_scalar(r_point: &EdwardsPoint, a_point: &EdwardsPoint, message: &[u8]) -> BigUint {
     let mut transcript = curve().encode_point(r_point);
@@ -720,22 +717,12 @@ fn decode_point(bytes: &[u8]) -> Option<EdwardsPoint> {
     curve().decode_point(bytes)
 }
 
+/// `value` as exactly `len` big-endian octets, or `None` if it needs more.
+///
+/// The private-key XML path passes the seed through here. The octets are
+/// written straight into the returned buffer, so no second copy is made.
 fn biguint_to_fixed_be(value: &BigUint, len: usize) -> Option<Vec<u8>> {
-    let mut bytes = value.to_be_bytes();
-    if bytes.len() > len {
-        crate::ct::zeroize_slice(bytes.as_mut_slice());
-        return None;
-    }
-    if bytes.len() == len {
-        return Some(bytes);
-    }
-    // The private-key XML path passes the seed through here: the unpadded
-    // copy is wiped once the padded one exists.
-    let mut padded = Vec::with_capacity(len);
-    padded.resize(len - bytes.len(), 0u8);
-    padded.extend_from_slice(&bytes);
-    crate::ct::zeroize_slice(bytes.as_mut_slice());
-    Some(padded)
+    (value.bits() <= 8 * len).then(|| value.to_be_bytes_padded(len))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
