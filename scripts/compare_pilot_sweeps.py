@@ -21,53 +21,45 @@ TABLES = {
 }
 
 
-def rows(path: Path, key_len: int) -> tuple[dict, list]:
-    """{case: (reading, interval width)} and the cases in file order."""
-    out, order = {}, []
+def readings(path, key_len):
+    """{case: reading} of one table file, in file order."""
+    out = {}
     for line in path.read_text().splitlines():
-        if not line.startswith("|") or set(line) <= set("|- "):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = [cell.strip() for cell in line.strip("| ").split("|")]
         try:
-            # Tables before 2026-09-28 print the width with a sign in front.
-            reading, width = float(cells[key_len]), float(cells[key_len + 1].lstrip("±"))
+            out[tuple(cells[:key_len])] = float(cells[key_len])
         except (ValueError, IndexError):
-            continue  # a header row
-        key = tuple(cells[:key_len])
-        out[key] = (reading, width)
-        order.append(key)
-    return out, order
+            pass  # not a data row
+    return out
 
 
-def main() -> None:
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--before", action="append", required=True, type=Path)
     parser.add_argument("--after", required=True, type=Path)
-    parser.add_argument("--before-label", default="before")
-    parser.add_argument("--after-label", default="after")
-    parser.add_argument("--title", default="Comparison")
+    parser.add_argument("--before-label", required=True)
+    parser.add_argument("--after-label", required=True)
+    parser.add_argument("--title", required=True)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
 
     labels = [args.before_label] + [f"{args.before_label} again"] * (len(args.before) - 1)
     out = [f"# {args.title}", ""]
     for name, (key_len, heading) in TABLES.items():
-        befores = [rows(d / name, key_len) for d in args.before]
-        after, _ = rows(args.after / name, key_len)
-        order = befores[0][1]
+        befores = [readings(d / name, key_len) for d in args.before]
+        after = readings(args.after / name, key_len)
         out += [f"## {heading}", "",
                 "| Case | " + " | ".join(labels) + f" | {args.after_label} | {args.after_label} / {args.before_label} |",
                 "|---|" + "---:|" * (len(labels) + 2)]
         ratios, spread = [], []
-        for key in order:
-            readings = [table[key][0] for table, _ in befores]
-            mean = sum(readings) / len(readings)
-            ratio = after[key][0] / mean
+        for case in befores[0]:
+            before = [table[case] for table in befores]
+            ratio = after[case] / (sum(before) / len(before))
             ratios.append(ratio)
-            spread.append(max(readings) / min(readings) - 1)
-            label = " ".join(cell for cell in key if cell)
-            out.append(f"| `{label}` | " + " | ".join(f"{r:g}" for r in readings)
-                       + f" | {after[key][0]:g} | {ratio:.3f} |")
+            spread.append(max(before) / min(before) - 1)
+            label = " ".join(cell for cell in case if cell)
+            out.append(f"| `{label}` | " + " | ".join(f"{r:g}" for r in before)
+                       + f" | {after[case]:g} | {ratio:.3f} |")
         out.append("")
         ratios.sort()
         spread.sort()

@@ -13,24 +13,17 @@ from pathlib import Path
 
 NEAR_MEDIAN = 0.03
 
-d = Path(sys.argv[1])
-samples = []
-for line in (d / "freq.log").read_text().splitlines():
-    parts = line.split()
-    if len(parts) == 2:
-        try:
-            samples.append((float(parts[0]), int(parts[1])))
-        except ValueError:
-            pass
+run = Path(sys.argv[1])
+# A line cut short when the sampler was stopped has one field and is skipped.
+samples = [(float(fields[0]), int(fields[1]))
+           for fields in map(str.split, (run / "freq.log").read_text().splitlines())
+           if len(fields) == 2]
 print(f"{len(samples)} samples over {samples[-1][0] - samples[0][0]:.1f} s")
-for line in (d / "suites.txt").read_text().splitlines():
+for line in (run / "suites.txt").read_text().splitlines():
     name, start = line.split()
     start = float(start)
-    seconds = float((d / f"{name}.time").read_text().split()[0])
+    seconds = float((run / f"{name}.time").read_text().split()[0])
     window = sorted(khz for t, khz in samples if start <= t <= start + seconds)
-    if not window:
-        print(f"{name}: no samples")
-        continue
     median = window[len(window) // 2]
     near = sum(1 for khz in window if abs(khz - median) <= NEAR_MEDIAN * median)
     print(f"{name}: {seconds:.2f} s, {len(window)} samples, "
