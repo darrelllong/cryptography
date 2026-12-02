@@ -12,15 +12,21 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 ### Fixed
 - The key-blob, PEM and XML decoders of EdDSA, Edwards-DH and
   Edwards-ElGamal accepted the neutral element written as the coordinates
-  `(0, 1)` as a public key. Under that EdDSA key `S·G = R + e·A` reduces to
-  `S·G = R`, so `(S·G, S)` verified for every message; Edwards-DH agreed on
-  the neutral element's encoding whatever the private scalar; and an
-  Edwards-ElGamal ciphertext's `C2` was the plaintext point.
-  `EdwardsPoint::new` now gives the neutral element for `(0, 1)` and
-  `is_neutral` answers by value, so every decoder refuses it. The compressed
-  wire form was not affected. `EdDsaPrivateKey::sign_message` also tries at
-  most `MAX_NONCE_DRAWS` nonces, where it looped without end on a curve
-  built with a base point of the wrong order.
+  `(0, 1)`, as a public key and as the base point of an explicit curve. Under
+  that EdDSA key `S·G = R + e·A` reduces to `S·G = R`, so `(S·G, S)` verified
+  for every message; Edwards-DH agreed on the neutral element's encoding
+  whatever the private scalar; and an Edwards-ElGamal ciphertext's `C2` was
+  the plaintext point. `EdwardsPoint::new` now gives the neutral element for
+  `(0, 1)`, `is_neutral` answers by value, and
+  `TwistedEdwardsCurve::from_explicit` refuses a neutral base point, so every
+  decoder refuses both. The compressed wire form was not affected.
+- `EdDsaPrivateKey::sign_message` looped without end under a key whose curve
+  has a neutral base point, which a key blob could carry. It tries at most
+  `MAX_NONCE_DRAWS` nonces.
+- The Edwards-ElGamal ciphertext decoders documented that they refuse a
+  neutral component and accepted one written as `(0, 1)` in either position.
+  They refuse a neutral `C1` and accept a neutral `C2`, the encryption of
+  `M = −k·Q`, as EC-ElGamal's do.
 - `Paillier::from_primes_with_base` accepted a base that is not a unit modulo
   `n`. A multiple of `n` made the constructor panic where it documents
   `None`; a base sharing one prime with `n` could yield a key pair whose
@@ -34,7 +40,7 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   minimal-length copy of the encoded message in RSA's I2OSP during OAEP
   decoding; the last keystream block of CTR_DRBG's `generate`; the copy of
   `C` in Hash_DRBG's `generate`; and the first X25519 agreement of HPKE's
-  `AuthEncap` and `AuthDecap` when the second fails.
+  `AuthDecap` when the sender's key is of low order and the second fails.
 - The counter increments of CTR, GCM, SIV, EAX and CTR_DRBG stopped at the
   first byte that did not carry, so their time depended on the counter's
   trailing `0xff` bytes, and some of those counters are secret (CTR_DRBG's
@@ -56,6 +62,10 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   template GNU `mktemp` refuses, and `bench_ees_only.sh` expanded an empty
   array under `set -u`, which bash 3.2 rejects. The radar chart generator
   wrote titles and units into the SVG unescaped.
+- `bench_mlkem_ref.sh`, `bench_mldsa_ref.sh` and `bench_ees_only.sh` ran
+  Pilot with no session limit and stopped on any failure. They go through
+  the shared invocation, which passes `PILOT_SESSION_LIMIT` and marks a case
+  that reaches it `(limit)`.
 - The README's command for the RFC 7748 million-iteration test ran no test.
 
 ### Changed

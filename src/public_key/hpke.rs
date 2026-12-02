@@ -493,8 +493,8 @@ fn decap(enc: &[u8], recipient: &X25519PrivateKey) -> Option<Vec<u8>> {
 
 /// `dh = DH(sk1, pk1) ‖ DH(sk2, pk2)`, the concatenation `AuthEncap` and
 /// `AuthDecap` extract from (§4.1). Each agreement is wiped once copied, and
-/// what was copied is wiped when the second agreement fails, as it does on a
-/// low-order public key.
+/// what was copied is wiped when the second agreement fails: in `AuthDecap`,
+/// on a sender's key of low order.
 fn concatenated_agreements(
     first: (&X25519PrivateKey, &X25519PublicKey),
     second: (&X25519PrivateKey, &X25519PublicKey),
