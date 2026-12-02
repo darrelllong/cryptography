@@ -1562,8 +1562,9 @@ macro_rules! define_ntru_kem {
         impl $pk_ty {
             /// Parse a public key from its specification encoding. Returns
             /// `None` exactly when `bytes.len() != PUBLIC_KEY_BYTES` (this
-            /// parameter set's fixed length); the content is not otherwise
-            /// validated, so any correctly-sized byte string is accepted.
+            /// parameter set's fixed length). The specification defines no
+            /// validity test for a public key: `unpack_Rq0` (§1.8.4) decodes
+            /// every byte array of that length.
             #[must_use]
             pub fn from_wire_bytes(bytes: &[u8]) -> Option<Self> {
                 let bytes = <[u8; PUBLIC_KEY_BYTES]>::try_from(bytes).ok()?;

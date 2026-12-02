@@ -33,7 +33,8 @@ const BLOCK_BITS: usize = 8 * BLOCK_BYTES;
 const OFFSET_TABLE: usize = 64;
 
 /// Longest nonce RFC 7253 §4.2 admits, in bytes: the nonce block leaves
-/// 120 bits for `zeros(120-bitlen(N)) || 1 || N`.
+/// 120 bits for `zeros(120-bitlen(N)) || 1 || N`. §4.2 sets no minimum, so
+/// the empty nonce is a nonce.
 const MAX_NONCE_BYTES: usize = 15;
 
 /// Bits of the nonce block that carry `num2str(TAGLEN mod 128,7)` (RFC 7253
@@ -245,6 +246,13 @@ fn hash_associated_data<C: BlockCipher>(
 /// ciphertexts that claim another length under the same key. `decrypt` takes
 /// only a `TAG_LEN`-byte tag, so one mode value never verifies a tag of
 /// another length; keep each key with one `TAG_LEN`.
+///
+/// # Nonce length
+///
+/// A nonce is 0 to 15 bytes, the strings of no more than 120 bits that
+/// OCB-ENCRYPT and OCB-DECRYPT take (RFC 7253 §4.2, §4.3). The parameter
+/// sets §3.1 registers for the RFC 5116 interface have `N_MIN` of one byte
+/// and `N_MAX` of fifteen.
 ///
 /// # Nonce reuse
 ///
@@ -588,6 +596,26 @@ mod tests {
         let block = nonce_block_from_bytes(64, &long);
         assert_eq!(block[0], 0x81);
         assert_eq!(block[1..], long);
+        // The empty N is 120 zero bits and the 1 bit: the block's last bit.
+        let mut empty = [0u8; 16];
+        empty[15] = 0x01;
+        assert_eq!(nonce_block_from_bytes(128, &[]), empty);
+    }
+
+    /// RFC 7253 §4.2 takes any nonce of at most 120 bits, the empty one
+    /// included: it seals and opens like any other and is distinct from
+    /// every other nonce.
+    #[test]
+    fn the_empty_nonce_seals_and_opens() {
+        let ocb = Ocb::<Aes128>::new(Aes128::new(&[0x42; 16]));
+        let mut data = *b"sixteen byte msg";
+        let tag = ocb.encrypt(&[], b"header", &mut data);
+        let mut under_zero_byte = *b"sixteen byte msg";
+        let other_tag = ocb.encrypt(&[0x00], b"header", &mut under_zero_byte);
+        assert_ne!((data, tag), (under_zero_byte, other_tag));
+        assert!(!ocb.decrypt(&[0x00], b"header", &mut data.clone(), &tag));
+        assert!(ocb.decrypt(&[], b"header", &mut data, &tag));
+        assert_eq!(&data, b"sixteen byte msg");
     }
 
     fn seal<const TAG_LEN: usize>(
