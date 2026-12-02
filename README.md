@@ -227,7 +227,7 @@ parameter sizes, and benchmarks. The current HQC implementation reproduces all
 300 published KAT records, 120 Reed-Solomon records, and 32 independently
 generated rejection cases. Its [review](review/2026-11-30-hqc-clarity/README.md)
 describes its conformance checks. Published performance numbers come from
-the [December sweep](bench/sweep-2026-12-01/README.md).
+the [December sweep](bench/sweep-2026-12-02/README.md).
 
 ## Timing and secret handling
 
@@ -361,7 +361,7 @@ The sweep scripts accept these settings:
 Tables report the mean and **full confidence-interval width**, not a half-width.
 Pilot chooses repetitions and stopping points from the measurements.
 [BENCHMARKING.md](BENCHMARKING.md) explains the conventions. The
-[sweep of December 1–2, 2026](bench/sweep-2026-12-01/README.md) records the hosts,
+[sweep of December 2, 2026](bench/sweep-2026-12-02/README.md) records the hosts,
 settings and per-host tables behind the published columns. The earlier
 [HQC run](bench/hqc-2026-11-30/README.md) preserves the source revision,
 settings and raw results for that scheme's targeted review.

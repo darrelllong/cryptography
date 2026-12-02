@@ -6,10 +6,10 @@ from go_fast_radar import generate_svg as render
 OUTPUT = Path(__file__).with_name("apple-go-fast-radar.svg")
 
 DATA = [
-    ("AES-128", "MiB/s", 11735.99, 546.04),
-    ("AES-256", "MiB/s", 8730.42, 379.15),
-    ("SHA-256", "MiB/s", 2664.87, 364.65),
-    ("GHASH", "Mops/s", 367.08, 10.01),
+    ("AES-128", "MiB/s", 11363.64, 528.90),
+    ("AES-256", "MiB/s", 8179.96, 374.18),
+    ("SHA-256", "MiB/s", 2751.60, 371.34),
+    ("GHASH", "Mops/s", 401.33, 10.31),
 ]
 
 def generate_svg() -> str:

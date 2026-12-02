@@ -115,18 +115,24 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   compressed.
 
 - The published benchmark tables are one sweep: every column was measured on
-  December 1–2, 2026 at this release, with Pilot `a6e6e77`, one preset and one
-  procedure, on a Cortex-A76 (`darby`), a Cortex-X925 (`hathor`) and a Ryzen
-  AI Max+ 395 (`singerie`). HQC and UOV are in the full public-key suite, and
-  the radar charts are redrawn from the same tables. The EPYC 7452 and
-  i5-8259U columns of 2026-09-23 are no longer printed; their tables stay in
-  `bench/sweep-2026-09-23/`. The keystream-size table, the fast-and-Ct chart
-  and the `fast/` comparisons were measured again at the same commit, the
-  last on an Apple M4 Pro and on the Ryzen. Against 0.8.1 on the Ryzen,
-  Rabbit is 1.35 times faster and Salsa20 1.11 times, and Rabin encryption
-  takes 0.43 of its time. `bench/sweep-2026-12-01/README.md` has the hosts,
-  the procedure, the case-by-case comparison, and a record of how far single
-  cases moved between builds of nearly the same source.
+  December 2, 2026 at `833856a`, the library of this release, with Pilot
+  `a6e6e77`, one preset and one procedure, on a Cortex-A76 (`darby`), a
+  Cortex-X925 (`hathor`) and a Ryzen AI Max+ 395 (`singerie`). HQC and UOV are
+  in the full public-key suite, and the radar charts are redrawn from the
+  same tables. The EPYC 7452 and i5-8259U columns of 2026-09-23 are no longer
+  printed; their tables stay in `bench/sweep-2026-09-23/`. The keystream-size
+  table, the fast-and-Ct chart and the `fast/` comparisons were measured at
+  the same commit, the last on an Apple M4 Pro and on the Ryzen. Against
+  0.8.1 on the Ryzen, Rabbit is 1.36 times faster and Salsa20 1.09 times, and
+  Rabin encryption takes 0.43 of its time. Against the sweep of December 1 on
+  the three hosts, X25519 is 1.25 to 1.35 times faster and Ed25519 signing
+  1.12 to 1.14 times; on the Ryzen, the Cortex-X925 and the Cortex-A76 the
+  AES `Ct` types run at 0.92, 0.70 and 0.86 of their rate there and
+  `GrasshopperCt` at 0.74, 0.71 and 0.51, the cost of the barrier; and `edwards_elgamal_decrypt` takes 2.4 times as long, with its
+  two validations. `bench/sweep-2026-12-02/README.md` has the hosts and the
+  comparison, and `bench/sweep-2026-12-01/README.md` the procedure and a
+  record of how far single cases moved between builds of nearly the same
+  source.
 - `scripts/splice_pilot_tables.py` replaces a document's benchmark tables
   with merged ones by section heading, and `scripts/compare_pilot_sweeps.py`
   writes a case-by-case comparison of two releases from their sweep tables.

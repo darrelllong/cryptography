@@ -246,12 +246,12 @@ material. Expanding a password through a DRBG does not make it a strong seed.
 
 ## Symmetric Performance
 
-Every number in this section was measured on December 1–2, 2026 at cryptography
-`4faab92` (0.8.2). The cipher and hash tables are one sweep on three hosts;
-[bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md) has the per-host
+Every number in this section was measured on 2026-12-02 at cryptography
+`833856a` (0.9.0). The cipher and hash tables are one sweep on three hosts;
+[bench/sweep-2026-12-02](bench/sweep-2026-12-02/README.md) has the per-host
 tables, the host records, the procedure and the merge commands. It also
-compares 0.8.1 with 0.8.2 case by case and records how far single cases moved
-between builds of nearly the same source.
+compares each case with its reading of 2026-12-01 at `4faab92`, whose record is
+[bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md).
 
 `pilot_cipher` encrypts a 262,144-byte buffer per round, a block at a time for
 a block cipher and in one `fill` for a stream cipher, and prints MB/s.
@@ -276,138 +276,138 @@ the rounds Pilot ran.
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| aes128 | 128 | 128 | 201.6 | 1.169 | 67 | 500.9 | 6.211 | 50 | 534.8 | 3.539 | 50 |
-| aes128ct | 128 | 128 | 25.93 | 0.03915 | 50 | 66.09 | 0.07733 | 200 | 56.11 | 0.1083 | 50 |
-| aes192 | 128 | 192 | 171.1 | 1.475 | 50 | 418.4 | 4.552 | 62 | 450.7 | 4.559 | 50 |
-| aes192ct | 128 | 192 | 21.53 | 0.01909 | 59 | 54.8 | 0.05276 | 153 | 46.56 | 0.07474 | 50 |
-| aes256 | 128 | 256 | 149.4 | 1.412 | 50 | 364.6 | 3.441 | 50 | 394.6 | 2.119 | 50 |
-| aes256ct | 128 | 256 | 18.49 | 0.0163 | 50 | 46.68 | 0.06851 | 58 | 39.86 | 0.03678 | 50 |
+| aes128 | 128 | 128 | 200.4 | 1.905 | 50 | 474 | 9.147 | 50 | 533 | 4.045 | 63 |
+| aes128ct | 128 | 128 | 22.17 | 0.02002 | 50 | 46.21 | 0.04225 | 111 | 51.69 | 0.06374 | 50 |
+| aes192 | 128 | 192 | 170.3 | 1.222 | 58 | 420.7 | 6.3 | 50 | 454.8 | 1.789 | 50 |
+| aes192ct | 128 | 192 | 18.44 | 0.01017 | 50 | 38.31 | 0.05458 | 50 | 42.81 | 0.04779 | 50 |
+| aes256 | 128 | 256 | 150.7 | 0.862 | 51 | 361.3 | 4.045 | 50 | 393.4 | 3.899 | 50 |
+| aes256ct | 128 | 256 | 15.85 | 0.0119 | 50 | 32.53 | 0.01361 | 222 | 36.53 | 0.03186 | 50 |
 
 ### Camellia
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| camellia128 | 128 | 128 | 71.31 | 0.1233 | 106 | 139.8 | 0.5909 | 50 | 169.6 | 0.6202 | 50 |
-| camellia128ct | 128 | 128 | 3.949 | 0.03636 | 50 | 11.92 | 0.01176 | 50 | 10.03 | 0.004731 | 50 |
-| camellia192 | 128 | 192 | 53.66 | 0.05426 | 100 | 104 | 0.2387 | 50 | 127 | 0.5564 | 50 |
-| camellia192ct | 128 | 192 | 2.959 | 0.02895 | 50 | 8.938 | 0.008966 | 50 | 7.517 | 0.002553 | 50 |
-| camellia256 | 128 | 256 | 53.63 | 0.06062 | 100 | 103.9 | 0.4383 | 50 | 127.1 | 0.3727 | 50 |
-| camellia256ct | 128 | 256 | 2.965 | 0.02749 | 50 | 8.937 | 0.008985 | 50 | 7.516 | 0.003284 | 50 |
+| camellia128 | 128 | 128 | 71.57 | 0.1213 | 100 | 139.3 | 0.3013 | 100 | 167.1 | 0.7901 | 50 |
+| camellia128ct | 128 | 128 | 3.958 | 0.03357 | 50 | 11.93 | 0.01174 | 50 | 10.02 | 0.005552 | 50 |
+| camellia192 | 128 | 192 | 53.67 | 0.09911 | 53 | 103.9 | 0.2913 | 50 | 125.4 | 0.3601 | 50 |
+| camellia192ct | 128 | 192 | 2.956 | 0.03018 | 50 | 8.943 | 0.008355 | 50 | 7.516 | 0.009207 | 50 |
+| camellia256 | 128 | 256 | 53.64 | 0.1055 | 50 | 103.8 | 0.3237 | 50 | 125.3 | 0.4299 | 50 |
+| camellia256ct | 128 | 256 | 2.964 | 0.02864 | 50 | 8.943 | 0.007016 | 50 | 7.513 | 0.002462 | 50 |
 
 ### CAST-128
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| cast128 | 64 | 128 | 86.68 | 0.3499 | 50 | 182.5 | 0.8476 | 50 | 215.8 | 0.9822 | 50 |
-| cast128ct | 64 | 128 | 1.287 | 6.711e-05 | 50 | 5.089 | 0.00202 | 50 | 3.626 | 0.001025 | 50 |
+| cast128 | 64 | 128 | 94.24 | 0.5131 | 50 | 190.6 | 1.246 | 50 | 231.4 | 0.9402 | 50 |
+| cast128ct | 64 | 128 | 1.288 | 0.0001169 | 50 | 5.093 | 0.001716 | 50 | 3.625 | 0.001048 | 50 |
 
 ### DES / 3DES
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| des | 64 | 56 | 40.42 | 0.07375 | 58 | 80.2 | 0.1932 | 100 | 72.62 | 0.1452 | 50 |
-| desct | 64 | 56 | 3.591 | 0.0004419 | 50 | 9.806 | 0.007364 | 50 | 6.899 | 0.001295 | 50 |
-| 3des | 64 | 168 | 13.62 | 0.008621 | 50 | 25.64 | 0.07936 | 50 | 22.02 | 0.02122 | 50 |
-| 3desct | 64 | 168 | 1.199 | 0.0001558 | 50 | 3.262 | 0.0004727 | 83 | 2.299 | 0.0002669 | 50 |
+| des | 64 | 56 | 40.53 | 0.05858 | 74 | 80.35 | 0.1398 | 57 | 72.7 | 0.1234 | 50 |
+| desct | 64 | 56 | 3.591 | 0.001037 | 50 | 9.455 | 0.01543 | 351 | 6.9 | 0.001345 | 50 |
+| 3des | 64 | 168 | 13.62 | 0.03708 | 50 | 25.62 | 0.04155 | 50 | 21.97 | 0.01747 | 50 |
+| 3desct | 64 | 168 | 1.198 | 0.0002534 | 50 | 3.141 | 0.003932 | 50 | 2.297 | 0.0003023 | 50 |
 
 ### Grasshopper (GOST R 34.12-2015)
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| grasshopper | 128 | 256 | 87.48 | 1.245 | 50 | 231.9 | 0.8935 | 100 | 181.5 | 0.6897 | 50 |
-| grasshopperct | 128 | 256 | 2.552 | 0.01619 | 51 | 6.518 | 0.004846 | 50 | 5.363 | 0.002359 | 50 |
+| grasshopper | 128 | 256 | 88.09 | 1.036 | 50 | 214.5 | 1.239 | 67 | 181.6 | 0.9185 | 50 |
+| grasshopperct | 128 | 256 | 1.309 | 0.004024 | 50 | 4.636 | 0.004559 | 100 | 3.984 | 0.001383 | 50 |
 
 ### Magma (GOST R 34.12-2015)
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| magma | 64 | 256 | 37.04 | 0.02124 | 100 | 67.9 | 0.09569 | 50 | 77.15 | 0.4079 | 50 |
-| magmact | 64 | 256 | 4.417 | 0.0007027 | 50 | 15.25 | 0.007069 | 50 | 12.62 | 0.002957 | 50 |
+| magma | 64 | 256 | 37.02 | 0.04394 | 50 | 67.95 | 0.1938 | 50 | 76.99 | 0.484 | 50 |
+| magmact | 64 | 256 | 4.417 | 0.000828 | 50 | 15.24 | 0.01041 | 87 | 12.62 | 0.001892 | 50 |
 
 ### PRESENT
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| present80 | 64 | 80 | 5.924 | 0.001417 | 50 | 15.24 | 0.009291 | 50 | 5.776 | 0.00234 | 54 |
-| present80ct | 64 | 80 | 1.473 | 9.58e-05 | 50 | 4.697 | 0.0009873 | 50 | 2.63 | 0.0003326 | 203 |
-| present128 | 64 | 128 | 5.922 | 0.002 | 50 | 15.23 | 0.008509 | 50 | 5.777 | 0.002227 | 50 |
-| present128ct | 64 | 128 | 1.473 | 0.0003773 | 50 | 4.694 | 0.001127 | 50 | 2.63 | 0.0002416 | 50 |
+| present80 | 64 | 80 | 5.924 | 0.0009616 | 108 | 14.19 | 0.04083 | 834 | 5.768 | 0.001028 | 50 |
+| present80ct | 64 | 80 | 1.473 | 0.0005241 | 50 | 4.561 | 0.005483 | 50 | 2.63 | 0.0002682 | 50 |
+| present128 | 64 | 128 | 5.923 | 0.001122 | 69 | 14.74 | 0.2111 | 750 | 5.769 | 0.001492 | 50 |
+| present128ct | 64 | 128 | 1.473 | 0.0003313 | 50 | 4.64 | 0.01799 | 470 | 2.629 | 0.0003585 | 50 |
 
 ### SEED
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| seed | 128 | 128 | 39.48 | 0.04162 | 64 | 81.04 | 0.1812 | 50 | 85.13 | 0.1445 | 52 |
-| seedct | 128 | 128 | 2.952 | 0.02065 | 50 | 8.231 | 0.006638 | 50 | 6.93 | 0.0009713 | 50 |
+| seed | 128 | 128 | 39.55 | 0.0382 | 89 | 81.08 | 0.2068 | 50 | 85.09 | 0.1371 | 56 |
+| seedct | 128 | 128 | 2.929 | 0.02638 | 50 | 8.222 | 0.008467 | 50 | 6.922 | 0.001038 | 50 |
 
 ### Serpent
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| serpent128 | 128 | 128 | 14.93 | 0.02448 | 50 | 33.31 | 0.05125 | 50 | 32.62 | 0.0791 | 50 |
-| serpent192 | 128 | 192 | 15.17 | 0.04118 | 50 | 33.41 | 0.02307 | 91 | 32.55 | 0.09222 | 50 |
-| serpent256 | 128 | 256 | 14.93 | 0.02515 | 50 | 33.3 | 0.05249 | 50 | 32.56 | 0.09296 | 50 |
+| serpent128 | 128 | 128 | 15.09 | 0.05261 | 50 | 32.71 | 0.04112 | 50 | 32.63 | 0.06913 | 50 |
+| serpent192 | 128 | 192 | 15.13 | 0.04461 | 50 | 32.73 | 0.03164 | 100 | 32.58 | 0.08357 | 50 |
+| serpent256 | 128 | 256 | 15.12 | 0.04877 | 50 | 32.75 | 0.03336 | 114 | 32.58 | 0.0716 | 69 |
 
 ### SM4
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sm4 | 128 | 128 | 98.57 | 0.3605 | 50 | 178.9 | 0.6742 | 53 | 233.6 | 0.9098 | 50 |
-| sm4ct | 128 | 128 | 4.339 | 0.04183 | 50 | 12.15 | 0.01122 | 50 | 10.35 | 0.008509 | 61 |
+| sm4 | 128 | 128 | 98.86 | 0.3543 | 50 | 179.2 | 1.153 | 50 | 233.5 | 0.9006 | 50 |
+| sm4ct | 128 | 128 | 4.364 | 0.03296 | 50 | 12.1 | 0.01617 | 50 | 10.33 | 0.006414 | 50 |
 
 ### Twofish
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| twofish128 | 128 | 128 | 155.7 | 1.097 | 50 | 315.4 | 3.023 | 50 | 366.1 | 2.45 | 50 |
-| twofish128ct | 128 | 128 | 0.7222 | 0.0002074 | 50 | 2.142 | 0.0003887 | 50 | 1.924 | 0.0007628 | 50 |
-| twofish192 | 128 | 192 | 155.8 | 1.085 | 50 | 315.8 | 2.807 | 50 | 366.6 | 2.054 | 50 |
-| twofish192ct | 128 | 192 | 0.55 | 6.718e-05 | 50 | 1.591 | 0.0003044 | 50 | 1.412 | 0.002208 | 50 |
-| twofish256 | 128 | 256 | 155.7 | 1.035 | 50 | 316.1 | 2.892 | 50 | 366.6 | 3.393 | 50 |
-| twofish256ct | 128 | 256 | 0.447 | 5.399e-05 | 62 | 1.262 | 0.0003447 | 79 | 1.127 | 0.001253 | 50 |
+| twofish128 | 128 | 128 | 155.4 | 1.026 | 50 | 314.7 | 4.072 | 50 | 367.1 | 2.488 | 50 |
+| twofish128ct | 128 | 128 | 0.7134 | 0.0002377 | 50 | 2.019 | 0.0006518 | 50 | 1.93 | 0.0008945 | 50 |
+| twofish192 | 128 | 192 | 155.7 | 0.9478 | 50 | 314.6 | 5.328 | 50 | 366.8 | 3.307 | 50 |
+| twofish192ct | 128 | 192 | 0.5414 | 0.0002364 | 50 | 1.55 | 0.0002432 | 81 | 1.517 | 0.004509 | 50 |
+| twofish256 | 128 | 256 | 156.1 | 0.7701 | 50 | 315.3 | 3.13 | 59 | 368.2 | 1.989 | 50 |
+| twofish256ct | 128 | 256 | 0.4353 | 0.0002193 | 50 | 1.243 | 0.0001649 | 50 | 1.196 | 0.0003032 | 50 |
 
 ### Simon
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| simon32_64 | 32 | 64 | 45.08 | 0.09329 | 50 | 87.9 | 0.1429 | 73 | 99.82 | 0.2049 | 50 |
-| simon48_72 | 48 | 72 | 59.05 | 0.1251 | 75 | 114.4 | 0.1747 | 100 | 130.8 | 0.3369 | 50 |
-| simon48_96 | 48 | 96 | 59.04 | 0.1562 | 50 | 114.3 | 0.3364 | 50 | 130.7 | 0.141 | 198 |
-| simon64_96 | 64 | 96 | 76.34 | 0.5265 | 50 | 154 | 0.4133 | 100 | 175 | 0.5627 | 50 |
-| simon64_128 | 64 | 128 | 75.17 | 1.063 | 50 | 148.3 | 0.2816 | 150 | 166.4 | 0.2973 | 122 |
-| simon96_96 | 96 | 96 | 78.4 | 0.3469 | 50 | 152.8 | 0.2833 | 150 | 173.2 | 0.7228 | 50 |
-| simon96_144 | 96 | 144 | 75.88 | 0.1025 | 150 | 146.9 | 0.2719 | 100 | 166.5 | 0.6084 | 50 |
-| simon128_128 | 128 | 128 | 163.3 | 1.239 | 50 | 323.2 | 4.043 | 50 | 285.6 | 1.028 | 104 |
-| simon128_192 | 128 | 192 | 160.3 | 0.9868 | 50 | 315.5 | 4.039 | 50 | 283.3 | 1.681 | 66 |
-| simon128_256 | 128 | 256 | 154.4 | 1.03 | 50 | 304.5 | 2.312 | 56 | 267.5 | 1.454 | 50 |
+| simon32_64 | 32 | 64 | 45.15 | 0.05047 | 117 | 88.02 | 0.1744 | 66 | 99.8 | 0.1776 | 50 |
+| simon48_72 | 48 | 72 | 59.01 | 0.1175 | 50 | 114.5 | 0.5096 | 50 | 130.7 | 0.166 | 100 |
+| simon48_96 | 48 | 96 | 59.01 | 0.07935 | 100 | 114.5 | 0.3599 | 50 | 120.3 | 0.2113 | 68 |
+| simon64_96 | 64 | 96 | 78.97 | 0.9718 | 53 | 154.2 | 0.6025 | 67 | 174.6 | 0.415 | 94 |
+| simon64_128 | 64 | 128 | 74.47 | 0.954 | 50 | 148.4 | 0.3869 | 84 | 166.4 | 0.5712 | 50 |
+| simon96_96 | 96 | 96 | 78.29 | 0.3745 | 50 | 153 | 0.6512 | 51 | 172.9 | 0.6938 | 54 |
+| simon96_144 | 96 | 144 | 75.68 | 0.3014 | 50 | 146.8 | 0.3958 | 68 | 166.2 | 0.2763 | 140 |
+| simon128_128 | 128 | 128 | 162.3 | 1.204 | 50 | 322.9 | 3.507 | 50 | 286.1 | 1.489 | 50 |
+| simon128_192 | 128 | 192 | 160.4 | 1.351 | 50 | 317.4 | 4.071 | 50 | 283.7 | 1.998 | 50 |
+| simon128_256 | 128 | 256 | 153.3 | 0.9338 | 50 | 304.4 | 3.221 | 50 | 267.7 | 1.52 | 50 |
 
 ### Speck
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| speck32_64 | 32 | 64 | 71.34 | 0.2303 | 50 | 156.1 | 0.3318 | 100 | 222.3 | 0.229 | 50 |
-| speck48_72 | 48 | 72 | 105.3 | 0.2726 | 280 | 231.8 | 0.8118 | 100 | 320 | 2.436 | 50 |
-| speck48_96 | 48 | 96 | 111.5 | 0.5246 | 50 | 243.1 | 1.588 | 58 | 297.2 | 2.485 | 50 |
-| speck64_96 | 64 | 96 | 119.5 | 0.7074 | 50 | 252 | 0.9299 | 100 | 455.8 | 4.705 | 50 |
-| speck64_128 | 64 | 128 | 114.8 | 0.6449 | 50 | 239.5 | 0.8678 | 100 | 459.7 | 3.661 | 50 |
-| speck96_96 | 96 | 96 | 167 | 1.36 | 50 | 361.3 | 2.426 | 106 | 426 | 4.679 | 50 |
-| speck96_144 | 96 | 144 | 162 | 1.211 | 50 | 346.9 | 3.76 | 63 | 415.1 | 3.504 | 50 |
-| speck128_128 | 128 | 128 | 393.9 | 5.385 | 50 | 970.1 | 34.7 | 50 | 1112 | 1.904 | 50 |
-| speck128_192 | 128 | 192 | 378.7 | 4.419 | 50 | 945.6 | 17.89 | 50 | 1059 | 16.54 | 50 |
-| speck128_256 | 128 | 256 | 371.5 | 3.751 | 50 | 902.9 | 24.4 | 50 | 1014 | 26.57 | 50 |
+| speck32_64 | 32 | 64 | 71.64 | 0.08504 | 150 | 156.9 | 0.392 | 100 | 221.8 | 0.6035 | 50 |
+| speck48_72 | 48 | 72 | 106.8 | 0.4845 | 55 | 231.3 | 0.9224 | 100 | 320.2 | 2.292 | 50 |
+| speck48_96 | 48 | 96 | 111.5 | 0.5147 | 56 | 243.7 | 1.919 | 50 | 297.2 | 2.202 | 50 |
+| speck64_96 | 64 | 96 | 119.7 | 0.6822 | 50 | 251.7 | 2.111 | 50 | 458.2 | 0.4509 | 50 |
+| speck64_128 | 64 | 128 | 115 | 0.5785 | 50 | 239.2 | 2.073 | 50 | 461.3 | 1.208 | 50 |
+| speck96_96 | 96 | 96 | 168.5 | 1.231 | 59 | 361.9 | 4.729 | 50 | 430.8 | 3.573 | 50 |
+| speck96_144 | 96 | 144 | 161.9 | 1.361 | 50 | 348.2 | 3.944 | 50 | 415.9 | 3.975 | 50 |
+| speck128_128 | 128 | 128 | 392.9 | 4.569 | 50 | 969.2 | 20.4 | 130 | 1088 | 25.12 | 50 |
+| speck128_192 | 128 | 192 | 378.6 | 3.678 | 50 | 935.4 | 28.47 | 50 | 1064 | 0.6436 | 50 |
+| speck128_256 | 128 | 256 | 369.6 | 5.606 | 50 | 901.3 | 26.61 | 50 | 1012 | 28.51 | 50 |
 
 ### Stream ciphers
 
 | Cipher | Block | Key | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| chacha20 | stream | 256 | 376.9 | 4.795 | 50 | 915.2 | 25.83 | 50 | 1029 | 1.966 | 50 |
-| xchacha20 | stream | 256 | 378 | 3.333 | 50 | 901.3 | 32.43 | 50 | 1026 | 8.081 | 50 |
-| salsa20 | stream | 256 | 568.3 | 8.959 | 50 | 1453 | 32.03 | 50 | 1120 | 18.28 | 50 |
-| rabbit | stream | 128 | 590.8 | 12.97 | 50 | 1920 | 73.16 | 50 | 1668 | 44.82 | 52 |
-| snow3g | stream | 128 | 244.1 | 6.698 | 50 | 555.8 | 12.95 | 50 | 679.4 | 14.49 | 50 |
-| snow3gct | stream | 128 | 16.69 | 0.1119 | 50 | 50.88 | 0.06624 | 50 | 42.21 | 0.05105 | 50 |
-| zuc128 | stream | 128 | 318 | 3.714 | 50 | 504.9 | 7.95 | 50 | 660.8 | 34.83 | 50 |
-| zuc128ct | stream | 128 | 17.36 | 0.1908 | 50 | 52.82 | 0.09991 | 64 | 44.22 | 0.06726 | 50 |
+| chacha20 | stream | 256 | 375.6 | 5.245 | 50 | 905.3 | 33.5 | 50 | 1018 | 29.76 | 50 |
+| xchacha20 | stream | 256 | 375.2 | 3.906 | 59 | 925.7 | 15.17 | 50 | 1030 | 2.901 | 50 |
+| salsa20 | stream | 256 | 565.3 | 12.92 | 50 | 1442 | 42.22 | 50 | 1109 | 32.9 | 50 |
+| rabbit | stream | 128 | 589.5 | 11.04 | 50 | 1916 | 74.59 | 50 | 1682 | 3.733 | 68 |
+| snow3g | stream | 128 | 246.8 | 5.848 | 50 | 560.9 | 14.76 | 50 | 671.9 | 26.66 | 50 |
+| snow3gct | stream | 128 | 15.7 | 0.1252 | 50 | 49.02 | 0.07209 | 50 | 41.19 | 0.05605 | 50 |
+| zuc128 | stream | 128 | 314.3 | 3.461 | 50 | 505.8 | 9.481 | 50 | 671.4 | 11.47 | 50 |
+| zuc128ct | stream | 128 | 17.34 | 0.1908 | 50 | 53.04 | 0.08399 | 100 | 44.26 | 0.07587 | 50 |
 
 ### What a keystream costs below a megabyte
 
@@ -416,31 +416,31 @@ construction spread over four thousand of them. A caller often asks for a
 record or a word. `benchmarks/benches/keystream_sizes.rs` measures those shapes
 for ChaCha20; these are criterion's estimates on the Cortex-X925 (`hathor`,
 pinned to one core), recorded in
-[keystream_sizes.txt](bench/sweep-2026-12-01/hathor/keystream_sizes.txt).
+[keystream_sizes.txt](bench/sweep-2026-12-02/hathor/keystream_sizes.txt).
 
 | Request | One call | A word at a time | Offset by one byte |
 |---|---:|---:|---:|
-| 4 B | 89.0 ns | 89.6 ns | 90.0 ns |
-| 16 B | 88.8 ns | 96.5 ns | 90.4 ns |
-| 64 B | 91.3 ns | 134.7 ns | 93.5 ns |
-| 480 B | 571 ns | 920 ns | 568 ns |
-| 512 B | 576 ns | 944 ns | 572 ns |
-| 4 KiB | 4.40 µs | 7.36 µs | 4.38 µs |
-| 1 MiB | 1.116 ms | — | 1.115 ms |
+| 4 B | 88.7 ns | 89.9 ns | 90.6 ns |
+| 16 B | 88.6 ns | 97.3 ns | 91.1 ns |
+| 64 B | 91.3 ns | 136.1 ns | 93.5 ns |
+| 480 B | 570 ns | 921 ns | 569 ns |
+| 512 B | 576 ns | 945 ns | 572 ns |
+| 4 KiB | 4.40 µs | 7.36 µs | 4.39 µs |
+| 1 MiB | 1.117 ms | — | 1.117 ms |
 
-Construction alone is 17.7 ns, and a construction plus one block is 92.3 ns.
+Construction alone is 18.1 ns, and a construction plus one block is 92.1 ns.
 Three things follow:
 
 - **Below one block, the cost is one construction and one block.** A four-byte
-  request costs the same as a sixty-four-byte one (89.0 ns against 91.3 ns),
+  request costs the same as a sixty-four-byte one (88.7 ns against 91.3 ns),
   and 20% of it is the constructor. A caller that needs a word at a time should
   hold one cipher, not build one per call.
 - **One call for the whole buffer is worth 1.7×.** A page asked for a word at a
   time costs 7.36 µs against 4.40 µs in one call, because each call re-enters
-  and re-checks, not because the keystream costs more. The ratio is 1.09× at
+  and re-checks, not because the keystream costs more. The ratio is 1.10× at
   sixteen bytes, where one block is the whole cost, and 1.67× by a page.
 - **Alignment does not matter here.** A buffer starting one byte into its
-  allocation measures within 2.4% of an aligned one at every size. The XOR is
+  allocation measures within 2.9% of an aligned one at every size. The XOR is
   byte-wise and the block generation does not touch the caller's buffer.
 
 The marginal cost of a whole block, from the 64-to-512-byte span, is 69.2 ns,
@@ -458,43 +458,43 @@ per-byte input cost dominates.
 
 | Hash | Out | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| md5 | 128 | 462.8 | 1.932 | 50 | 797 | 7.335 | 64 | 797.4 | 7.539 | 50 |
-| sha1 | 160 | 169.3 | 0.8303 | 107 | 425.5 | 6.711 | 50 | 470.5 | 6.251 | 50 |
-| ripemd160 | 160 | 114 | 0.6618 | 50 | 424.6 | 6.958 | 50 | 452.4 | 7.494 | 50 |
+| md5 | 128 | 461.8 | 4.634 | 50 | 792 | 13.73 | 50 | 800.9 | 2.451 | 50 |
+| sha1 | 160 | 169.4 | 0.7584 | 79 | 424.4 | 8.491 | 50 | 471.6 | 3.293 | 50 |
+| ripemd160 | 160 | 114.1 | 0.6933 | 51 | 421.9 | 8.491 | 50 | 444.3 | 4.898 | 50 |
 
 ### SHA-2 (FIPS 180-4)
 
 | Hash | Out | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| sha224 | 224 | 161.1 | 1.036 | 50 | 343.1 | 2.446 | 100 | 386.9 | 2.705 | 71 |
-| sha256 | 256 | 160.7 | 1.199 | 66 | 343.1 | 2.397 | 100 | 386.5 | 3.724 | 50 |
-| sha384 | 384 | 243 | 1.551 | 100 | 509.4 | 7.308 | 50 | 599.1 | 9.288 | 50 |
-| sha512 | 512 | 242.9 | 2.214 | 84 | 508.3 | 9.693 | 50 | 602.4 | 4.205 | 50 |
-| sha512_224 | 224 | 243.5 | 2.229 | 50 | 507.6 | 8.497 | 50 | 602.8 | 4.7 | 50 |
-| sha512_256 | 256 | 243.6 | 2.429 | 50 | 507.9 | 10.07 | 50 | 598.5 | 9.699 | 50 |
+| sha224 | 224 | 161.2 | 1.038 | 50 | 344 | 3.869 | 50 | 386.6 | 3.759 | 50 |
+| sha256 | 256 | 160.9 | 1.191 | 50 | 344 | 3.536 | 50 | 387 | 3.527 | 50 |
+| sha384 | 384 | 244.7 | 1.537 | 50 | 508.6 | 9.987 | 50 | 611.3 | 9.167 | 50 |
+| sha512 | 512 | 243.8 | 1.424 | 100 | 508.6 | 11.66 | 50 | 609.2 | 11.88 | 50 |
+| sha512_224 | 224 | 243.3 | 2.611 | 50 | 511.4 | 8.436 | 50 | 610.3 | 11.17 | 50 |
+| sha512_256 | 256 | 244.9 | 1.718 | 50 | 507 | 10.39 | 50 | 615.1 | 1.755 | 50 |
 
 ### SHA-3 (FIPS 202)
 
 | Hash | Out | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| sha3_224 | 224 | 281.9 | 4.2 | 50 | 965.7 | 26.12 | 50 | 644.2 | 10.28 | 50 |
-| sha3_256 | 256 | 265.8 | 3.751 | 50 | 914.3 | 23.63 | 50 | 617.1 | 5.981 | 50 |
-| sha3_384 | 384 | 205.9 | 1.636 | 50 | 706.9 | 18.15 | 50 | 470.4 | 4.865 | 50 |
-| sha3_512 | 512 | 143.4 | 0.7908 | 50 | 489.8 | 7.661 | 50 | 327.1 | 1.798 | 50 |
+| sha3_224 | 224 | 282.4 | 2.21 | 50 | 973.7 | 33.07 | 50 | 646.2 | 8.334 | 50 |
+| sha3_256 | 256 | 265.2 | 3.861 | 52 | 927.9 | 21.79 | 50 | 609.2 | 26.33 | 50 |
+| sha3_384 | 384 | 205.6 | 1.987 | 50 | 706.6 | 15.27 | 50 | 469.7 | 5.065 | 50 |
+| sha3_512 | 512 | 143.5 | 0.9694 | 50 | 489.4 | 10.83 | 50 | 326.6 | 2.779 | 50 |
 
 ### SHAKE XOFs (FIPS 202; 32-byte squeeze)
 
 | Hash | Out | Cortex-A76 MB/s | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 MB/s | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 MB/s | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
 |---|---|---|---|---|---|---|---|---|---|---|
-| shake128 | xof | 323.9 | 4.666 | 50 | 1126 | 31.31 | 50 | 762.2 | 8.547 | 50 |
-| shake256 | xof | 267.1 | 2.163 | 54 | 921.5 | 27.34 | 50 | 611.4 | 24.33 | 50 |
+| shake128 | xof | 324.3 | 4.077 | 50 | 1116 | 47.79 | 50 | 759.4 | 13.06 | 50 |
+| shake256 | xof | 266.4 | 3.845 | 50 | 920 | 24.21 | 50 | 616.7 | 9.419 | 50 |
 
 The radar charts plot representative cases of the tables above on a logarithmic
 radial axis; the outer ring is faster.
 
-![Symmetric throughput radar (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-symmetric-radar.svg)
+![Symmetric throughput radar (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-02-symmetric-radar.svg)
 
-![Hash throughput radar (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-hash-radar.svg)
+![Hash throughput radar (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-02-hash-radar.svg)
 
 The next chart sets the table-driven path of fourteen ciphers beside its `Ct`
 sibling, from the Ryzen AI Max+ 395 column. Simon and Speck are absent because
@@ -511,30 +511,30 @@ table-driven `Aes128` and `Aes256` over one mebibyte, SHA-256 against the
 library's `Sha256` over sixteen, and the GHASH multiplication against the
 masked bit-by-bit multiplier of SP 800-38D Algorithm 1 in
 `fast/shared/ghash_reference.rs`, which is not the library's GHASH. Each
-comparator was run five times at `4faab92`; the tables give the median reading
+comparator was run five times at `833856a`; the tables give the median reading
 of each column and the ratio of the two medians. A kernel is listed when that
 ratio is at least five.
 
 Apple M4 Pro (`dyson`, macOS, rustc 1.100.1;
-[run log](fast/Apple-Silicon/results/alt_suite_20261201.md)):
+[run log](fast/Apple-Silicon/results/alt_suite_20261202.md)):
 
 | Primitive | Comparator | Unit | Kernel | Reference | Ratio |
 |---|---|---|---:|---:|---:|
-| AES-128 encrypt | `compare_aes128` | MiB/s | 11735.99 | 546.04 | 21.49x |
-| AES-256 encrypt | `compare_aes256` | MiB/s | 8730.42 | 379.15 | 23.03x |
-| SHA-256 digest | `compare_sha256` | MiB/s | 2664.87 | 364.65 | 7.31x |
-| GHASH multiply | `compare_ghash` | Mops/s | 367.08 | 10.01 | 36.67x |
+| AES-128 encrypt | `compare_aes128` | MiB/s | 11363.64 | 528.90 | 21.49x |
+| AES-256 encrypt | `compare_aes256` | MiB/s | 8179.96 | 374.18 | 21.86x |
+| SHA-256 digest | `compare_sha256` | MiB/s | 2751.60 | 371.34 | 7.41x |
+| GHASH multiply | `compare_ghash` | Mops/s | 401.33 | 10.31 | 38.93x |
 
 ![Apple M4 Pro kernels against their references](assets/apple-go-fast-radar.svg)
 
 AMD Ryzen AI Max+ 395 (`singerie`, pinned to one core, rustc 1.100.0;
-[run log](fast/x86/results/alt_suite_20261201.md)):
+[run log](fast/x86/results/alt_suite_20261202.md)):
 
 | Primitive | Comparator | Unit | Kernel | Reference | Ratio |
 |---|---|---|---:|---:|---:|
-| AES-128 encrypt | `compare_aes128` | MiB/s | 14736.87 | 514.05 | 28.67x |
-| AES-256 encrypt | `compare_aes256` | MiB/s | 9450.28 | 379.15 | 24.92x |
-| GHASH multiply | `compare_ghash` | Mops/s | 100.64 | 7.67 | 13.12x |
+| AES-128 encrypt | `compare_aes128` | MiB/s | 14973.20 | 512.18 | 29.23x |
+| AES-256 encrypt | `compare_aes256` | MiB/s | 9502.36 | 379.89 | 25.01x |
+| GHASH multiply | `compare_ghash` | Mops/s | 100.62 | 7.67 | 13.12x |
 
 ![Ryzen AI Max+ 395 kernels against their references](assets/x86-go-fast-radar.svg)
 

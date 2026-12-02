@@ -11,7 +11,9 @@ its own tools.
 | How does a reference implementation time on the same host? | `scripts/bench_mlkem_ref.sh`, `scripts/bench_mldsa_ref.sh` | standard output |
 
 The current sweep record is
-[bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md). Multiprecision
+[bench/sweep-2026-12-02](bench/sweep-2026-12-02/README.md), measured by the
+procedure that [bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md)
+records. Multiprecision
 kernels are measured in [rump](https://github.com/darrelllong/rump), which
 owns that code.
 
@@ -190,7 +192,7 @@ Each host's files go into `bench/sweep-<date>/<host>/`. The scripts below turn
 them into what the guides print.
 
 ```bash
-D=bench/sweep-2026-12-01
+D=bench/sweep-2026-12-02
 
 # 1. One table per family with a column group per host.
 for pair in "sym symmetric" "hash hash" "pk pk"; do
@@ -210,17 +212,17 @@ python3 scripts/splice_pilot_tables.py POSTQUANTUM.md $D/merged/pk.md \
 
 # 3. The radar charts: a CSV per chart, then an SVG per CSV.
 P="Cortex-A76,Cortex-X925,Ryzen AI Max+ 395"
-python3 scripts/build_radar_csvs.py --sweep sweep-2026-12-01 --platforms "$P" --columns "$P"
+python3 scripts/build_radar_csvs.py --sweep sweep-2026-12-02 --platforms "$P" --columns "$P"
 python3 scripts/generate_platform_radar.py --csv $D/csv/symmetric.csv \
-    --out assets/sweep-2026-12-01-symmetric-radar.svg \
-    --title "Symmetric throughput (2026-12-01)" --units "MB/s" \
+    --out assets/sweep-2026-12-02-symmetric-radar.svg \
+    --title "Symmetric throughput (2026-12-02)" --units "MB/s" \
     --legend "Cortex-A76 (Raspberry Pi 5);Cortex-X925 (NVIDIA GB10);Ryzen AI Max+ 395"
 
-# 4. One release against the last, case by case, on one host.
+# 4. One sweep against the last, case by case, on one host.
 python3 scripts/compare_pilot_sweeps.py \
-    --before $D/singerie-before --before $D/singerie-before-2 --after $D/singerie \
-    --before-label 0.8.1 --after-label 0.8.2 \
-    --title "0.8.1 and 0.8.2 on the Ryzen AI Max+ 395" --out $D/comparison.md
+    --before bench/sweep-2026-12-01/singerie --after $D/singerie \
+    --before-label 4faab92 --after-label 833856a \
+    --title "4faab92 and 833856a (0.9.0) on the Ryzen AI Max+ 395" --out $D/comparison.md
 
 # 5. Links, anchors and file references of every guide.
 python3 scripts/check_docs.py
@@ -253,12 +255,13 @@ at most 2.9% for a symmetric case and 6.2% for a prime search. In 38 of the
 
 **A build of nearly the same source.** The release profile compiles the crate
 in sixteen code-generation units, and an edit to one function can change what
-the compiler inlines in another. Two commits of 0.8.2 that differ in no line of
+the compiler inlines in another. Two commits of December 1 that differ in no line of
 X25519 read `x25519_agree` at 0.02775 ms and at 0.03561 ms: the compiler
 inlined the field multiplication into the ladder in the first and called it in
 the second. Between those two commits 50 of the 231 cases differ by more than
-2%. The record lists the largest and the instruction counts behind the X25519
-one.
+2%. [That record](bench/sweep-2026-12-01/README.md#what-a-build-decided) lists
+the largest and the instruction counts behind the X25519 one, and
+`fe25519::fe_mul` has been `#[inline]` since.
 
 A difference between two releases is therefore read against a second run of
 the older build, which is what `compare_pilot_sweeps.py` does when it is
@@ -366,7 +369,7 @@ cargo bench --manifest-path benchmarks/Cargo.toml --bench keystream_sizes
 
 The keystream table of [SYMMETRIC.md](SYMMETRIC.md) is `keystream_sizes` on
 the Cortex-X925, pinned to one core; its output is
-[bench/sweep-2026-12-01/hathor/keystream_sizes.txt](bench/sweep-2026-12-01/hathor/keystream_sizes.txt).
+[bench/sweep-2026-12-02/hathor/keystream_sizes.txt](bench/sweep-2026-12-02/hathor/keystream_sizes.txt).
 
 ## Hardware kernels in `fast/`
 

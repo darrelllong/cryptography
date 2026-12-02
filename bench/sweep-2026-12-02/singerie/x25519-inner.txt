@@ -1,0 +1,6 @@
+# objdump -d --no-show-raw-insn <run>/bin/pilot_pk, the function whose symbol
+# contains x25519_inner: instructions, and call instructions naming fe_mul.
+833856a                       2966 instructions,  0 calls to fe_mul
+    sha256 9689a4fd80abf317334d311cd5caeaacf4940fd292a462ac972b52345c054ec3
+4faab92                        705 instructions, 10 calls to fe_mul
+    sha256 ec1ff82d0bbeb49a5262aa7ccfe6f2d9e030b21ac0859e4a80f94f7df31b6fa7

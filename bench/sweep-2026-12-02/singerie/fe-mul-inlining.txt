@@ -1,0 +1,86 @@
+# pilot_pk built from 473edd4: A as committed, B #[inline] on fe_mul, C #[inline(always)]
+# rustc 1.100.0 (0ef1bc386 2026-11-09); x86_64; pinned to CPU 9
+A sha256 95d75deb65131d2cafd0979a54c4e167d8ee344f51bf2bb14109a58236c47c1e
+A    706 instructions,  10 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key6x2551912x25519_inner.llvm.10825560262466830332>:
+A    413 instructions,   0 calls to fe_mul  <_RNvMs2_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_16Ed25519PublicKey14verify_message>:
+A    368 instructions,   0 calls to fe_mul  <_RNvMs6_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_17Ed25519PrivateKey12sign_message>:
+A     41 instructions,   0 calls to fe_mul  <_RNvMs7_NtCs3BN1jqgSbDf_5alloc7raw_vecINtB5_6RawVecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_E8grow_oneBT_>:
+A     21 instructions,   0 calls to fe_mul  <_RINvMNtNtCsh0g7Hz38UNf_3std4sync9once_lockINtB3_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB2_11get_or_initNCNvB1t_4comb0E0zEB1x_>:
+A    473 instructions,   9 calls to fe_mul  <_RNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtB8_4Once15call_once_forceNCINvMNtBa_9once_lockINtB1b_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1a_11get_or_initNCNvB2g_4comb0E0zE0E0B2k_>:
+A     22 instructions,   0 calls to fe_mul  <_RNSNvYNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtBd_4Once15call_once_forceNCINvMNtBf_9once_lockINtB1g_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1f_11get_or_initNCNvB2l_4comb0E0zE0E0INtNtNtCs8uuN1nrGffB_4core3ops8function6FnOnceTRNtBd_9OnceStateEE9call_once6vtableB2p_>:
+A    310 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group15scalar_mul_base>:
+A    248 instructions,  10 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group3add>:
+A     97 instructions,   2 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group8compress>:
+B sha256 ca4d05ff23bd4c6bf67b3d66ba1fd3733dfce0cedf6282a712f9ab56d7d4afee
+B     20 instructions,   0 calls to fe_mul  <_RINvMNtNtCsh0g7Hz38UNf_3std4sync9once_lockINtB3_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB2_11get_or_initNCNvB1t_4comb0E0zEB1x_>:
+B    353 instructions,   0 calls to fe_mul  <_RNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtB8_4Once15call_once_forceNCINvMNtBa_9once_lockINtB1b_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1a_11get_or_initNCNvB2g_4comb0E0zE0E0B2k_.llvm.4561736452082705497>:
+B     22 instructions,   0 calls to fe_mul  <_RNSNvYNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtBd_4Once15call_once_forceNCINvMNtBf_9once_lockINtB1g_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1f_11get_or_initNCNvB2l_4comb0E0zE0E0INtNtNtCs8uuN1nrGffB_4core3ops8function6FnOnceTRNtBd_9OnceStateEE9call_once6vtableB2p_.llvm.4561736452082705497>:
+B     41 instructions,   0 calls to fe_mul  <_RNvMs7_NtCs3BN1jqgSbDf_5alloc7raw_vecINtB5_6RawVecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_E8grow_oneBT_>:
+B    304 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group15scalar_mul_base>:
+B   2365 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group3add>:
+B    569 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group6affine>:
+B   1833 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group6double>:
+B    598 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group8compress>:
+B   2967 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key6x2551912x25519_inner.llvm.10413369145702519275>:
+B    413 instructions,   0 calls to fe_mul  <_RNvMs2_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_16Ed25519PublicKey14verify_message>:
+B    368 instructions,   0 calls to fe_mul  <_RNvMs6_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_17Ed25519PrivateKey12sign_message>:
+C sha256 68c102fc4358464fb3cba6867d532fd39addcdd8bbe892ec94a608f57d2d727b
+C     20 instructions,   0 calls to fe_mul  <_RINvMNtNtCsh0g7Hz38UNf_3std4sync9once_lockINtB3_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB2_11get_or_initNCNvB1t_4comb0E0zEB1x_>:
+C    353 instructions,   0 calls to fe_mul  <_RNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtB8_4Once15call_once_forceNCINvMNtBa_9once_lockINtB1b_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1a_11get_or_initNCNvB2g_4comb0E0zE0E0B2k_.llvm.4561736452082705497>:
+C     22 instructions,   0 calls to fe_mul  <_RNSNvYNCINvMs0_NtNtCsh0g7Hz38UNf_3std4sync4onceNtBd_4Once15call_once_forceNCINvMNtBf_9once_lockINtB1g_8OnceLockINtNtCs3BN1jqgSbDf_5alloc3vec3VecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_EE10initializeNCINvB1f_11get_or_initNCNvB2l_4comb0E0zE0E0INtNtNtCs8uuN1nrGffB_4core3ops8function6FnOnceTRNtBd_9OnceStateEE9call_once6vtableB2p_.llvm.4561736452082705497>:
+C     41 instructions,   0 calls to fe_mul  <_RNvMs7_NtCs3BN1jqgSbDf_5alloc7raw_vecINtB5_6RawVecANtNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group5Pointj10_E8grow_oneBT_>:
+C    304 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group15scalar_mul_base>:
+C   2393 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group3add>:
+C    571 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group6affine>:
+C   1838 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group6double>:
+C    600 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key13ed25519_group8compress>:
+C   3022 instructions,   0 calls to fe_mul  <_RNvNtNtCshJSkUl6j3Dd_12cryptography10public_key6x2551912x25519_inner.llvm.3794457583009788740>:
+C    413 instructions,   0 calls to fe_mul  <_RNvMs2_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_16Ed25519PublicKey14verify_message>:
+C    368 instructions,   0 calls to fe_mul  <_RNvMs6_NtNtCshJSkUl6j3Dd_12cryptography10public_key7ed25519NtB5_17Ed25519PrivateKey12sign_message>:
+
+# run <n> <case> <variant>: mean ms per operation, CI width (90%), rounds
+run 1 x25519_agree A: 0.03567 8.186e-05 50
+run 1 x25519_agree B: 0.02764 1.12e-05 50
+run 1 x25519_agree C: 0.02765 0.0002429 50
+run 1 x25519_scalar_mult_base A: 0.03568 2.642e-05 50
+run 1 x25519_scalar_mult_base B: 0.02766 8.733e-06 50
+run 1 x25519_scalar_mult_base C: 0.02758 7.668e-06 50
+run 1 ed25519_keygen A: 0.02309 2.942e-05 50
+run 1 ed25519_keygen B: 0.02071 3.233e-05 50
+run 1 ed25519_keygen C: 0.0207 4.467e-05 50
+run 1 ed25519_sign A: 0.01898 5.833e-05 50
+run 1 ed25519_sign B: 0.01684 2.103e-05 50
+run 1 ed25519_sign C: 0.01683 3.71e-05 50
+run 1 ed25519_verify A: 0.732 0.003948 50
+run 1 ed25519_verify B: 0.7315 0.002322 50
+run 1 ed25519_verify C: 0.7349 0.003671 50
+run 2 x25519_agree A: 0.03567 1.526e-05 50
+run 2 x25519_agree B: 0.02763 7.432e-06 50
+run 2 x25519_agree C: 0.02758 7.067e-06 50
+run 2 x25519_scalar_mult_base A: 0.03566 1.283e-05 50
+run 2 x25519_scalar_mult_base B: 0.02765 8.522e-06 50
+run 2 x25519_scalar_mult_base C: 0.02758 8.06e-06 74
+run 2 ed25519_keygen A: 0.02309 4.452e-05 50
+run 2 ed25519_keygen B: 0.02071 4.209e-05 50
+run 2 ed25519_keygen C: 0.02069 4.12e-05 50
+run 2 ed25519_sign A: 0.01898 6.598e-05 50
+run 2 ed25519_sign B: 0.01684 3.387e-05 50
+run 2 ed25519_sign C: 0.01685 5.934e-05 50
+run 2 ed25519_verify A: 0.7313 0.003368 53
+run 2 ed25519_verify B: 0.7329 0.003038 50
+run 2 ed25519_verify C: 0.7329 0.002633 57
+run 3 x25519_agree A: 0.03566 1.527e-05 50
+run 3 x25519_agree B: 0.02763 9.374e-06 50
+run 3 x25519_agree C: 0.02757 9.552e-06 53
+run 3 x25519_scalar_mult_base A: 0.03566 1.424e-05 50
+run 3 x25519_scalar_mult_base B: 0.02765 6.852e-06 50
+run 3 x25519_scalar_mult_base C: 0.02758 8.865e-06 50
+run 3 ed25519_keygen A: 0.02312 5.741e-05 50
+run 3 ed25519_keygen B: 0.02072 4.899e-05 50
+run 3 ed25519_keygen C: 0.02072 5.965e-05 50
+run 3 ed25519_sign A: 0.019 6.952e-05 50
+run 3 ed25519_sign B: 0.01687 6.693e-05 50
+run 3 ed25519_sign C: 0.01685 4.139e-05 87
+run 3 ed25519_verify A: 0.7309 0.003575 50
+run 3 ed25519_verify B: 0.7311 0.002434 50
+run 3 ed25519_verify C: 0.7345 0.003123 61
