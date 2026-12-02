@@ -227,9 +227,10 @@ python3 scripts/check_docs.py
 ```
 
 `merge_pilot_tables.py` takes the column order from the order of its `--input`
-flags and prints `n/a` where a host has no row. `splice_pilot_tables.py`
-replaces the first table under each `###` heading whose title a merged file
-also has, and reports the titles it did not find. `build_radar_csvs.py` writes
+flags and prints `n/a` where a host has no row. Under each heading whose
+title a merged file also has, `splice_pilot_tables.py` replaces the table
+whose header has a `CI width` column, and it reports the titles it did not
+find. `build_radar_csvs.py` writes
 `symmetric`, `hash`, `pk_rsa_ec`, `pk_pq`, `pk_mlkem`, `pk_mldsa` and `pk_ntru`
 CSVs into `bench/sweep-<date>/csv/`; a public-key chart plots operations per
 second, the reciprocal of ms/op. Each radial axis is logarithmic.
