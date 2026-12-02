@@ -170,8 +170,7 @@ impl EdwardsDh {
         curve: TwistedEdwardsCurve,
         rng: &mut R,
     ) -> (EdwardsDhPublicKey, EdwardsDhPrivateKey) {
-        let d = curve.random_scalar(rng);
-        let q = curve.scalar_mul_base(&d);
+        let (d, q) = curve.generate_keypair(rng);
         (
             EdwardsDhPublicKey {
                 curve: curve.clone(),

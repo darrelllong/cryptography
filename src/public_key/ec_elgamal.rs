@@ -410,7 +410,7 @@ impl EcElGamalPrivateKey {
     /// cap keeps that reservation at `2^20` entries and the work at `2^21`
     /// group operations; a larger bound is refused with `None` before any
     /// work is done.
-    pub const MAX_DECRYPT_INT_BOUND: u64 = 1 << 40;
+    pub const MAX_DECRYPT_INT_BOUND: u64 = MAX_DLOG_BOUND;
 }
 
 crate::public_key::ec_io::impl_ec_private_key_io!(
@@ -612,63 +612,83 @@ fn koblitz_decode(curve: &CurveParams, point: &AffinePoint) -> Vec<u8> {
 
 // ─── Baby-step Giant-step DL recovery ────────────────────────────────────────
 
-/// The least `m` in `0..bound` with `m·G = target`, by baby-step giant-step,
-/// or `None` if there is none.
+/// The largest bound a `bsgs_dlog` search is given, `2⁴⁰`. Baby-step
+/// giant-step reserves its table of `⌈√bound⌉` entries before it starts, so
+/// the cap keeps that reservation at `2²⁰` entries, which fits a `usize` on
+/// every target, and the work at `2²¹` group operations.
+pub(super) const MAX_DLOG_BOUND: u64 = 1 << 40;
+
+/// Define `bsgs_dlog(curve, target, bound)` for a curve type and its point
+/// type.
 ///
-/// With `s = ⌈√bound⌉`, the baby steps tabulate `j·G` for `j` in `0..s` and
-/// the giant steps test `target − i·s·G` for `i` in `0..⌈bound/s⌉`. The
-/// candidates `i·s + j` fill `0..s·⌈bound/s⌉`, which covers `0..bound` and
-/// ends at most at `s² ≤ 2⁶⁴`, so the arithmetic cannot overflow. The grid
-/// can reach past `bound` (for `bound = 17`, `s = 5` and the grid is `0..20`),
-/// so a candidate at or above `bound` is refused rather than returned. The
-/// first match is the least candidate, since a later giant step `i' > i`
-/// gives `i'·s + j' ≥ (i + 1)·s > i·s + j`; a first match at or above `bound`
-/// therefore means no `m < bound` exists.
-///
-/// Time and space complexity: `O(√bound)`.
-fn bsgs_dlog(curve: &CurveParams, target: &AffinePoint, bound: u64) -> Option<u64> {
-    if bound == 0 {
-        return None;
-    }
-    if target.is_infinity() {
-        return Some(0);
-    }
+/// EC-ElGamal and Edwards ElGamal recover `m` from `m·G` in the same way, and
+/// [`CurveParams`] and `TwistedEdwardsCurve` name the group operations alike
+/// (`base_point`, `add`, `negate`, `scalar_mul`, `encode_point`), so one body
+/// serves both. `$identity` and `$is_identity` name the point type's identity
+/// constructor and its test.
+macro_rules! define_bsgs_dlog {
+    ($curve:ty, $point:ty, $identity:ident, $is_identity:ident) => {
+        /// The least `m` in `0..bound` with `m·G = target`, by baby-step
+        /// giant-step, or `None` if there is none.
+        ///
+        /// With `s = ⌈√bound⌉`, the baby steps tabulate `j·G` for `j` in
+        /// `0..s` and the giant steps test `target − i·s·G` for `i` in
+        /// `0..⌈bound/s⌉`. The candidates `i·s + j` fill `0..s·⌈bound/s⌉`,
+        /// which covers `0..bound` and ends at most at `s² ≤ 2⁶⁴`, so the
+        /// arithmetic cannot overflow. The grid can reach past `bound` (for
+        /// `bound = 17`, `s = 5` and the grid is `0..20`), so a candidate at
+        /// or above `bound` is refused rather than returned. The first match
+        /// is the least candidate, since a later giant step `i' > i` gives
+        /// `i'·s + j' ≥ (i + 1)·s > i·s + j`; a first match at or above
+        /// `bound` therefore means no `m < bound` exists.
+        ///
+        /// Time and space are `O(√bound)`. The caller keeps `bound` at most
+        /// `MAX_DLOG_BOUND`, which bounds the table reservation.
+        fn bsgs_dlog(curve: &$curve, target: &$point, bound: u64) -> Option<u64> {
+            debug_assert!(bound <= $crate::public_key::ec_elgamal::MAX_DLOG_BOUND);
+            if bound == 0 {
+                return None;
+            }
+            if target.$is_identity() {
+                return Some(0);
+            }
 
-    let step = ceil_sqrt_u64(bound);
-    let giant_steps = bound.div_ceil(step);
-    let g = curve.base_point();
+            let step = $crate::public_key::ec_elgamal::ceil_sqrt_u64(bound);
+            let giant_steps = bound.div_ceil(step);
+            let g = curve.base_point();
 
-    // Baby steps: table maps compressed-point bytes → the least index j with
-    // that point j·G.
-    let mut table = std::collections::HashMap::with_capacity(
-        usize::try_from(step).expect("step fits in usize"),
-    );
-    let mut baby = AffinePoint::infinity();
-    for j in 0u64..step {
-        let key = curve.encode_point(&baby);
-        table.entry(key).or_insert(j);
-        baby = curve.add(&baby, &g);
-    }
+            // Baby steps: the table maps the encoding of `j·G` to the least
+            // such `j`.
+            let mut table = ::std::collections::HashMap::with_capacity(
+                usize::try_from(step).expect("step fits in usize"),
+            );
+            let mut baby = <$point>::$identity();
+            for j in 0..step {
+                table.entry(curve.encode_point(&baby)).or_insert(j);
+                baby = curve.add(&baby, &g);
+            }
 
-    // Giant step: the stride point is `step·G`.
-    let stride_point = curve.scalar_mul(&g, &BigUint::from_u64(step));
-    let neg_stride = curve.negate(&stride_point);
-
-    // Walk: current = target - i·step·G = target + i·(−step·G).
-    let mut current = target.clone();
-    for i in 0u64..giant_steps {
-        let key = curve.encode_point(&current);
-        if let Some(&j) = table.get(&key) {
-            let m = i * step + j;
-            return (m < bound).then_some(m);
+            // Giant steps: `current = target − i·step·G`.
+            let stride = curve.scalar_mul(&g, &::rump::BigUint::from_u64(step));
+            let neg_stride = curve.negate(&stride);
+            let mut current = target.clone();
+            for i in 0..giant_steps {
+                if let Some(&j) = table.get(&curve.encode_point(&current)) {
+                    let m = i * step + j;
+                    return (m < bound).then_some(m);
+                }
+                current = curve.add(&current, &neg_stride);
+            }
+            None
         }
-        current = curve.add(&current, &neg_stride);
-    }
-    None
+    };
 }
+pub(super) use define_bsgs_dlog;
+
+define_bsgs_dlog!(CurveParams, AffinePoint, infinity, is_infinity);
 
 /// `⌈√n⌉`, at most `2³²` for any `u64`.
-fn ceil_sqrt_u64(n: u64) -> u64 {
+pub(super) fn ceil_sqrt_u64(n: u64) -> u64 {
     let root = n.isqrt();
     if root * root == n {
         root

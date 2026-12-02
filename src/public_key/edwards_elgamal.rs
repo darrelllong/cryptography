@@ -16,6 +16,7 @@
 use core::fmt;
 
 use crate::public_key::ec_edwards::{EdwardsMulTable, EdwardsPoint, TwistedEdwardsCurve};
+use crate::public_key::ec_elgamal::{define_bsgs_dlog, MAX_DLOG_BOUND};
 use crate::public_key::io::{
     decode_biguints, encode_biguints, pem_unwrap, pem_wrap, xml_unwrap, xml_wrap,
 };
@@ -210,7 +211,7 @@ impl EdwardsElGamalPrivateKey {
     /// up front, so this caps the memory a bound can claim (a bound near
     /// `2⁶⁴` would reserve `2³²` entries, and on a 32-bit target `⌈√bound⌉`
     /// would not fit a `usize`).
-    pub const MAX_DECRYPT_INT_BOUND: u64 = 1 << 40;
+    pub const MAX_DECRYPT_INT_BOUND: u64 = MAX_DLOG_BOUND;
 
     /// Schema fields for the crate-defined serialization formats.
     fn serial_fields(&self) -> Vec<BigUint> {
@@ -263,20 +264,18 @@ impl EdwardsElGamalCiphertext {
     /// Decode from the crate-defined binary format.
     #[must_use]
     pub fn from_key_blob(curve: &TwistedEdwardsCurve, blob: &[u8]) -> Option<Self> {
-        let mut fields = decode_biguints(blob)?.into_iter();
-        let c1x = fields.next()?;
-        let c1y = fields.next()?;
-        let c2x = fields.next()?;
-        let c2y = fields.next()?;
-        if fields.next().is_some() {
-            return None;
-        }
+        Self::from_coordinates(curve, decode_biguints(blob)?)
+    }
+
+    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when there
+    /// are exactly four and each pair is a valid public point of `curve`
+    /// ([`TwistedEdwardsCurve::is_valid_public_point`]).
+    fn from_coordinates(curve: &TwistedEdwardsCurve, coordinates: Vec<BigUint>) -> Option<Self> {
+        let [c1x, c1y, c2x, c2y]: [BigUint; 4] = coordinates.try_into().ok()?;
         let c1 = EdwardsPoint::new(c1x, c1y);
         let c2 = EdwardsPoint::new(c2x, c2y);
-        if !curve.is_valid_public_point(&c1) || !curve.is_valid_public_point(&c2) {
-            return None;
-        }
-        Some(Self { c1, c2 })
+        (curve.is_valid_public_point(&c1) && curve.is_valid_public_point(&c2))
+            .then_some(Self { c1, c2 })
     }
 
     /// Encode as PEM text armor over the binary blob, using the
@@ -321,25 +320,12 @@ impl EdwardsElGamalCiphertext {
     /// order-`n` subgroup.
     #[must_use]
     pub fn from_xml(curve: &TwistedEdwardsCurve, xml: &str) -> Option<Self> {
-        let mut fields = xml_unwrap(
+        let coordinates = xml_unwrap(
             "EdwardsElGamalCiphertext",
             &["c1x", "c1y", "c2x", "c2y"],
             xml,
-        )?
-        .into_iter();
-        let c1x = fields.next()?;
-        let c1y = fields.next()?;
-        let c2x = fields.next()?;
-        let c2y = fields.next()?;
-        if fields.next().is_some() {
-            return None;
-        }
-        let c1 = EdwardsPoint::new(c1x, c1y);
-        let c2 = EdwardsPoint::new(c2x, c2y);
-        if !curve.is_valid_public_point(&c1) || !curve.is_valid_public_point(&c2) {
-            return None;
-        }
-        Some(Self { c1, c2 })
+        )?;
+        Self::from_coordinates(curve, coordinates)
     }
 }
 
@@ -350,8 +336,7 @@ impl EdwardsElGamal {
         curve: TwistedEdwardsCurve,
         rng: &mut R,
     ) -> (EdwardsElGamalPublicKey, EdwardsElGamalPrivateKey) {
-        let d = curve.random_scalar(rng);
-        let q = curve.scalar_mul_base(&d);
+        let (d, q) = curve.generate_keypair(rng);
         (
             EdwardsElGamalPublicKey {
                 curve: curve.clone(),
@@ -371,72 +356,8 @@ fn int_to_point(curve: &TwistedEdwardsCurve, value: u64) -> EdwardsPoint {
     }
 }
 
-/// The least `m` in `0..bound` with `m·G = target`, by baby-step giant-step,
-/// or `None` if there is none.
-///
-/// With `s = ⌈√bound⌉`, the baby steps tabulate `j·G` for `j` in `0..s` and
-/// the giant steps test `target − i·s·G` for `i` in `0..⌈bound/s⌉`. The
-/// candidates `i·s + j` fill `0..s·⌈bound/s⌉`, which covers `0..bound` and
-/// ends at most at `s² ≤ 2⁶⁴`, so the arithmetic cannot overflow. The grid
-/// can reach past `bound` (for `bound = 17`, `s = 5` and the grid is `0..20`),
-/// so a candidate at or above `bound` is refused rather than returned. The
-/// first match is the least candidate, since a later giant step `i' > i`
-/// gives `i'·s + j' ≥ (i + 1)·s > i·s + j`; a first match at or above `bound`
-/// therefore means no `m < bound` exists.
-///
-/// Time and space complexity: `O(√bound)`. The caller keeps `bound` at most
-/// [`EdwardsElGamalPrivateKey::MAX_DECRYPT_INT_BOUND`], so `s ≤ 2²⁰` and
-/// the table reservation is bounded and fits a `usize` on every target.
-fn bsgs_dlog(curve: &TwistedEdwardsCurve, target: &EdwardsPoint, bound: u64) -> Option<u64> {
-    debug_assert!(bound <= EdwardsElGamalPrivateKey::MAX_DECRYPT_INT_BOUND);
-    if bound == 0 {
-        return None;
-    }
-    if target.is_neutral() {
-        return Some(0);
-    }
-
-    let step = ceil_sqrt_u64(bound);
-    let giant_steps = bound.div_ceil(step);
-    let base = curve.base_point();
-
-    // Baby steps: table maps encoded points → the least index j with that
-    // point j·G.
-    let mut table = std::collections::HashMap::with_capacity(
-        usize::try_from(step).expect("step fits in usize"),
-    );
-    let mut baby = EdwardsPoint::neutral();
-    for j in 0..step {
-        let key = curve.encode_point(&baby);
-        table.entry(key).or_insert(j);
-        baby = curve.add(&baby, &base);
-    }
-
-    // Giant steps walk current = target − i·step·G.
-    let stride_point = curve.scalar_mul(&base, &BigUint::from_u64(step));
-    let neg_stride = curve.negate(&stride_point);
-
-    let mut current = target.clone();
-    for i in 0..giant_steps {
-        let key = curve.encode_point(&current);
-        if let Some(&j) = table.get(&key) {
-            let m = i * step + j;
-            return (m < bound).then_some(m);
-        }
-        current = curve.add(&current, &neg_stride);
-    }
-    None
-}
-
-/// `⌈√n⌉`, at most `2³²` for any `u64`.
-fn ceil_sqrt_u64(n: u64) -> u64 {
-    let root = n.isqrt();
-    if root * root == n {
-        root
-    } else {
-        root + 1
-    }
-}
+// `bsgs_dlog(curve, target, bound)`, from the definition EC-ElGamal shares.
+define_bsgs_dlog!(TwistedEdwardsCurve, EdwardsPoint, neutral, is_neutral);
 
 #[cfg(test)]
 mod tests {
@@ -545,17 +466,6 @@ mod tests {
         );
         assert_eq!(private.decrypt_int(&ct, u64::MAX), None);
         assert_eq!(private.decrypt_int(&ct, 1 << 10), Some(3));
-    }
-
-    #[test]
-    fn ceil_sqrt_helper_is_exact_for_boundaries() {
-        assert_eq!(super::ceil_sqrt_u64(0), 0);
-        assert_eq!(super::ceil_sqrt_u64(1), 1);
-        assert_eq!(super::ceil_sqrt_u64(2), 2);
-        assert_eq!(super::ceil_sqrt_u64(15), 4);
-        assert_eq!(super::ceil_sqrt_u64(16), 4);
-        assert_eq!(super::ceil_sqrt_u64(17), 5);
-        assert_eq!(super::ceil_sqrt_u64(u64::MAX), 1u64 << 32);
     }
 
     /// The generated pair holds together: the public point is the private
