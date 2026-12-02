@@ -341,56 +341,68 @@ three hosts, and the control still separates.
 length. Every iteration reads both and keeps one under a `black_box` mask,
 and the preparation is handed the kept copy and never the class, so before the
 timed span the classes differ in data and in no instruction or address. Five
-runs of that battery, `d655a27`, on each host:
+runs of that battery, `d655a27`, on each host, three on the Cortex-A76:
 
-| Row | Ryzen AI Max+ 395 | Cortex-X925 | Apple M4 Pro | Apple M4 Pro, DIT set |
+| Row | Ryzen AI Max+ 395 | Cortex-X925 | Cortex-A76 | Apple M4 Pro |
 |---|---|---|---|---|
-| control: early-exit compare | 207 to 278, **5 of 5 flagged** | 189 to 279, **5 of 5 flagged** | 44.93 to 51.45, **5 of 5 flagged** | 48.55 to 51.78, **5 of 5 flagged** |
-| control: identical classes | 0.73 to 1.98 | 0.95 to 1.80 | 0.90 to 2.49 | 0.78 to 1.89 |
-| `Hmac::<Sha256>::verify`, byte 0 / byte 31 | 1.02 to 2.56 | 0.74 to 2.17 | 1.19 to 2.10 | 0.47 to 1.99 |
-| `Aes128Ct::encrypt_block` | 1.33 to 2.19 | 1.03 to 2.37 | 0.56 to 2.50 | 0.35 to 1.92 |
-| `X25519::scalar_mult`, all-zero / dense scalar | 1.14 to 2.43 | 1.35 to 2.33 | 17.15 to 40.12, **5 of 5 flagged** | 1.51 to 4.18 |
-| `X25519::scalar_mult`, two ordinary fixed scalars | 0.94 to 2.58 | 1.01 to 1.94 | 0.99 to 2.47 | 1.07 to 1.82 |
-| `X25519::scalar_mult`, alternating bits / long runs | 1.04 to 2.37 | 1.46 to 2.44 | 5.72 to 8.75, **4 of 5 flagged** | 0.84 to 2.32 |
-| `X25519::scalar_mult`, low-order point / base point | 1.10 to 2.36 | 1.20 to 2.79 | 0.80 to 2.71 | 1.06 to 2.21 |
-| `Hmac::<Sha256>::verify`, byte 15 / byte 31 | 0.95 to 1.46 | 0.58 to 1.69 | 0.89 to 2.39 | 0.24 to 2.78 |
-| `ChaCha20Poly1305::open`, both reject | 0.77 to 1.49 | 0.88 to 2.24 | 0.44 to 1.57 | 0.59 to 1.91 |
-| `ChaCha20Poly1305::open`, two keys, both accept | 0.58 to 1.86 | 0.88 to 2.42 | 1.08 to 2.40 | 0.88 to 1.80 |
-| `Ed25519::from_seed` + sign, dense / one-bit seed | 0.97 to 2.13 | 1.27 to 3.24 | 1.18 to 2.39 | 1.70 to 2.81 |
-| `Ed25519::sign_message`, nonce of few / many set bits | 1.08 to 2.00 | 0.94 to 2.47 | 1.11 to 2.55 | 1.15 to 3.06 |
-| control: identical signatures | 1.08 to 2.55 | 1.06 to 2.50 | 1.17 to 2.23 | 0.81 to 3.17 |
-| `MlKem::decaps`, well-formed / tampered | 0.94 to 2.18 | 1.60 to 3.20 | 1.05 to 2.01 | 0.85 to 1.88 |
+| control: early-exit compare | 207 to 278, **5 of 5 flagged** | 189 to 279, **5 of 5 flagged** | 681 to 759, **3 of 3 flagged** | 44.93 to 51.45, **5 of 5 flagged** |
+| control: identical classes | 0.73 to 1.98 | 0.95 to 1.80 | 1.31 to 1.77 | 0.90 to 2.49 |
+| `Hmac::<Sha256>::verify`, byte 0 / byte 31 | 1.02 to 2.56 | 0.74 to 2.17 | 1.06 to 2.48 | 1.19 to 2.10 |
+| `Aes128Ct::encrypt_block` | 1.33 to 2.19 | 1.03 to 2.37 | 0.53 to 1.18 | 0.56 to 2.50 |
+| `X25519::scalar_mult`, all-zero / dense scalar | 1.14 to 2.43 | 1.35 to 2.33 | 1.95 to 2.40 | 17.15 to 40.12, **5 of 5 flagged** |
+| `X25519::scalar_mult`, two ordinary fixed scalars | 0.94 to 2.58 | 1.01 to 1.94 | 1.21 to 1.99 | 0.99 to 2.47 |
+| `X25519::scalar_mult`, alternating bits / long runs | 1.04 to 2.37 | 1.46 to 2.44 | 0.90 to 1.91 | 5.72 to 8.75, **4 of 5 flagged** |
+| `X25519::scalar_mult`, low-order point / base point | 1.10 to 2.36 | 1.20 to 2.79 | 1.08 to 1.42 | 0.80 to 2.71 |
+| `Hmac::<Sha256>::verify`, byte 15 / byte 31 | 0.95 to 1.46 | 0.58 to 1.69 | 1.02 to 2.56 | 0.89 to 2.39 |
+| `ChaCha20Poly1305::open`, both reject | 0.77 to 1.49 | 0.88 to 2.24 | 0.49 to 1.99 | 0.44 to 1.57 |
+| `ChaCha20Poly1305::open`, two keys, both accept | 0.58 to 1.86 | 0.88 to 2.42 | 1.44 to 1.84 | 1.08 to 2.40 |
+| `Ed25519::from_seed` + sign, dense / one-bit seed | 0.97 to 2.13 | 1.27 to 3.24 | 1.40 to 1.95 | 1.18 to 2.39 |
+| `Ed25519::sign_message`, nonce of few / many set bits | 1.08 to 2.00 | 0.94 to 2.47 | 1.39 to 1.86 | 1.11 to 2.55 |
+| control: identical signatures | 1.08 to 2.55 | 1.06 to 2.50 | 1.38 to 2.16 | 1.17 to 2.23 |
+| `MlKem::decaps`, well-formed / tampered | 0.94 to 2.18 | 1.60 to 3.20 | 0.97 to 1.87 | 1.05 to 2.01 |
 
-The Ryzen and the Cortex-X925 were idle and pinned. The M4 Pro (`dyson`) ran
-unpinned at load averages of 5 to 28, with builds running beside it; its
-controls read as the others' do.
+The Ryzen, the Cortex-X925 and the Cortex-A76 were idle and pinned. The M4 Pro
+(`dyson`) ran unpinned with builds running beside it; its controls read as the
+others' do.
 
-On the Ryzen and the Cortex-X925 no row under test is flagged in any run. The
-AEAD and ML-KEM flags of the September harness were its preparation.
+On the Ryzen, the Cortex-X925 and the Cortex-A76 no row under test is flagged
+in any run. The AEAD and ML-KEM flags of the September harness were its
+preparation, and so were the two X25519 rows it flagged on the Cortex-A76.
 
 ### X25519 on the M4 Pro is the processor's timing mode
 
 The M4 Pro separates the all-zero scalar from a dense one in five runs of
-five, at 33.68, 21.01, 36.25, 40.12 and 17.15, and the alternating scalar
-from the long-run one at 6.58, 5.72, 7.52, 8.68 and 8.75. Two ordinary scalars
+five, at 33.68, 21.01, 36.25, 40.12, 17.15, and the alternating scalar
+from the long-run one at 6.58, 5.72, 7.52, 8.68, 8.75. Two ordinary scalars
 of similar swap count and the two points do not separate. That is the result
 of the September sections above, with the preparation ruled out.
 
-The last column is the same battery with one change: at the start of `main`
-the process sets `PSTATE.DIT`, the data-independent-timing bit of Armv8.4
-(`FEAT_DIT`; system register `S3_3_C4_C2_5`, bit 24), and reads it back as 1.
-With the bit set the two rows read 1.86, 3.69, 1.79, 1.51, 4.18 and 1.80,
-0.86, 2.32, 0.84, 1.62, and no row is flagged in any of the five runs.
+`PSTATE.DIT` is the data-independent-timing bit of Armv8.4 (`FEAT_DIT`;
+system register `S3_3_C4_C2_5`, bit 24). With it clear the architecture
+leaves an instruction's time free to depend on its operands, and with it set
+the instructions it lists take time independent of them. The second column
+below is the battery of `d655a27` with one change, which sets the bit at the
+start of `main` and reads it back as 1. The third is the battery at
+`26fb677`, where the X25519 and X448 ladders set the bit themselves for their
+own duration and restore it on return (`ct::DataIndependentTiming`). Five runs
+each:
 
-With the bit clear the architecture allows an instruction's time to depend on
-its operands, and this processor's does for something the ladder executes;
-with it set, it does not. The ladder's code is the same in both columns, so
-RFC 7748's function is unchanged for every input, twist points included. The
-cswap variant and the scalar blinding weighed above address a property of the
-code, and the cause is not there.
+| Row | `d655a27` | `d655a27`, bit set in `main` | `26fb677`, set by the ladder |
+|---|---|---|---|
+| `X25519::scalar_mult`, all-zero / dense scalar | 17.15 to 40.12, **5 of 5 flagged** | 1.51 to 4.18 | 0.86 to 1.88 |
+| `X25519::scalar_mult`, alternating bits / long runs | 5.72 to 8.75, **4 of 5 flagged** | 0.84 to 2.32 | 0.98 to 1.78 |
+| `X25519::scalar_mult`, two ordinary fixed scalars | 0.99 to 2.47 | 1.07 to 1.82 | 0.67 to 2.80 |
+| `X25519::scalar_mult`, low-order point / base point | 0.80 to 2.71 | 1.06 to 2.21 | 0.67 to 1.80 |
+| control: early-exit compare | 44.93 to 51.45, **5 of 5 flagged** | 48.55 to 51.78, **5 of 5 flagged** | 44.00 to 56.21, **5 of 5 flagged** |
+| control: identical signatures | 1.17 to 2.23 | 0.81 to 3.17 | 0.55 to 1.80 |
 
-The X25519 and X448 ladders set the bit for their own duration on aarch64
-processors that report the feature and restore it on return
-(`ct::DataIndependentTiming`). `hw.optional.arm.FEAT_DIT` reports the feature
-on macOS and the `dit` flag of `/proc/cpuinfo` on Linux; the Cortex-X925 has
-it and the Cortex-A76 does not.
+Every other row reads 0.24 to 3.06 in the second column and 0.33 to 2.90 in
+the third, and neither column has a flagged row under test.
+
+The ladder's code is the same with the bit clear and set, so RFC 7748's
+function is unchanged for every input, twist points included. The cswap
+variant and the scalar blinding weighed above address a property of the code,
+and the cause is not there. `hw.optional.arm.FEAT_DIT` reports the feature on
+macOS and the `dit` flag of `/proc/cpuinfo` on Linux; the Cortex-X925 has it
+and the Cortex-A76 does not, and the guard does nothing where the processor
+does not report it.
