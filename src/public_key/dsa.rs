@@ -3,9 +3,9 @@
 //! signatures and allows it only for verifying signatures made earlier; its
 //! specification now exists only in FIPS 186-4.
 //!
-//! `DSA` works in a prime-order subgroup: a prime modulus `p`, a prime
-//! subgroup order `q` dividing `p - 1`, and a generator `g` of the order-`q`
-//! subgroup — the domain parameters. Signing and verification then operate
+//! `DSA` works in a prime-order subgroup. Its domain parameters are a prime
+//! modulus `p`, a prime subgroup order `q` dividing `p - 1`, and a generator
+//! `g` of the order-`q` subgroup. Signing and verification then operate
 //! entirely modulo `q`, while the group actions still happen modulo `p`.
 //!
 //! What follows FIPS 186-4, and what does not:
@@ -52,7 +52,7 @@
 //!
 //! ## Key encodings
 //!
-//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms remain the
+//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms are the
 //! defaults. The standard encodings sit beside them:
 //! [`DsaPublicKey::to_spki_der`] (RFC 3279 §2.3.2 `SubjectPublicKeyInfo`, PEM
 //! label `PUBLIC KEY`), [`DsaPrivateKey::to_pkcs8_der`] (RFC 5958
@@ -401,9 +401,9 @@ impl DsaPrivateKey {
     /// of RFC 6979 §3.2 step h.3 taken, as §3.2 prescribes; after
     /// [`MAX_NONCE_DRAWS`] rejected candidates this returns `None` instead of
     /// continuing. Every `k` is rejected only in a group whose subgroup
-    /// consists of `1` and multiples of `q` — the order-2 subgroup
-    /// `{1, p − 1}` — which the size policy (`q ≥ 2^15`) excludes, so for a
-    /// key this crate built or parsed the bound is never reached.
+    /// consists of `1` and multiples of `q`, which is the order-2 subgroup
+    /// `{1, p − 1}`. The size policy (`q ≥ 2^15`) excludes it, so for a key
+    /// this crate built or parsed the bound is never reached.
     #[must_use]
     pub fn sign_digest<H: Digest>(&self, digest: &[u8]) -> Option<DsaSignature> {
         let mut nonces = NonceGenerator::<H>::new(&self.q, &self.x, digest)?;
@@ -422,10 +422,9 @@ impl DsaPrivateKey {
     ///
     /// # Panics
     ///
-    /// Panics on a source that stalls below the range — one that repeats a
-    /// value the sampler itself rejects for 256 draws — as
-    /// [`random_nonzero_below`] does; that report comes before this
-    /// function's own bound can.
+    /// Panics, as [`random_nonzero_below`] does, on a source that stalls
+    /// below the range by repeating for 256 draws a value the sampler itself
+    /// rejects. That report comes before this function's own bound can.
     #[must_use]
     pub fn sign_digest_with_rng<R: Csprng>(
         &self,
@@ -601,9 +600,9 @@ impl DsaSignature {
 
 impl Dsa {
     /// Derive a `DSA` key pair from explicit subgroup parameters and secret
-    /// exponent: the parameters go through [`DsaParams::new`] — a group this
-    /// crate signs under with the caller's secret gets the hardened
-    /// validation — and the key pair through [`Dsa::with_secret_exponent`].
+    /// exponent. The parameters go through [`DsaParams::new`], since a group
+    /// this crate signs under with the caller's secret gets the hardened
+    /// validation, and the key pair through [`Dsa::with_secret_exponent`].
     #[must_use]
     pub fn from_secret_exponent(
         prime: &BigUint,
@@ -667,7 +666,7 @@ impl Dsa {
     /// Generate `DSA` domain parameters by FIPS 186-4: `p` and `q` by
     /// Appendix A.1.1.2 with `hash` and an `N`-bit seed drawn from `rng`, then
     /// `g` by A.2.3 with index 1. The parameters carry their seed record, so
-    /// any FIPS 186-4 validator — [`DsaParams::with_seed`] among them — can
+    /// any FIPS 186-4 validator, [`DsaParams::with_seed`] among them, can
     /// check them.
     ///
     /// `size` is one of the §4.2 pairs. Returns `None` if `hash` is shorter
@@ -723,8 +722,6 @@ impl Dsa {
             params.subgroup_order(),
             params.generator(),
         );
-        // Every `DsaParams` has a prime subgroup order q >= 2^15, so `[1, q)`
-        // is never empty.
         let secret = random_nonzero_below(rng, q)
             .expect("validated DSA parameters have a prime subgroup order q >= 2^15");
         Self::key_pair(p, q, g, secret).expect("validated DSA parameters have an odd prime modulus")
@@ -1046,7 +1043,7 @@ mod tests {
         assert!(pem.contains("DSA PARAMETERS"));
         assert_eq!(DsaParams::from_pem(&pem), Some(params.clone()));
         assert_eq!(DsaParams::from_xml(&params.to_xml()), Some(params.clone()));
-        // The seedless form parses too, and a tampered counter does not.
+        // The seedless form parses too.
         let seedless = DsaParams::from_key_blob(&encode_biguints(&[&p, &q, &g])).expect("3 fields");
         assert_eq!(seedless.seed(), None);
         let mut drbg = CtrDrbgAes256::new(&[0x4d; 48]);
@@ -1057,6 +1054,7 @@ mod tests {
             .sign_message_with_rng::<Sha256, _>(b"fips 186-4 group", &mut drbg)
             .expect("signature");
         assert!(public.verify_message::<Sha256>(b"fips 186-4 group", &signature));
+        // The index-2 generator does not pass under the index-1 record.
         let index_2_generator = cavp::fips186_4_1024_parts(2).2;
         assert!(DsaParams::with_seed(p, q, index_2_generator, seed).is_none());
     }

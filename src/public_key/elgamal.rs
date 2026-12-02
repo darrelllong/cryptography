@@ -50,8 +50,8 @@
 //! A plaintext is an integer `m` in `[1, p − 1]`; `m = 0` is refused, since
 //! `δ = m · b^k` would then be `0` and announce the plaintext. Decryption
 //! accepts `(γ, δ)` only with `1 < γ < p − 1` and `1 ≤ δ < p`, and, for a key
-//! that carries `q`, only a `γ` with `γ^q ≡ 1 (mod p)`. A `γ` of small order —
-//! `p − 1`, of order 2, or an element outside the order-`q` subgroup — is a
+//! that carries `q`, only a `γ` with `γ^q ≡ 1 (mod p)`. A `γ` of small order
+//! (`p − 1`, of order 2, or an element outside the order-`q` subgroup) is a
 //! small-subgroup attack on the static exponent `a`: the plaintext recovered
 //! from `γ^(e − a)` would depend only on `a` modulo the small order, and each
 //! such query would hand the attacker bits of `a`. Under a safe prime `p − 1`
@@ -63,7 +63,7 @@
 //! of multiplications in `γ^(q − a) mod p` follows the bit length and
 //! Hamming weight of the exponent, and the multiplications take
 //! operand-dependent paths. A sender who chooses `γ` and times decryption
-//! observes a function of the static secret `a` — the quantity leaked is `a`
+//! observes a function of the static secret `a`: the quantity leaked is `a`
 //! itself, through the exponentiation's dependence on it. Encryption
 //! exposes the per-message `k` the same way. Nothing here is safe against an
 //! adversary who can time the holder of a key.
@@ -331,9 +331,10 @@ impl ElGamalPrivateKey {
     /// not touch.
     ///
     /// The ciphertext is validated first: `1 < γ < p − 1`, `1 ≤ δ < p`, and,
-    /// when the key carries the subgroup order `q`, `γ^q ≡ 1 (mod p)` —
-    /// the same membership test the key's own `g` and `b` passed, refusing
-    /// every element outside the order-`q` subgroup (see the module docs).
+    /// when the key carries the subgroup order `q`, `γ^q ≡ 1 (mod p)`. That
+    /// is the membership test the key's own `g` and `b` passed, and it
+    /// refuses every element outside the order-`q` subgroup (see the module
+    /// docs).
     /// Under a safe prime every `γ` in that range has order `q` or `2q`.
     ///
     /// Decryption then avoids an explicit modular inverse by multiplying `δ`
@@ -464,8 +465,8 @@ impl ElGamalCiphertext {
     /// `gamma = g^k mod p` is never zero, and `delta = m · b^k mod p` is zero
     /// only for the plaintext `0`, which [`ElGamalPublicKey::encrypt_with_nonce`]
     /// refuses, so a zero component is rejected here. The checks that need
-    /// `p` — the ranges and, for a key with a subgroup, `gamma`'s membership
-    /// in it — happen in [`ElGamalPrivateKey::decrypt_raw`], because the blob
+    /// `p` (the ranges and, for a key with a subgroup, `gamma`'s membership
+    /// in it) happen in [`ElGamalPrivateKey::decrypt_raw`], because the blob
     /// does not carry `p`.
     #[must_use]
     pub fn from_key_blob(blob: &[u8]) -> Option<Self> {

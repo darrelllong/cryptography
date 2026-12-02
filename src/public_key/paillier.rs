@@ -1,14 +1,15 @@
-//! Paillier public-key primitive (Pascal Paillier, 1999).
+//! Paillier public-key primitive (Pascal Paillier, 1999;
+//! `pubs/paillier-1999.pdf`).
 //!
 //! This keeps the Paillier arithmetic core explicit: the `L(x) = (x - 1) / n`
 //! map, the Carmichael-function private exponent, and the multiplicative
-//! encryption formula over `n^2`. The wrapper layer already handles nonce
+//! encryption formula over `n^2`. The wrapper layer handles nonce
 //! generation, byte conversion, and ciphertext serialization, so the
 //! homomorphic API stays usable without hiding the scheme's structure.
 //!
 //! Encryption is randomized (the nonce `r`), so equal messages give
-//! different ciphertexts; but the scheme is malleable by design — that is
-//! the homomorphism — so it offers no chosen-ciphertext protection, and a
+//! different ciphertexts; but the scheme is malleable by design (that is
+//! the homomorphism), so it offers no chosen-ciphertext protection, and a
 //! decryptor exposed to arbitrary ciphertexts is a plaintext oracle for
 //! any ciphertext an adversary can derive from another.
 //!
@@ -93,7 +94,8 @@ impl PaillierPublicKey {
         &self.zeta
     }
 
-    /// Return the largest plaintext integer accepted by the raw scheme.
+    /// Return the exclusive upper bound on plaintext integers: the raw
+    /// scheme accepts `m < n`.
     #[must_use]
     pub fn max_plaintext_exclusive(&self) -> &BigUint {
         &self.n
@@ -174,10 +176,10 @@ impl PaillierPublicKey {
     /// Validate schema fields and rebuild the key with its derived state.
     ///
     /// Structural validation (public material): `n` odd and greater than one,
-    /// and the base `zeta` a unit of `Z_{n²}` in `[2, n²)` — the range
-    /// [`Paillier::from_primes_with_base`] reduces it into and the condition
-    /// under which `zeta^m` is invertible. Compositeness of `n` is not
-    /// tested; a prime `n` breaks only the key of whoever published it.
+    /// and the base `zeta` a unit of `Z_{n²}` in `[2, n²)`, as
+    /// [`Paillier::from_primes_with_base`] requires of it and as `zeta^m`
+    /// needs to be invertible. Compositeness of `n` is not tested; a prime
+    /// `n` breaks only the key of whoever published it.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let n = fields.next()?;
@@ -245,10 +247,11 @@ impl PaillierPrivateKey {
         let value = self.n_squared_ctx.pow(ciphertext, &self.lambda);
         // A valid ciphertext lies in Z*_{n^2}, so `c^lambda mod n^2` is always
         // of the form `1 + k*n` and is never zero. An invalid ciphertext with
-        // `c ≡ 0 (mod n)` (e.g. `c ∈ {0, n, 2n, …}`, which an attacker can
-        // submit freely) collapses to `value = 0`, and `paillier_l` would then
-        // underflow on `value - 1` and panic. Reject that case up front so a
-        // malformed ciphertext cannot crash the decryptor.
+        // `c ≡ 0 (mod n)` (`c ∈ {0, n, 2n, …}`, which an attacker can submit
+        // freely) gives `value = 0`, where `L` would subtract one from zero.
+        // It is answered with zero, one of the unspecified values the
+        // documentation allows, so a malformed ciphertext cannot make the
+        // decryptor panic.
         if value.is_zero() {
             return Some(BigUint::zero());
         }
@@ -297,11 +300,11 @@ impl PaillierPrivateKey {
     /// `λ = lcm(p − 1, q − 1)`: `n` is odd; `λ` is even, `1 < λ < n`, and
     /// `gcd(λ, n) = 1` (Paillier requires `gcd(n, φ(n)) = 1`); `u` is a unit
     /// modulo `n`; and, by Carmichael's theorem in `Z*_{n²}` (whose exponent
-    /// divides `n·λ`), `2^{n·λ} ≡ 1 (mod n²)` — one exponentiation that a
-    /// `λ` unrelated to `n` fails with overwhelming probability (a multiple
-    /// of the true `λ` passes, and also decrypts correctly given a matching
-    /// `u`). `u` cannot be tied to `λ` here because the base `zeta` is not
-    /// carried.
+    /// divides `n·λ`), `2^{n·λ} ≡ 1 (mod n²)`. That is one exponentiation,
+    /// which a `λ` unrelated to `n` fails with overwhelming probability (a
+    /// multiple of the true `λ` passes, and also decrypts correctly given a
+    /// matching `u`). `u` cannot be tied to `λ` here because the base `zeta`
+    /// is not carried.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let n = fields.next()?;
@@ -451,19 +454,18 @@ impl Paillier {
     }
 }
 
+/// Paillier's `L(x) = (x − 1) / n`. `L` is defined on `x ≡ 1 (mod n)`, which
+/// `c^lambda mod n^2` satisfies for every unit `c`, `lambda` being the
+/// exponent of `Z*_n`. For a `c` outside `Z*_{n^2}` (one sharing a factor
+/// with `n`) the congruence fails, and the floor quotient returned is the
+/// unspecified value `decrypt_raw` documents, the same in every build.
+///
+/// # Panics
+///
+/// Panics on `x = 0`. `decrypt_raw` answers that value before it calls, and
+/// a unit base never produces it.
 fn paillier_l(value: &BigUint, modulus: &BigUint) -> BigUint {
-    // The Paillier `L` function is only defined on values of the form
-    // `1 + k*n`; valid decryption inputs satisfy exactly that congruence
-    // because the binomial expansion of `(n + 1)^m` modulo `n^2` leaves only
-    // the linear `m*n` term, so `zeta^m` and therefore `c^lambda` stay in the
-    // `1 + nZ` slice that `L` projects back down to `Z_n`.
-    // For a value outside `Z*_{n^2}` (one sharing a factor with `n`) the
-    // congruence fails and the quotient is meaningless; `decrypt_raw`
-    // documents that such inputs yield an unspecified value. No debug-only
-    // assertion here, so the decryptor behaves identically in every build.
-    let shifted = value.sub(&BigUint::one());
-    let (quotient, _remainder) = shifted.div_rem(modulus);
-    quotient
+    value.sub(&BigUint::one()).div_rem(modulus).0
 }
 
 #[cfg(test)]

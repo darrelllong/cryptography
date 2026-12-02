@@ -1,13 +1,12 @@
-//! Modern RSA key externalization helpers.
+//! Standard encodings of RSA keys.
 //!
-//! The raw `Rsa` primitive stores just enough information to derive standards
-//! formats on demand:
+//! The raw `Rsa` primitive stores just enough information to derive the
+//! standard formats on demand:
 //! - `SubjectPublicKeyInfo` (SPKI) for public keys
 //! - `PKCS #8` (`PrivateKeyInfo`) for private keys
 //!
-//! Lower-level PKCS #1 RSA key structures are also exposed because they are the
-//! inner payloads of those modern containers and remain useful for debugging or
-//! interop with older tooling.
+//! The PKCS #1 RSA key structures are exposed as well: they are the contents
+//! of those containers, and older tooling exchanges them bare.
 //!
 //! The containers and the textual encoding are the shared `pkix` layer; this
 //! module supplies the `rsaEncryption` identifier, whose parameters RFC 3279
@@ -145,8 +144,8 @@ impl RsaPublicKey {
 /// primes (so `n` is odd) and a public exponent with `3 ≤ e ≤ n − 1` and
 /// `gcd(e, λ(n)) = 1`, which makes `e` odd because `λ(n)` is even. This is
 /// the shape every parser enforces, for private keys too (§3.2 embeds the
-/// public key). Compositeness of `n` is not tested on the public path — a
-/// prime `n` breaks only the key of whoever published it — and the private
+/// public key). Compositeness of `n` is not tested on the public path, where
+/// a prime `n` breaks only the key of whoever published it; the private
 /// path proves it by rebuilding the key from its primes.
 fn rfc8017_public_key_shape(e: &BigUint, n: &BigUint) -> bool {
     n.is_odd() && e.is_odd() && *e >= BigUint::from_u64(3) && e < n

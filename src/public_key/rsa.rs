@@ -170,18 +170,16 @@ impl RsaPrivateKey {
         // Bellcore / Boneh–DeMillo–Lipton fault check. A transient fault in
         // either CRT half (m1 or m2) yields an `m` with `m^e != c (mod n)`, and
         // releasing such a value lets an attacker recover a prime factor from
-        // `gcd(m^e - c, n)`. Verifying `m^e == c (mod n)` costs one extra
-        // public exponentiation — negligible for the usual near-2^16 exponent,
-        // but up to ~modulus-width work for a key built with a large custom `e`.
-        // On mismatch we fall back to the non-CRT exponentiation `c^d mod n`,
-        // which is fault-isolated (it never exposes p or q individually) and
-        // total, so a detected fault degrades to a correct-but-slower result
-        // rather than a key-leaking one.
+        // `gcd(m^e - c, n)`. Verifying `m^e == c (mod n)` costs one public
+        // exponentiation: little for the usual exponent near 2^16, as much as
+        // an exponentiation by `d` for a key built with a full-width `e`. On
+        // a mismatch the result is recomputed as `c^d mod n` without CRT, which
+        // never handles `p` or `q` separately, so a detected fault costs time
+        // and leaks no factor.
         //
-        // Scope: this guards the CRT exponentiation only. A fault in the
-        // `decrypt_raw_blinded` mask/unmask `mod_mul`s is not covered here and
-        // does not need to be — such a fault has no single-prime `gcd`
-        // structure and so does not leak a factor.
+        // The check guards the CRT exponentiation only. A fault in the mask
+        // or unmask multiplication of `decrypt_raw_blinded` has no
+        // single-prime `gcd` structure and leaks no factor, so it needs none.
         let c_mod_n = ciphertext.rem(&self.n);
         if mod_pow(&m, &self.e, &self.n) == c_mod_n {
             m
@@ -216,8 +214,9 @@ impl RsaPrivateKey {
                 // always succeeds.
                 continue;
             };
-            // gcd(r, n) != 1 would mean r shares a factor with n — for a
-            // well-formed key this has probability ~ 1/p + 1/q; retry.
+            // An `r` sharing a factor with `n` has no inverse. For a
+            // well-formed key that has probability about `1/p + 1/q`, and
+            // another `r` is drawn.
             let Some(r_inv) = mod_inverse(&r, &self.n) else {
                 continue;
             };
@@ -300,9 +299,9 @@ fn fips_private_exponent_large(d: &BigUint, nlen: usize) -> bool {
 impl Rsa {
     /// Derive a raw RSA key pair from explicit primes and an explicit exponent.
     ///
-    /// Returns `None` if the inputs are equal, composite, the exponent is not
-    /// greater than one, or the exponent is not invertible modulo
-    /// `lambda = lcm(p - 1, q - 1)`.
+    /// Returns `None` if the primes are equal or composite, the exponent is
+    /// outside `[3, n − 1]` (RFC 8017 §3.1), or the exponent is not invertible
+    /// modulo `lambda = lcm(p - 1, q - 1)`.
     #[must_use]
     pub fn from_primes_with_exponent(
         p: &BigUint,
@@ -423,9 +422,9 @@ impl Rsa {
     ///   directs.
     ///
     /// Each prime candidate comes from `rump`'s prime sampler and is then
-    /// screened with the hash-hardened Miller–Rabin test in `primes`, so this
-    /// remains the crate's built-in reference key-generation path rather
-    /// than a substitute for a hardened PKI stack.
+    /// screened with the hash-hardened Miller–Rabin test in `primes`. This
+    /// is the crate's built-in reference key-generation path, not a
+    /// substitute for a hardened PKI stack.
     #[must_use]
     pub fn generate_with_exponent<R: Csprng>(
         rng: &mut R,

@@ -81,7 +81,7 @@ impl SchmidtSamoaPublicKey {
     /// Unlike textbook RSA, the public exponent is the modulus `n` itself.
     /// The inverse map recovers the original message only for values
     /// interpreted in the range `[0, gamma)`, where `gamma = p q`.
-    /// Deterministic — equal messages give equal ciphertexts (see the module
+    /// Deterministic: equal messages give equal ciphertexts (see the module
     /// documentation).
     #[must_use]
     pub fn encrypt_raw(&self, message: &BigUint) -> BigUint {

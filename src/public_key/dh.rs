@@ -5,8 +5,8 @@
 //! DSA also uses: a prime modulus `p`, a prime subgroup order `q` dividing
 //! `p − 1`, and a generator `g` of the order-`q` subgroup of `Z_p*`. This
 //! module provides that primitive, its domain parameters, and the validation
-//! around them — not the key-agreement schemes of SP 800-56A §6 (no
-//! key-derivation function, no key confirmation).
+//! around them. It does not provide the key-agreement schemes of SP 800-56A
+//! §6: there is no key-derivation function and no key confirmation.
 //!
 //! ## Algorithm
 //!
@@ -60,10 +60,10 @@
 //!
 //! A [`DhParams`] can only be built by [`Dh::generate_params`],
 //! [`Dh::generate_toy_params`], [`DhParams::new`], [`DhParams::with_seed`], or
-//! the parsers. Explicit parameters get the hardened domain validation (`p`
-//! and `q` probable prime under the SHAKE256-hardened test, `q | p − 1`, `g`
-//! in the order-`q` subgroup — for `g`, FIPS 186-4 A.2.2's partial
-//! validation); parameters with a seed record must also pass A.1.1.3 and
+//! the parsers. Explicit parameters get the hardened domain validation: `p`
+//! and `q` probable prime under the SHAKE256-hardened test, `q | p − 1`, and
+//! `g` in the order-`q` subgroup, which for `g` is FIPS 186-4 A.2.2's partial
+//! validation. Parameters with a seed record must also pass A.1.1.3 and
 //! A.2.4, which show they were generated as the record says. That is the
 //! parse-time policy of the [`public_key`](crate::public_key) module for a
 //! group this crate will generate secrets over, so [`Dh::generate`] never
@@ -94,7 +94,7 @@
 //! weight of the exponent, and the multiplications themselves take operand-
 //! dependent paths. A peer who chooses the base `y_peer` and times
 //! [`DhPrivateKey::agree_element`] therefore observes a function of the
-//! static secret `x` — the quantity the timing leaks is `x` itself, through
+//! static secret `x`: the quantity the timing leaks is `x` itself, through
 //! the exponentiation's dependence on it. Nothing here is safe against an
 //! adversary who can time the holder of a static key.
 //!
@@ -104,7 +104,7 @@
 //!
 //! ## Key encodings
 //!
-//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms remain the
+//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms are the
 //! defaults. The standard encodings sit beside them:
 //! [`DhPublicKey::to_spki_der`] (RFC 3279 §2.3.3 `SubjectPublicKeyInfo` under
 //! `dhpublicnumber`, PEM label `PUBLIC KEY`) and [`DhParams::to_der`] (its
@@ -366,11 +366,9 @@ impl DhPrivateKey {
     /// small-subgroup inputs.
     #[must_use]
     pub fn agree_element(&self, peer: &DhPublicKey) -> Option<BigUint> {
-        // Domain parameters must match.
         if peer.p != self.p || peer.q != self.q || peer.g != self.g {
             return None;
         }
-        // Subgroup validation: reject trivial and low-order values.
         if !is_in_prime_order_subgroup(&peer.y, &self.q, &self.p) {
             return None;
         }
@@ -444,13 +442,13 @@ impl Dh {
     /// Generate FIPS 186-type domain parameters for key agreement (SP 800-56A
     /// Rev. 3 §5.5.1.1): `p` and `q` by FIPS 186-4 A.1.1.2 with `hash` and an
     /// `N`-bit seed drawn from `rng`, then `g` by A.2.3 with index 2. The
-    /// parameters carry their seed record, so any FIPS 186-4 validator —
-    /// [`DhParams::with_seed`] among them — can check them.
+    /// parameters carry their seed record, so any FIPS 186-4 validator,
+    /// [`DhParams::with_seed`] among them, can check them.
     ///
     /// Returns `None` unless `size` is one of SP 800-56A's FIPS 186-type
     /// parameter-size sets, FB ([`FfcParameterSize::L2048N224`]) or FC
     /// ([`FfcParameterSize::L2048N256`]), and `hash` is at least `N` bits long
-    /// (FIPS 186-4 A.1.1.2) — SHA-224 or longer for FB, SHA-256 or longer for
+    /// (FIPS 186-4 A.1.1.2): SHA-224 or longer for FB, SHA-256 or longer for
     /// FC.
     ///
     /// # Panics
@@ -510,17 +508,15 @@ impl Dh {
             params.subgroup_order(),
             params.generator(),
         );
-        // Every `DhParams` has passed domain validation, so `q` is a prime of
-        // at least 2^15 and the range `[1, q)` is never empty.
         let x = random_nonzero_below(rng, q)
             .expect("validated DH parameters have a prime subgroup order q >= 2^15");
         Self::key_pair(p, q, g, x).expect("validated DH parameters have an odd prime modulus")
     }
 
     /// Derive a DH key pair from explicit subgroup parameters and secret
-    /// exponent: the parameters go through [`DhParams::new`] — a group this
-    /// crate agrees over with the caller's secret gets the hardened
-    /// validation — and the key pair through [`Dh::with_secret_exponent`].
+    /// exponent. The parameters go through [`DhParams::new`], since a group
+    /// this crate agrees over with the caller's secret gets the hardened
+    /// validation, and the key pair through [`Dh::with_secret_exponent`].
     #[must_use]
     pub fn from_secret_exponent(
         prime: &BigUint,

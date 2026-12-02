@@ -87,7 +87,7 @@ impl RabinPublicKey {
 
     /// Encrypt the raw integer message: `c = (m · 2^128 + TAG + ⌊n/2⌋)² mod n`.
     ///
-    /// Deterministic — equal messages give equal ciphertexts (see the module
+    /// Deterministic: equal messages give equal ciphertexts (see the module
     /// documentation). Returns `None` if the tagged payload would not fit
     /// below `n`, since the matching decryption logic only recovers payloads
     /// in that range: `m` must be below roughly `n / 2^129`.
@@ -258,8 +258,8 @@ impl RabinPrivateKey {
     /// Validate schema fields and rebuild the key with its derived state.
     ///
     /// Full validation (private material): exactly what
-    /// [`Rabin::from_primes`] requires — distinct hardened probable primes
-    /// congruent to `3 (mod 4)` — plus `n = p·q`; every derived value
+    /// [`Rabin::from_primes`] requires (distinct hardened probable primes
+    /// congruent to `3 (mod 4)`), plus `n = p·q`; every derived value
     /// (square-root exponents, CRT coefficients, `n/2`) is recomputed.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
@@ -290,8 +290,8 @@ impl fmt::Debug for RabinPrivateKey {
 impl Rabin {
     /// Smallest modulus width [`Self::generate`] accepts. Two `bits/2`-bit
     /// primes give `n ≥ 2^(bits − 2)`, so the payload room `n − ⌊n/2⌋` is at
-    /// least `2^(bits − 3)`; a one-octet message needs `2^136` of it, hence
-    /// 140.
+    /// least `2^(bits − 3)`. A one-octet message needs `2^136` of it, which
+    /// `bits ≥ 139` provides; 140 is the least even width that does.
     pub const MIN_GENERATED_BITS: usize = 140;
 
     /// Derive a raw Rabin key pair from explicit Rabin primes.
@@ -364,10 +364,9 @@ fn tagged_payload(message: &BigUint, modulus: &BigUint) -> Option<BigUint> {
     }
 }
 
+/// `⌊n/2⌋`: the encoder adds it to the payload, and decryption keeps only
+/// the roots in the upper half `[⌊n/2⌋, n)`.
 fn half_modulus(modulus: &BigUint) -> BigUint {
-    // The encoder shifts by `n / 2`, and decryption keeps only roots in the
-    // upper half `[n/2, n)`, so `n / 2` is the threshold that makes the
-    // disambiguation work.
     modulus.div_rem(&BigUint::from_u64(2)).0
 }
 

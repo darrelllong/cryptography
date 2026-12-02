@@ -1,11 +1,12 @@
 //! Clifford Cocks's public-key scheme (CESG, 1973).
 //!
 //! Cocks described the construction in an internal CESG memorandum of
-//! November 1973, "A Note on Non-Secret Encryption" (`pubs/`); GCHQ
+//! November 1973, "A Note on Non-Secret Encryption"
+//! (`pubs/cocks-1973-note-on-non-secret-encryption.pdf`); GCHQ
 //! declassified it in December 1997. Rivest, Shamir and Adleman published
 //! RSA independently in 1977. The module keeps the arithmetic map of the
 //! memorandum and layers a byte-oriented interface on top of it. The
-//! arithmetic primitive remains available directly, while the byte helpers
+//! arithmetic primitive is available directly, and the byte helpers
 //! serialize ciphertext integers as single-field DER `INTEGER` sequences so
 //! callers can move ciphertexts around as bytes.
 //!
@@ -81,7 +82,7 @@ impl CocksPublicKey {
     /// Encrypt the raw integer message.
     ///
     /// Cocks uses the unusual public map `c = m^n mod n`, where the public
-    /// exponent is the modulus `n` itself. Deterministic — equal messages
+    /// exponent is the modulus `n` itself. Deterministic: equal messages
     /// give equal ciphertexts (see the module documentation).
     #[must_use]
     pub fn encrypt_raw(&self, message: &BigUint) -> BigUint {
@@ -199,8 +200,8 @@ impl CocksPrivateKey {
     ///
     /// The blob carries `pi = p⁻¹ mod (q − 1)` and `q`, not `p`, so this is
     /// the consistency those fields allow: `q` is an odd hardened probable
-    /// prime, and `pi` is a unit modulo `q − 1` in `[1, q − 1)` — which
-    /// every inverse is, and which makes it odd.
+    /// prime, and `pi` is a unit modulo `q − 1` in `[1, q − 1)`, which
+    /// every inverse is and which makes it odd.
     fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self> {
         let mut fields = fields.into_iter();
         let pi = fields.next()?;
@@ -226,9 +227,8 @@ crate::public_key::io::impl_blob_pem_serialization!(
 impl Cocks {
     /// Derive a raw key pair from explicit primes `p` and `q`.
     ///
-    /// Returns `None` if `p >= q`, the inputs are equal, either prime is
-    /// composite, or if
-    /// `p` is not invertible modulo `q - 1`.
+    /// Returns `None` if `p >= q`, either prime is composite, or `p` is not
+    /// invertible modulo `q - 1`.
     #[must_use]
     pub fn from_primes(p: &BigUint, q: &BigUint) -> Option<(CocksPublicKey, CocksPrivateKey)> {
         if p >= q || !is_probable_prime_untrusted(p) || !is_probable_prime_untrusted(q) {
