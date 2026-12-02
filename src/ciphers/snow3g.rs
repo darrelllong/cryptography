@@ -8,7 +8,6 @@
 //! from Document 3 of the same set, "Implementors' Test Data", version 1.1
 //! (25 October 2012), section 3.
 
-#[rustfmt::skip]
 /// SNOW 3G takes a 128-bit key and a 128-bit IV, each read as four 32-bit
 /// big-endian words, and clocks 32 initialisation rounds before keystream
 /// (ETSI/SAGE SNOW 3G specification §3.4, §4.1).
@@ -17,6 +16,10 @@ const IV_BYTES: usize = 16;
 const WORDS: usize = 4;
 const INIT_ROUNDS: usize = 32;
 
+/// The LFSR holds sixteen 32-bit stages, `s0..s15` (§3.2).
+const LFSR_STAGES: usize = 16;
+
+#[rustfmt::skip]
 const SR: [u8; 256] = [
     0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
     0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
@@ -66,10 +69,13 @@ const SQ_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&SQ);
 // x^8 + x^7 + x^5 + x^3 + 1 (Annex 1 §1.5). The tables serve the fast path.
 // Because MULxPOW(c, e, 0xA9) = c·β^e (Annex 1 §1.1), the constant-time path
 // instead multiplies c by the factors β^e = MULxPOW(1, e, 0xA9) bit by bit.
-const MUL_ALPHA: [u32; 256] = build_alpha_table([23, 245, 48, 239]);
-const DIV_ALPHA: [u32; 256] = build_alpha_table([16, 39, 6, 64]);
-const MUL_ALPHA_FACTORS: [u8; 4] = alpha_factors([23, 245, 48, 239]);
-const DIV_ALPHA_FACTORS: [u8; 4] = alpha_factors([16, 39, 6, 64]);
+const ALPHA_POLY: u8 = 0xA9;
+const MUL_ALPHA_EXPONENTS: [u8; 4] = [23, 245, 48, 239];
+const DIV_ALPHA_EXPONENTS: [u8; 4] = [16, 39, 6, 64];
+const MUL_ALPHA: [u32; 256] = build_alpha_table(MUL_ALPHA_EXPONENTS);
+const DIV_ALPHA: [u32; 256] = build_alpha_table(DIV_ALPHA_EXPONENTS);
+const MUL_ALPHA_FACTORS: [u8; 4] = alpha_factors(MUL_ALPHA_EXPONENTS);
+const DIV_ALPHA_FACTORS: [u8; 4] = alpha_factors(DIV_ALPHA_EXPONENTS);
 
 // ── MULx and MULxPOW (Document 2 §3.1.1, §3.1.2) ─────────────────────────────
 
@@ -110,6 +116,10 @@ const fn mul_x_pow(v: u8, i: u8, c: u8) -> u8 {
 //     r2 = a0      ⊕ x1 ⊕ a1 ⊕ x2      ⊕ a3
 //     r3 = a0      ⊕ a1      ⊕ x2 ⊕ a2 ⊕ x3
 
+/// The `MULx` constants of S1 (§3.3.1) and S2 (§3.3.2).
+const S1_MIX_POLY: u8 = 0x1B;
+const S2_MIX_POLY: u8 = 0x69;
+
 /// The byte mixing of §3.3.1 and §3.3.2, applied to the substituted bytes.
 #[inline]
 fn mix_substituted(a: [u8; 4], c: u8) -> u32 {
@@ -139,7 +149,7 @@ fn fsm_s1<const CT: bool>(w: u32) -> u32 {
             SR[usize::from(byte)]
         }
     });
-    mix_substituted(a, 0x1B)
+    mix_substituted(a, S1_MIX_POLY)
 }
 
 /// §3.3.2 S-box S2: SQ on each byte, mixed under `MULx(·, 0x69)`.
@@ -154,7 +164,7 @@ fn fsm_s2<const CT: bool>(w: u32) -> u32 {
             SQ[usize::from(byte)]
         }
     });
-    mix_substituted(a, 0x69)
+    mix_substituted(a, S2_MIX_POLY)
 }
 
 // ── Clocking and operation (Document 2 §3.4, §4) ─────────────────────────────
@@ -204,8 +214,8 @@ fn fsm_clock<const CT: bool>(core: &mut Snow3gCore) -> u32 {
 /// The four 32-bit words of a 128-bit key or IV, most significant first
 /// (§4.1's `k0..k3` and `IV0..IV3`, split as §2.2.2 numbers sub-strings).
 fn be_words(bytes: &[u8; KEY_BYTES]) -> [u32; WORDS] {
-    let mut words = [0u32; 4];
-    for (word, chunk) in words.iter_mut().zip(bytes.chunks_exact(4)) {
+    let mut words = [0u32; WORDS];
+    for (word, chunk) in words.iter_mut().zip(bytes.chunks_exact(KEY_BYTES / WORDS)) {
         *word = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
     words
@@ -277,10 +287,10 @@ const fn build_alpha_table(pows: [u8; 4]) -> [u32; 256] {
     while i < 256 {
         let c = i as u8;
         table[i] = u32::from_be_bytes([
-            mul_x_pow(c, pows[0], 0xA9),
-            mul_x_pow(c, pows[1], 0xA9),
-            mul_x_pow(c, pows[2], 0xA9),
-            mul_x_pow(c, pows[3], 0xA9),
+            mul_x_pow(c, pows[0], ALPHA_POLY),
+            mul_x_pow(c, pows[1], ALPHA_POLY),
+            mul_x_pow(c, pows[2], ALPHA_POLY),
+            mul_x_pow(c, pows[3], ALPHA_POLY),
         ]);
         i += 1;
     }
@@ -289,20 +299,20 @@ const fn build_alpha_table(pows: [u8; 4]) -> [u32; 256] {
 
 const fn alpha_factors(pows: [u8; 4]) -> [u8; 4] {
     [
-        mul_x_pow(1, pows[0], 0xA9),
-        mul_x_pow(1, pows[1], 0xA9),
-        mul_x_pow(1, pows[2], 0xA9),
-        mul_x_pow(1, pows[3], 0xA9),
+        mul_x_pow(1, pows[0], ALPHA_POLY),
+        mul_x_pow(1, pows[1], ALPHA_POLY),
+        mul_x_pow(1, pows[2], ALPHA_POLY),
+        mul_x_pow(1, pows[3], ALPHA_POLY),
     ]
 }
 
 #[inline]
 fn alpha_word_ct(input: u8, factors: [u8; 4]) -> u32 {
     u32::from_be_bytes([
-        crate::ct::gf2_mul(input, factors[0], u8::BITS, 0xA9),
-        crate::ct::gf2_mul(input, factors[1], u8::BITS, 0xA9),
-        crate::ct::gf2_mul(input, factors[2], u8::BITS, 0xA9),
-        crate::ct::gf2_mul(input, factors[3], u8::BITS, 0xA9),
+        crate::ct::gf2_mul(input, factors[0], u8::BITS, ALPHA_POLY),
+        crate::ct::gf2_mul(input, factors[1], u8::BITS, ALPHA_POLY),
+        crate::ct::gf2_mul(input, factors[2], u8::BITS, ALPHA_POLY),
+        crate::ct::gf2_mul(input, factors[3], u8::BITS, ALPHA_POLY),
     ])
 }
 
@@ -316,23 +326,27 @@ struct Snow3gCore {
     /// `ks[4 - ks_len..]` are still unused.
     ks: [u8; 4],
     ks_len: u8,
-    s: [u32; 16],
+    s: [u32; LFSR_STAGES],
     r1: u32,
     r2: u32,
     r3: u32,
 }
 
-impl Snow3gCore {
-    /// Forget the unused bytes of a partially consumed word. Unused keystream
-    /// is as secret as the state that made it, so it is wiped, not just
-    /// forgotten.
-    fn discard_pending(&mut self) {
+/// The LFSR stages, the FSM registers R1, R2 and R3 and the pending keystream
+/// bytes are all secret, so the core wipes itself: `Snow3g` and `Snow3gCt`
+/// need no `Drop` of their own.
+impl Drop for Snow3gCore {
+    fn drop(&mut self) {
+        crate::ct::zeroize_slice(self.s.as_mut_slice());
         crate::ct::zeroize_slice(self.ks.as_mut_slice());
-        self.ks_len = 0;
+        crate::ct::zeroize_slice(core::slice::from_mut(&mut self.ks_len));
+        for register in [&mut self.r1, &mut self.r2, &mut self.r3] {
+            crate::ct::zeroize_slice(core::slice::from_mut(register));
+        }
     }
 }
 
-super::word_stream::define_fill!(fill_core, Snow3gCore, keystream_word);
+super::word_stream::define_byte_stream!(fill_core, Snow3gCore, keystream_word);
 
 /// SNOW 3G stream cipher (ETSI/SAGE Document 2, version 1.1).
 ///
@@ -428,157 +442,11 @@ impl Snow3gCt {
     }
 }
 
-impl Drop for Snow3g {
-    fn drop(&mut self) {
-        crate::ct::zeroize_slice(self.core.s.as_mut_slice());
-        crate::ct::zeroize_slice(self.core.ks.as_mut_slice());
-        self.core.ks_len = 0;
-        self.core.r1 = 0;
-        self.core.r2 = 0;
-        self.core.r3 = 0;
-    }
-}
-
-impl Drop for Snow3gCt {
-    fn drop(&mut self) {
-        crate::ct::zeroize_slice(self.core.s.as_mut_slice());
-        crate::ct::zeroize_slice(self.core.ks.as_mut_slice());
-        self.core.ks_len = 0;
-        self.core.r1 = 0;
-        self.core.r2 = 0;
-        self.core.r3 = 0;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::Xorshift64Star;
 
-    /// The keystream is one continuous byte stream: chunked fills must agree
-    /// with a single fill regardless of where the chunk boundaries fall
-    /// relative to the 32-bit word boundaries.
-    #[test]
-    fn chunked_fill_matches_one_shot() {
-        let key = [0x5Au8; 16];
-        let iv = [0xA5u8; 16];
-        let mut one_shot = [0u8; 29];
-        let mut chunked = [0u8; 29];
-        Snow3g::new(&key, &iv).fill(&mut one_shot);
-        let mut z = Snow3g::new(&key, &iv);
-        let mut off = 0;
-        for len in [1usize, 3, 7, 4, 9, 5] {
-            z.fill(&mut chunked[off..off + len]);
-            off += len;
-        }
-        assert_eq!(chunked, one_shot);
-
-        let mut one_shot_ct = [0u8; 29];
-        let mut chunked_ct = [0u8; 29];
-        Snow3gCt::new(&key, &iv).fill(&mut one_shot_ct);
-        let mut z = Snow3gCt::new(&key, &iv);
-        let mut off = 0;
-        for len in [1usize, 3, 7, 4, 9, 5] {
-            z.fill(&mut chunked_ct[off..off + len]);
-            off += len;
-        }
-        assert_eq!(chunked_ct, one_shot_ct);
-        assert_eq!(one_shot_ct, one_shot);
-    }
-
-    /// Fills shorter than the pending remainder of a word: one word is
-    /// consumed a byte (or three, then one) at a time, so a partial word is
-    /// carried across several calls and drained from successive offsets.
-    #[test]
-    fn sub_word_fills_drain_one_pending_word_across_calls() {
-        let key = [0x5Au8; 16];
-        let iv = [0xA5u8; 16];
-        let mut one_shot = [0u8; 12];
-        Snow3g::new(&key, &iv).fill(&mut one_shot);
-        let mut one_shot_ct = [0u8; 12];
-        Snow3gCt::new(&key, &iv).fill(&mut one_shot_ct);
-        assert_eq!(one_shot_ct, one_shot);
-
-        for lens in [
-            [1usize; 12].as_slice(),
-            &[3, 1, 1, 1, 2, 1, 1, 2],
-            &[2, 1, 1, 3, 3, 2],
-        ] {
-            let mut chunked = [0u8; 12];
-            let mut snow = Snow3g::new(&key, &iv);
-            let mut off = 0;
-            for &len in lens {
-                snow.fill(&mut chunked[off..off + len]);
-                off += len;
-            }
-            assert_eq!(off, 12);
-            assert_eq!(chunked, one_shot, "chunking {lens:?}");
-
-            let mut chunked_ct = [0u8; 12];
-            let mut snow = Snow3gCt::new(&key, &iv);
-            let mut off = 0;
-            for &len in lens {
-                snow.fill(&mut chunked_ct[off..off + len]);
-                off += len;
-            }
-            assert_eq!(chunked_ct, one_shot, "chunking {lens:?} (ct)");
-        }
-    }
-
-    /// `next_word` after a partial-word `fill` starts a fresh word and leaves
-    /// no pending keystream bytes behind.
-    #[test]
-    fn next_word_discards_and_wipes_pending_bytes() {
-        let key = [0x5Au8; 16];
-        let iv = [0xA5u8; 16];
-        let mut reference = Snow3g::new(&key, &iv);
-        let _ = reference.next_word();
-        let second = reference.next_word();
-
-        let mut snow = Snow3g::new(&key, &iv);
-        snow.fill(&mut [0u8; 1]);
-        assert_eq!(snow.core.ks_len, 3);
-        assert_eq!(snow.next_word(), second);
-        assert_eq!(snow.core.ks_len, 0);
-        assert_eq!(snow.core.ks, [0u8; 4]);
-
-        let mut snow = Snow3gCt::new(&key, &iv);
-        snow.fill(&mut [0u8; 1]);
-        assert_eq!(snow.next_word(), second);
-        assert_eq!(snow.core.ks_len, 0);
-        assert_eq!(snow.core.ks, [0u8; 4]);
-    }
-
-    /// `new_wiping` zeroes the caller's key and IV and yields the same stream
-    /// as `new`, on both paths.
-    #[test]
-    fn new_wiping_zeroes_inputs_and_matches_new() {
-        let key: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 9).expect("< 144"));
-        let iv: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 13).expect("< 208"));
-
-        let mut expected = [0u8; 40];
-        Snow3g::new(&key, &iv).fill(&mut expected);
-        let mut key_buf = key;
-        let mut iv_buf = iv;
-        let mut snow = Snow3g::new_wiping(&mut key_buf, &mut iv_buf);
-        assert_eq!(key_buf, [0u8; 16]);
-        assert_eq!(iv_buf, [0u8; 16]);
-        let mut out = [0u8; 40];
-        snow.fill(&mut out);
-        assert_eq!(out, expected);
-
-        let mut expected_ct = [0u8; 40];
-        Snow3gCt::new(&key, &iv).fill(&mut expected_ct);
-        assert_eq!(expected_ct, expected);
-        let mut key_buf = key;
-        let mut iv_buf = iv;
-        let mut snow = Snow3gCt::new_wiping(&mut key_buf, &mut iv_buf);
-        assert_eq!(key_buf, [0u8; 16]);
-        assert_eq!(iv_buf, [0u8; 16]);
-        let mut out = [0u8; 40];
-        snow.fill(&mut out);
-        assert_eq!(out, expected_ct);
-    }
+    crate::ciphers::word_stream::byte_stream_tests!(Snow3g, Snow3gCt);
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct TraceRow {
@@ -686,144 +554,53 @@ mod tests {
         assert_eq!(keystream_word::<CT>(&mut core), 0x9C0D_B3AA, "z2500");
     }
 
-    /// Document 3 §3.3, Test Set 1: z1 and z2.
+    /// Document 3 §3.3–§3.5, Test Sets 1–3: z1 and z2 from the public types,
+    /// through both paths.
     #[test]
-    fn keystream_test_set_1() {
-        let key = [
-            0x2B, 0xD6, 0x45, 0x9F, 0x82, 0xC5, 0xB3, 0x00, 0x95, 0x2C, 0x49, 0x10, 0x48, 0x81,
-            0xFF, 0x48,
+    fn keystream_test_sets_1_to_3() {
+        let sets: [([u8; 16], [u8; 16], [u32; 2]); 3] = [
+            (
+                [
+                    0x2B, 0xD6, 0x45, 0x9F, 0x82, 0xC5, 0xB3, 0x00, 0x95, 0x2C, 0x49, 0x10, 0x48,
+                    0x81, 0xFF, 0x48,
+                ],
+                [
+                    0xEA, 0x02, 0x47, 0x14, 0xAD, 0x5C, 0x4D, 0x84, 0xDF, 0x1F, 0x9B, 0x25, 0x1C,
+                    0x0B, 0xF4, 0x5F,
+                ],
+                [0xABEE_9704, 0x7AC3_1373],
+            ),
+            (
+                [
+                    0x8C, 0xE3, 0x3E, 0x2C, 0xC3, 0xC0, 0xB5, 0xFC, 0x1F, 0x3D, 0xE8, 0xA6, 0xDC,
+                    0x66, 0xB1, 0xF3,
+                ],
+                [
+                    0xD3, 0xC5, 0xD5, 0x92, 0x32, 0x7F, 0xB1, 0x1C, 0xDE, 0x55, 0x19, 0x88, 0xCE,
+                    0xB2, 0xF9, 0xB7,
+                ],
+                [0xEFF8_A342, 0xF751_480F],
+            ),
+            (
+                [
+                    0x40, 0x35, 0xC6, 0x68, 0x0A, 0xF8, 0xC6, 0xD1, 0xA8, 0xFF, 0x86, 0x67, 0xB1,
+                    0x71, 0x40, 0x13,
+                ],
+                [
+                    0x62, 0xA5, 0x40, 0x98, 0x1B, 0xA6, 0xF9, 0xB7, 0x45, 0x92, 0xB0, 0xE7, 0x86,
+                    0x90, 0xF7, 0x1B,
+                ],
+                [0xA8C8_74A9, 0x7AE7_C4F8],
+            ),
         ];
-        let iv = [
-            0xEA, 0x02, 0x47, 0x14, 0xAD, 0x5C, 0x4D, 0x84, 0xDF, 0x1F, 0x9B, 0x25, 0x1C, 0x0B,
-            0xF4, 0x5F,
-        ];
-        let mut snow = Snow3g::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xABEE_9704);
-        assert_eq!(snow.next_word(), 0x7AC3_1373);
-    }
-
-    /// Document 3 §3.4, Test Set 2: z1 and z2.
-    #[test]
-    fn keystream_test_set_2() {
-        let key = [
-            0x8C, 0xE3, 0x3E, 0x2C, 0xC3, 0xC0, 0xB5, 0xFC, 0x1F, 0x3D, 0xE8, 0xA6, 0xDC, 0x66,
-            0xB1, 0xF3,
-        ];
-        let iv = [
-            0xD3, 0xC5, 0xD5, 0x92, 0x32, 0x7F, 0xB1, 0x1C, 0xDE, 0x55, 0x19, 0x88, 0xCE, 0xB2,
-            0xF9, 0xB7,
-        ];
-        let mut snow = Snow3g::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xEFF8_A342);
-        assert_eq!(snow.next_word(), 0xF751_480F);
-    }
-
-    /// Document 3 §3.5, Test Set 3: z1 and z2.
-    #[test]
-    fn keystream_test_set_3() {
-        let key = [
-            0x40, 0x35, 0xC6, 0x68, 0x0A, 0xF8, 0xC6, 0xD1, 0xA8, 0xFF, 0x86, 0x67, 0xB1, 0x71,
-            0x40, 0x13,
-        ];
-        let iv = [
-            0x62, 0xA5, 0x40, 0x98, 0x1B, 0xA6, 0xF9, 0xB7, 0x45, 0x92, 0xB0, 0xE7, 0x86, 0x90,
-            0xF7, 0x1B,
-        ];
-        let mut snow = Snow3g::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xA8C8_74A9);
-        assert_eq!(snow.next_word(), 0x7AE7_C4F8);
-    }
-
-    /// Document 3 §3.3, Test Set 1: z1 and z2, through the constant-time path.
-    #[test]
-    fn keystream_test_set_1_ct() {
-        let key = [
-            0x2B, 0xD6, 0x45, 0x9F, 0x82, 0xC5, 0xB3, 0x00, 0x95, 0x2C, 0x49, 0x10, 0x48, 0x81,
-            0xFF, 0x48,
-        ];
-        let iv = [
-            0xEA, 0x02, 0x47, 0x14, 0xAD, 0x5C, 0x4D, 0x84, 0xDF, 0x1F, 0x9B, 0x25, 0x1C, 0x0B,
-            0xF4, 0x5F,
-        ];
-        let mut snow = Snow3gCt::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xABEE_9704);
-        assert_eq!(snow.next_word(), 0x7AC3_1373);
-    }
-
-    /// Document 3 §3.4, Test Set 2: z1 and z2, through the constant-time path.
-    #[test]
-    fn keystream_test_set_2_ct() {
-        let key = [
-            0x8C, 0xE3, 0x3E, 0x2C, 0xC3, 0xC0, 0xB5, 0xFC, 0x1F, 0x3D, 0xE8, 0xA6, 0xDC, 0x66,
-            0xB1, 0xF3,
-        ];
-        let iv = [
-            0xD3, 0xC5, 0xD5, 0x92, 0x32, 0x7F, 0xB1, 0x1C, 0xDE, 0x55, 0x19, 0x88, 0xCE, 0xB2,
-            0xF9, 0xB7,
-        ];
-        let mut snow = Snow3gCt::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xEFF8_A342);
-        assert_eq!(snow.next_word(), 0xF751_480F);
-    }
-
-    /// Document 3 §3.5, Test Set 3: z1 and z2, through the constant-time path.
-    #[test]
-    fn keystream_test_set_3_ct() {
-        let key = [
-            0x40, 0x35, 0xC6, 0x68, 0x0A, 0xF8, 0xC6, 0xD1, 0xA8, 0xFF, 0x86, 0x67, 0xB1, 0x71,
-            0x40, 0x13,
-        ];
-        let iv = [
-            0x62, 0xA5, 0x40, 0x98, 0x1B, 0xA6, 0xF9, 0xB7, 0x45, 0x92, 0xB0, 0xE7, 0x86, 0x90,
-            0xF7, 0x1B,
-        ];
-        let mut snow = Snow3gCt::new(&key, &iv);
-        assert_eq!(snow.next_word(), 0xA8C8_74A9);
-        assert_eq!(snow.next_word(), 0x7AE7_C4F8);
-    }
-
-    #[test]
-    fn fill_xor_roundtrip() {
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let plaintext = b"Hello, SNOW 3G!!";
-        let mut buf = *plaintext;
-        Snow3g::new(&key, &iv).fill(&mut buf);
-        Snow3g::new(&key, &iv).fill(&mut buf);
-        assert_eq!(&buf, plaintext);
-    }
-
-    #[test]
-    fn fill_partial_word() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut buf7 = [0u8; 7];
-        let mut buf8 = [0u8; 8];
-        Snow3g::new(&key, &iv).fill(&mut buf7);
-        Snow3g::new(&key, &iv).fill(&mut buf8);
-        assert_eq!(buf7[..], buf8[..7]);
-    }
-
-    #[test]
-    fn fill_xor_roundtrip_ct() {
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let plaintext = b"Hello, SNOW 3G!!";
-        let mut buf = *plaintext;
-        Snow3gCt::new(&key, &iv).fill(&mut buf);
-        Snow3gCt::new(&key, &iv).fill(&mut buf);
-        assert_eq!(&buf, plaintext);
-    }
-
-    #[test]
-    fn fill_partial_word_ct() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut buf7 = [0u8; 7];
-        let mut buf8 = [0u8; 8];
-        Snow3gCt::new(&key, &iv).fill(&mut buf7);
-        Snow3gCt::new(&key, &iv).fill(&mut buf8);
-        assert_eq!(buf7[..], buf8[..7]);
+        for (n, (key, iv, z)) in sets.iter().enumerate() {
+            let mut fast = Snow3g::new(key, iv);
+            let mut ct = Snow3gCt::new(key, iv);
+            for (i, &expected) in z.iter().enumerate() {
+                assert_eq!(fast.next_word(), expected, "set {} z{}", n + 1, i + 1);
+                assert_eq!(ct.next_word(), expected, "set {} z{} ct", n + 1, i + 1);
+            }
+        }
     }
 
     #[test]
@@ -842,38 +619,6 @@ mod tests {
                 DIV_ALPHA[x as usize],
                 "DIV {x:02x}"
             );
-        }
-    }
-
-    #[test]
-    fn snow3g_and_ct_match() {
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let mut fast = Snow3g::new(&key, &iv);
-        let mut slow = Snow3gCt::new(&key, &iv);
-        for _ in 0..4 {
-            assert_eq!(fast.next_word(), slow.next_word());
-        }
-    }
-
-    #[test]
-    fn snow3g_and_ct_match_random_streams() {
-        let mut rng = Xorshift64Star::new(0xfeed_face_cafe_beef);
-        for _ in 0..128 {
-            let mut key = [0u8; 16];
-            let mut iv = [0u8; 16];
-            rng.fill(&mut key);
-            rng.fill(&mut iv);
-            let len = rng.below(2048) as usize + 1;
-
-            let mut fast_buf = vec![0u8; len];
-            let mut ct_buf = vec![0u8; len];
-            rng.fill(&mut fast_buf);
-            ct_buf.copy_from_slice(&fast_buf);
-
-            Snow3g::new(&key, &iv).fill(&mut fast_buf);
-            Snow3gCt::new(&key, &iv).fill(&mut ct_buf);
-            assert_eq!(fast_buf, ct_buf);
         }
     }
 

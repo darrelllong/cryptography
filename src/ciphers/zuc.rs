@@ -68,24 +68,24 @@ const S1: [u8; 256] = [
     0x64, 0xBE, 0x85, 0x9B, 0x2F, 0x59, 0x8A, 0xD7, 0xB0, 0x25, 0xAC, 0xAF, 0x12, 0x03, 0xE2, 0xF2,
 ];
 
-/// Build packed ANF coefficients for a ZUC byte S-box.
+/// Packed ANF coefficients of S0 and S1, which `Zuc128Ct` evaluates in place
+/// of the table reads.
 const S0_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&S0);
 const S1_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&S1);
+
+/// ZUC takes a 128-bit key and a 128-bit IV (spec §3.5) and clocks 32
+/// initialisation rounds before keystream (§3.6.1).
+const KEY_BYTES: usize = 16;
+const IV_BYTES: usize = 16;
+const INIT_ROUNDS: usize = 32;
+
+/// The LFSR holds sixteen 31-bit cells (spec §3.2).
+const LFSR_CELLS: usize = 16;
 
 // ── LFSR initialization constants (spec §3.5) ──────────────────────────────
 //
 // d[i] are 15-bit constants packed into the middle of each 31-bit LFSR cell:
 //   s[i] = key[i](8b) ‖ d[i](15b) ‖ iv[i](8b)
-
-/// ZUC takes a 128-bit key and a 128-bit IV and clocks 32 initialisation
-/// rounds before keystream (ETSI/SAGE ZUC specification §3.6, §3.5).
-const KEY_BYTES: usize = 16;
-const IV_BYTES: usize = 16;
-const INIT_ROUNDS: usize = 32;
-
-/// The LFSR holds sixteen cells over GF(2^31 − 1) (§3.1); `D` supplies the
-/// fifteen-bit constants its key loading interleaves.
-const LFSR_CELLS: usize = 16;
 
 const D: [u16; LFSR_CELLS] = [
     0x44D7, 0x26BC, 0x626B, 0x135E, 0x5789, 0x35E2, 0x7135, 0x09AF, 0x4D78, 0x2F13, 0x6BC4, 0x1AF1,
@@ -144,7 +144,7 @@ fn lfsr_next(s: &[u32; LFSR_CELLS], input: u32) -> u32 {
 
 // ── Composite S-box and linear transforms ─────────────────────────────────
 
-/// Composite 32-bit S-box S = (S0, S1, S0, S1), MSB first (spec §2.2.4).
+/// Composite 32-bit S-box S = (S0, S1, S0, S1), MSB first (spec §3.4.1).
 #[inline]
 fn sbox(x: u32) -> u32 {
     u32::from(S0[(x >> 24) as usize]) << 24
@@ -191,13 +191,17 @@ struct ZucCore {
     r2: u32,
 }
 
-impl ZucCore {
-    /// Forget the unused bytes of a partially consumed word. Unused keystream
-    /// is as secret as the state that made it, so it is wiped, not just
-    /// forgotten.
-    fn discard_pending(&mut self) {
+/// The LFSR cells, the registers R1 and R2 and the pending keystream bytes are
+/// all secret, so the core wipes itself: `Zuc128` and `Zuc128Ct` need no
+/// `Drop` of their own.
+impl Drop for ZucCore {
+    fn drop(&mut self) {
+        crate::ct::zeroize_slice(self.s.as_mut_slice());
         crate::ct::zeroize_slice(self.ks.as_mut_slice());
-        self.ks_len = 0;
+        crate::ct::zeroize_slice(core::slice::from_mut(&mut self.ks_len));
+        for register in [&mut self.r1, &mut self.r2] {
+            crate::ct::zeroize_slice(core::slice::from_mut(register));
+        }
     }
 }
 
@@ -260,7 +264,7 @@ fn lfsr_clock(s: &mut [u32; LFSR_CELLS], new_val: u32) {
 
 /// Key loading (spec §3.5): `s[i] = k[i] ‖ d[i] ‖ iv[i]`, with R1 = R2 = 0.
 fn load_key_iv(key: &[u8; KEY_BYTES], iv: &[u8; IV_BYTES]) -> ZucCore {
-    let mut s = [0u32; 16];
+    let mut s = [0u32; LFSR_CELLS];
     for (((cell, &k), &d), &v) in s.iter_mut().zip(key).zip(&D).zip(iv) {
         *cell = (u32::from(k) << 23) | (u32::from(d) << 8) | u32::from(v);
     }
@@ -303,7 +307,7 @@ fn next_word_core<const CT: bool>(core: &mut ZucCore) -> u32 {
     w ^ x3
 }
 
-super::word_stream::define_fill!(fill_core, ZucCore, next_word_core);
+super::word_stream::define_byte_stream!(fill_core, ZucCore, next_word_core);
 
 /// ZUC-128 stream cipher (ETSI/SAGE ZUC Specification v1.6; GM/T 0001.1).
 ///
@@ -408,276 +412,13 @@ impl Zuc128Ct {
     }
 }
 
-impl Drop for Zuc128 {
-    fn drop(&mut self) {
-        crate::ct::zeroize_slice(self.core.s.as_mut_slice());
-        crate::ct::zeroize_slice(self.core.ks.as_mut_slice());
-        self.core.ks_len = 0;
-        self.core.r1 = 0;
-        self.core.r2 = 0;
-    }
-}
-
-impl Drop for Zuc128Ct {
-    fn drop(&mut self) {
-        crate::ct::zeroize_slice(self.core.s.as_mut_slice());
-        crate::ct::zeroize_slice(self.core.ks.as_mut_slice());
-        self.core.ks_len = 0;
-        self.core.r1 = 0;
-        self.core.r2 = 0;
-    }
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::Xorshift64Star;
 
-    // ── Test vectors ─────────────────────────────────────────────────────────
-    //
-    // All from ETSI/SAGE "Specification of the 3GPP Confidentiality and
-    // Integrity Algorithms 128-EEA3 & 128-EIA3, Document 3: Implementor's Test
-    // Data", version 1.1 (4 January 2011), section 3 "ZUC".
-
-    // Document 3 §3.3, Test Set 1: key = 0x00*16, iv = 0x00*16.
-    #[test]
-    fn keystream_zeros() {
-        let mut z = Zuc128::new(&[0u8; 16], &[0u8; 16]);
-        assert_eq!(z.next_word(), 0x27be_de74, "Z[0]");
-        assert_eq!(z.next_word(), 0x0180_82da, "Z[1]");
-    }
-
-    // Document 3 §3.4, Test Set 2: key = 0xFF*16, iv = 0xFF*16.
-    #[test]
-    fn keystream_ones() {
-        let mut z = Zuc128::new(&[0xFFu8; 16], &[0xFFu8; 16]);
-        assert_eq!(z.next_word(), 0x0657_cfa0, "Z[0]");
-        assert_eq!(z.next_word(), 0x7096_398b, "Z[1]");
-    }
-
-    // Document 3 §3.5, Test Set 3.
-    #[test]
-    fn keystream_mixed() {
-        let key = [
-            0x3d, 0x4c, 0x4b, 0xe9, 0x6a, 0x82, 0xfd, 0xae, 0xb5, 0x8f, 0x64, 0x1d, 0xb1, 0x7b,
-            0x45, 0x5b,
-        ];
-        let iv = [
-            0x84, 0x31, 0x9a, 0xa8, 0xde, 0x69, 0x15, 0xca, 0x1f, 0x6b, 0xda, 0x6b, 0xfb, 0xd8,
-            0xc7, 0x66,
-        ];
-        let mut z = Zuc128::new(&key, &iv);
-        assert_eq!(z.next_word(), 0x14f1_c272, "Z[0]");
-        assert_eq!(z.next_word(), 0x3279_c419, "Z[1]");
-    }
-
-    // Document 3 §3.3, Test Set 1, through the constant-time path.
-    #[test]
-    fn keystream_zeros_ct() {
-        let mut z = Zuc128Ct::new(&[0u8; 16], &[0u8; 16]);
-        assert_eq!(z.next_word(), 0x27be_de74, "Z[0]");
-        assert_eq!(z.next_word(), 0x0180_82da, "Z[1]");
-    }
-
-    // Document 3 §3.4, Test Set 2, through the constant-time path.
-    #[test]
-    fn keystream_ones_ct() {
-        let mut z = Zuc128Ct::new(&[0xFFu8; 16], &[0xFFu8; 16]);
-        assert_eq!(z.next_word(), 0x0657_cfa0, "Z[0]");
-        assert_eq!(z.next_word(), 0x7096_398b, "Z[1]");
-    }
-
-    // Document 3 §3.5, Test Set 3, through the constant-time path.
-    #[test]
-    fn keystream_mixed_ct() {
-        let key = [
-            0x3d, 0x4c, 0x4b, 0xe9, 0x6a, 0x82, 0xfd, 0xae, 0xb5, 0x8f, 0x64, 0x1d, 0xb1, 0x7b,
-            0x45, 0x5b,
-        ];
-        let iv = [
-            0x84, 0x31, 0x9a, 0xa8, 0xde, 0x69, 0x15, 0xca, 0x1f, 0x6b, 0xda, 0x6b, 0xfb, 0xd8,
-            0xc7, 0x66,
-        ];
-        let mut z = Zuc128Ct::new(&key, &iv);
-        assert_eq!(z.next_word(), 0x14f1_c272, "Z[0]");
-        assert_eq!(z.next_word(), 0x3279_c419, "Z[1]");
-    }
-
-    // fill() XOR roundtrip: encrypt then decrypt returns plaintext.
-    #[test]
-    fn fill_xor_roundtrip() {
-        let plaintext = b"Hello, ZUC-128!!";
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let mut buf = *plaintext;
-        Zuc128::new(&key, &iv).fill(&mut buf);
-        Zuc128::new(&key, &iv).fill(&mut buf);
-        assert_eq!(&buf, plaintext);
-    }
-
-    #[test]
-    fn fill_xor_roundtrip_ct() {
-        let plaintext = b"Hello, ZUC-128!!";
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let mut buf = *plaintext;
-        Zuc128Ct::new(&key, &iv).fill(&mut buf);
-        Zuc128Ct::new(&key, &iv).fill(&mut buf);
-        assert_eq!(&buf, plaintext);
-    }
-
-    // fill() with non-multiple-of-4 length produces the same bytes as an
-    // aligned fill of the next larger multiple of 4, truncated to the
-    // requested length.
-    #[test]
-    fn fill_partial_word() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut buf7 = [0u8; 7];
-        let mut buf8 = [0u8; 8];
-        Zuc128::new(&key, &iv).fill(&mut buf7);
-        Zuc128::new(&key, &iv).fill(&mut buf8);
-        // A 7-byte fill must equal the first 7 bytes of an 8-byte fill.
-        assert_eq!(buf7[..], buf8[..7]);
-    }
-
-    /// The keystream is one continuous byte stream: chunked fills must agree
-    /// with a single fill regardless of where the chunk boundaries fall
-    /// relative to the 32-bit word boundaries.
-    #[test]
-    fn chunked_fill_matches_one_shot() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut one_shot = [0u8; 29];
-        let mut chunked = [0u8; 29];
-        Zuc128::new(&key, &iv).fill(&mut one_shot);
-        let mut z = Zuc128::new(&key, &iv);
-        let mut off = 0;
-        for len in [1usize, 3, 7, 4, 9, 5] {
-            z.fill(&mut chunked[off..off + len]);
-            off += len;
-        }
-        assert_eq!(chunked, one_shot);
-
-        let mut one_shot_ct = [0u8; 29];
-        let mut chunked_ct = [0u8; 29];
-        Zuc128Ct::new(&key, &iv).fill(&mut one_shot_ct);
-        let mut z = Zuc128Ct::new(&key, &iv);
-        let mut off = 0;
-        for len in [1usize, 3, 7, 4, 9, 5] {
-            z.fill(&mut chunked_ct[off..off + len]);
-            off += len;
-        }
-        assert_eq!(chunked_ct, one_shot_ct);
-        assert_eq!(one_shot_ct, one_shot);
-    }
-
-    #[test]
-    fn fill_partial_word_ct() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut buf7 = [0u8; 7];
-        let mut buf8 = [0u8; 8];
-        Zuc128Ct::new(&key, &iv).fill(&mut buf7);
-        Zuc128Ct::new(&key, &iv).fill(&mut buf8);
-        assert_eq!(buf7[..], buf8[..7]);
-    }
-
-    /// Fills shorter than the pending remainder of a word: one word is
-    /// consumed a byte (or three, then one) at a time, so a partial word is
-    /// carried across several calls and drained from successive offsets.
-    #[test]
-    fn sub_word_fills_drain_one_pending_word_across_calls() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut one_shot = [0u8; 12];
-        Zuc128::new(&key, &iv).fill(&mut one_shot);
-        let mut one_shot_ct = [0u8; 12];
-        Zuc128Ct::new(&key, &iv).fill(&mut one_shot_ct);
-        assert_eq!(one_shot_ct, one_shot);
-
-        for lens in [
-            [1usize; 12].as_slice(),
-            &[3, 1, 1, 1, 2, 1, 1, 2],
-            &[2, 1, 1, 3, 3, 2],
-        ] {
-            let mut chunked = [0u8; 12];
-            let mut z = Zuc128::new(&key, &iv);
-            let mut off = 0;
-            for &len in lens {
-                z.fill(&mut chunked[off..off + len]);
-                off += len;
-            }
-            assert_eq!(off, 12);
-            assert_eq!(chunked, one_shot, "chunking {lens:?}");
-
-            let mut chunked_ct = [0u8; 12];
-            let mut z = Zuc128Ct::new(&key, &iv);
-            let mut off = 0;
-            for &len in lens {
-                z.fill(&mut chunked_ct[off..off + len]);
-                off += len;
-            }
-            assert_eq!(chunked_ct, one_shot, "chunking {lens:?} (ct)");
-        }
-    }
-
-    /// `next_word` after a partial-word `fill` starts a fresh word and leaves
-    /// no pending keystream bytes behind.
-    #[test]
-    fn next_word_discards_and_wipes_pending_bytes() {
-        let key = [0xABu8; 16];
-        let iv = [0xCDu8; 16];
-        let mut reference = Zuc128::new(&key, &iv);
-        let _ = reference.next_word();
-        let second = reference.next_word();
-
-        let mut z = Zuc128::new(&key, &iv);
-        z.fill(&mut [0u8; 1]);
-        assert_eq!(z.core.ks_len, 3);
-        assert_eq!(z.next_word(), second);
-        assert_eq!(z.core.ks_len, 0);
-        assert_eq!(z.core.ks, [0u8; 4]);
-
-        let mut z = Zuc128Ct::new(&key, &iv);
-        z.fill(&mut [0u8; 1]);
-        assert_eq!(z.next_word(), second);
-        assert_eq!(z.core.ks_len, 0);
-        assert_eq!(z.core.ks, [0u8; 4]);
-    }
-
-    /// `new_wiping` zeroes the caller's key and IV and yields the same stream
-    /// as `new`, on both paths.
-    #[test]
-    fn new_wiping_zeroes_inputs_and_matches_new() {
-        let key: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 9).expect("< 144"));
-        let iv: [u8; 16] = core::array::from_fn(|i| u8::try_from(i * 13).expect("< 208"));
-
-        let mut expected = [0u8; 40];
-        Zuc128::new(&key, &iv).fill(&mut expected);
-        let mut key_buf = key;
-        let mut iv_buf = iv;
-        let mut z = Zuc128::new_wiping(&mut key_buf, &mut iv_buf);
-        assert_eq!(key_buf, [0u8; 16]);
-        assert_eq!(iv_buf, [0u8; 16]);
-        let mut out = [0u8; 40];
-        z.fill(&mut out);
-        assert_eq!(out, expected);
-
-        let mut expected_ct = [0u8; 40];
-        Zuc128Ct::new(&key, &iv).fill(&mut expected_ct);
-        assert_eq!(expected_ct, expected);
-        let mut key_buf = key;
-        let mut iv_buf = iv;
-        let mut z = Zuc128Ct::new_wiping(&mut key_buf, &mut iv_buf);
-        assert_eq!(key_buf, [0u8; 16]);
-        assert_eq!(iv_buf, [0u8; 16]);
-        let mut out = [0u8; 40];
-        z.fill(&mut out);
-        assert_eq!(out, expected_ct);
-    }
+    crate::ciphers::word_stream::byte_stream_tests!(Zuc128, Zuc128Ct);
 
     #[test]
     fn ct_sboxes_match_tables() {
@@ -688,69 +429,181 @@ mod tests {
         }
     }
 
-    #[test]
-    fn zuc128_and_ct_match() {
-        let key = [0x12u8; 16];
-        let iv = [0x34u8; 16];
-        let mut fast = Zuc128::new(&key, &iv);
-        let mut slow = Zuc128Ct::new(&key, &iv);
-        for _ in 0..4 {
-            assert_eq!(fast.next_word(), slow.next_word());
-        }
-    }
+    // ── Test vectors ─────────────────────────────────────────────────────────
+    //
+    // All from ETSI/SAGE "Specification of the 3GPP Confidentiality and
+    // Integrity Algorithms 128-EEA3 & 128-EIA3, Document 3: Implementor's Test
+    // Data", version 1.1 (4 January 2011), section 3 "ZUC".
 
-    #[test]
-    fn zuc128_and_ct_match_random_streams() {
-        let mut rng = Xorshift64Star::new(0x1234_5678_dead_beef);
-        for _ in 0..128 {
-            let mut key = [0u8; 16];
-            let mut iv = [0u8; 16];
-            rng.fill(&mut key);
-            rng.fill(&mut iv);
-            let len = rng.below(2048) as usize + 1;
-
-            let mut fast_buf = vec![0u8; len];
-            let mut ct_buf = vec![0u8; len];
-            rng.fill(&mut fast_buf);
-            ct_buf.copy_from_slice(&fast_buf);
-
-            Zuc128::new(&key, &iv).fill(&mut fast_buf);
-            Zuc128Ct::new(&key, &iv).fill(&mut ct_buf);
-            assert_eq!(fast_buf, ct_buf);
-        }
-    }
-
-    /// Document 3 §3.6, Test Set 4: z1, z2, and z2000 (every word in between
-    /// is generated), through both paths.
-    #[test]
-    fn keystream_test_set_4_z2000() {
-        let key = [
-            0x4d, 0x32, 0x0b, 0xfa, 0xd4, 0xc2, 0x85, 0xbf, 0xd6, 0xb8, 0xbd, 0x00, 0xf3, 0x9d,
-            0x8b, 0x41,
-        ];
-        let iv = [
-            0x52, 0x95, 0x9d, 0xab, 0xa0, 0xbf, 0x17, 0x6e, 0xce, 0x2d, 0xc3, 0x15, 0x04, 0x9e,
-            0xb5, 0x74,
-        ];
-        let mut fast = Zuc128::new(&key, &iv);
-        let mut ct = Zuc128Ct::new(&key, &iv);
-        for (i, expected) in [(1, 0xed44_00e7), (2, 0x0633_e5c5)] {
-            assert_eq!(fast.next_word(), expected, "z{i}");
-            assert_eq!(ct.next_word(), expected, "z{i} ct");
-        }
-        for _ in 3..2000 {
-            assert_eq!(fast.next_word(), ct.next_word());
-        }
-        assert_eq!(fast.next_word(), 0x7a57_4cdb, "z2000");
-        assert_eq!(ct.next_word(), 0x7a57_4cdb, "z2000 ct");
-    }
-
-    struct InitialisedState {
+    /// One test set of Document 3: the key and IV, the LFSR cells and R1, R2
+    /// it prints as "LFSR-state after completion of the initialisation mode",
+    /// and the keystream words z1 and z2.
+    struct TestSet {
         key: [u8; 16],
         iv: [u8; 16],
         lfsr: [u32; 16],
         r1: u32,
         r2: u32,
+        z: [u32; 2],
+    }
+
+    /// Document 3 §3.3–§3.6, Test Sets 1–4.
+    const TEST_SETS: [TestSet; 4] = [
+        // Document 3 §3.3, Test Set 1.
+        TestSet {
+            key: [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ],
+            iv: [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00,
+            ],
+            lfsr: [
+                0x7ce1_5b8b,
+                0x747c_a0c4,
+                0x6259_dd0b,
+                0x47a9_4c2b,
+                0x3a89_c82e,
+                0x32b4_33fc,
+                0x231e_a13f,
+                0x3171_1e42,
+                0x4ccc_e955,
+                0x3fb6_071e,
+                0x161d_3512,
+                0x7114_b136,
+                0x5154_d452,
+                0x78c6_9a74,
+                0x4f26_ba6b,
+                0x3e1b_8d6a,
+            ],
+            r1: 0x14cf_d44c,
+            r2: 0x8c6d_e800,
+            z: [0x27be_de74, 0x0180_82da],
+        },
+        // Document 3 §3.4, Test Set 2.
+        TestSet {
+            key: [
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff,
+            ],
+            iv: [
+                0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xff,
+            ],
+            lfsr: [
+                0x09a3_39ad,
+                0x1291_d190,
+                0x2555_4227,
+                0x36c0_9187,
+                0x0697_773b,
+                0x443c_f9cd,
+                0x6a4c_d899,
+                0x49e3_4bd0,
+                0x5613_0b14,
+                0x20e8_f24c,
+                0x7a5b_1dcc,
+                0x0c3c_c2d1,
+                0x1cc0_82c8,
+                0x7f59_04a2,
+                0x55b6_1ce8,
+                0x1fe4_6106,
+            ],
+            r1: 0xb801_7bd5,
+            r2: 0x9ce2_de5c,
+            z: [0x0657_cfa0, 0x7096_398b],
+        },
+        // Document 3 §3.5, Test Set 3.
+        TestSet {
+            key: [
+                0x3d, 0x4c, 0x4b, 0xe9, 0x6a, 0x82, 0xfd, 0xae, 0xb5, 0x8f, 0x64, 0x1d, 0xb1, 0x7b,
+                0x45, 0x5b,
+            ],
+            iv: [
+                0x84, 0x31, 0x9a, 0xa8, 0xde, 0x69, 0x15, 0xca, 0x1f, 0x6b, 0xda, 0x6b, 0xfb, 0xd8,
+                0xc7, 0x66,
+            ],
+            lfsr: [
+                0x10da_5941,
+                0x5b6a_cbf6,
+                0x1706_0ce1,
+                0x3536_8174,
+                0x5cf4_385a,
+                0x4799_43df,
+                0x2753_bab2,
+                0x7377_5d6a,
+                0x4393_0a37,
+                0x77b4_af31,
+                0x15b2_e89f,
+                0x24ff_6e20,
+                0x740c_40b9,
+                0x026a_5503,
+                0x194b_2a57,
+                0x7a9a_1cff,
+            ],
+            r1: 0x860a_7dfa,
+            r2: 0xbf0e_0ffc,
+            z: [0x14f1_c272, 0x3279_c419],
+        },
+        // Document 3 §3.6, Test Set 4.
+        TestSet {
+            key: [
+                0x4d, 0x32, 0x0b, 0xfa, 0xd4, 0xc2, 0x85, 0xbf, 0xd6, 0xb8, 0xbd, 0x00, 0xf3, 0x9d,
+                0x8b, 0x41,
+            ],
+            iv: [
+                0x52, 0x95, 0x9d, 0xab, 0xa0, 0xbf, 0x17, 0x6e, 0xce, 0x2d, 0xc3, 0x15, 0x04, 0x9e,
+                0xb5, 0x74,
+            ],
+            lfsr: [
+                0x1f80_8882,
+                0x4fc0_8639,
+                0x246a_9891,
+                0x1f77_c16f,
+                0x50f0_e1c9,
+                0x723e_8fac,
+                0x2433_4616,
+                0x4471_b734,
+                0x7dba_1992,
+                0x2518_0096,
+                0x4637_117c,
+                0x2a92_aac8,
+                0x7da8_d7b5,
+                0x58f4_5afe,
+                0x4281_4800,
+                0x56d7_e7d8,
+            ],
+            r1: 0x5276_1a25,
+            r2: 0x38f7_12e1,
+            z: [0xed44_00e7, 0x0633_e5c5],
+        },
+    ];
+
+    /// z1 and z2 of all four test sets, through both paths.
+    #[test]
+    fn keystream_test_sets_1_to_4() {
+        for (n, set) in TEST_SETS.iter().enumerate() {
+            let mut fast = Zuc128::new(&set.key, &set.iv);
+            let mut ct = Zuc128Ct::new(&set.key, &set.iv);
+            for (i, &expected) in set.z.iter().enumerate() {
+                assert_eq!(fast.next_word(), expected, "set {} z{}", n + 1, i + 1);
+                assert_eq!(ct.next_word(), expected, "set {} z{} ct", n + 1, i + 1);
+            }
+        }
+    }
+
+    /// Document 3 §3.6, Test Set 4: z2000 (every word before it is
+    /// generated), through both paths.
+    #[test]
+    fn keystream_test_set_4_z2000() {
+        let set = &TEST_SETS[3];
+        let mut fast = Zuc128::new(&set.key, &set.iv);
+        let mut ct = Zuc128Ct::new(&set.key, &set.iv);
+        for _ in 1..2000 {
+            assert_eq!(fast.next_word(), ct.next_word());
+        }
+        assert_eq!(fast.next_word(), 0x7a57_4cdb, "z2000");
+        assert_eq!(ct.next_word(), 0x7a57_4cdb, "z2000 ct");
     }
 
     /// Key loading (§3.5) and the 32 initialisation rounds (§3.6.1), stopping
@@ -758,7 +611,7 @@ mod tests {
     /// initialisation mode", before the working stage's discarded round.
     fn run_initialisation_rounds<const CT: bool>(key: &[u8; 16], iv: &[u8; 16]) -> ZucCore {
         let mut core = load_key_iv(key, iv);
-        for _ in 0..32 {
+        for _ in 0..INIT_ROUNDS {
             let (x0, x1, x2, _) = bit_reorganization(&core.s);
             let w = nonlinear_f::<CT>(&mut core, x0, x1, x2);
             let s16 = lfsr_next(&core.s, w >> 1);
@@ -767,145 +620,19 @@ mod tests {
         core
     }
 
-    /// Document 3 §3.3–§3.6: the LFSR cells and R1, R2 after initialisation,
-    /// for all four test sets, through both paths.
+    /// The LFSR cells and R1, R2 after initialisation, for all four test
+    /// sets, through both paths.
     #[test]
     fn state_after_initialisation_test_sets_1_to_4() {
-        let cases = [
-            // Document 3 §3.3, Test Set 1.
-            InitialisedState {
-                key: [
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00,
-                ],
-                iv: [
-                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x00, 0x00,
-                ],
-                lfsr: [
-                    0x7ce1_5b8b,
-                    0x747c_a0c4,
-                    0x6259_dd0b,
-                    0x47a9_4c2b,
-                    0x3a89_c82e,
-                    0x32b4_33fc,
-                    0x231e_a13f,
-                    0x3171_1e42,
-                    0x4ccc_e955,
-                    0x3fb6_071e,
-                    0x161d_3512,
-                    0x7114_b136,
-                    0x5154_d452,
-                    0x78c6_9a74,
-                    0x4f26_ba6b,
-                    0x3e1b_8d6a,
-                ],
-                r1: 0x14cf_d44c,
-                r2: 0x8c6d_e800,
-            },
-            // Document 3 §3.4, Test Set 2.
-            InitialisedState {
-                key: [
-                    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                    0xff, 0xff, 0xff,
-                ],
-                iv: [
-                    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                    0xff, 0xff, 0xff,
-                ],
-                lfsr: [
-                    0x09a3_39ad,
-                    0x1291_d190,
-                    0x2555_4227,
-                    0x36c0_9187,
-                    0x0697_773b,
-                    0x443c_f9cd,
-                    0x6a4c_d899,
-                    0x49e3_4bd0,
-                    0x5613_0b14,
-                    0x20e8_f24c,
-                    0x7a5b_1dcc,
-                    0x0c3c_c2d1,
-                    0x1cc0_82c8,
-                    0x7f59_04a2,
-                    0x55b6_1ce8,
-                    0x1fe4_6106,
-                ],
-                r1: 0xb801_7bd5,
-                r2: 0x9ce2_de5c,
-            },
-            // Document 3 §3.5, Test Set 3.
-            InitialisedState {
-                key: [
-                    0x3d, 0x4c, 0x4b, 0xe9, 0x6a, 0x82, 0xfd, 0xae, 0xb5, 0x8f, 0x64, 0x1d, 0xb1,
-                    0x7b, 0x45, 0x5b,
-                ],
-                iv: [
-                    0x84, 0x31, 0x9a, 0xa8, 0xde, 0x69, 0x15, 0xca, 0x1f, 0x6b, 0xda, 0x6b, 0xfb,
-                    0xd8, 0xc7, 0x66,
-                ],
-                lfsr: [
-                    0x10da_5941,
-                    0x5b6a_cbf6,
-                    0x1706_0ce1,
-                    0x3536_8174,
-                    0x5cf4_385a,
-                    0x4799_43df,
-                    0x2753_bab2,
-                    0x7377_5d6a,
-                    0x4393_0a37,
-                    0x77b4_af31,
-                    0x15b2_e89f,
-                    0x24ff_6e20,
-                    0x740c_40b9,
-                    0x026a_5503,
-                    0x194b_2a57,
-                    0x7a9a_1cff,
-                ],
-                r1: 0x860a_7dfa,
-                r2: 0xbf0e_0ffc,
-            },
-            // Document 3 §3.6, Test Set 4.
-            InitialisedState {
-                key: [
-                    0x4d, 0x32, 0x0b, 0xfa, 0xd4, 0xc2, 0x85, 0xbf, 0xd6, 0xb8, 0xbd, 0x00, 0xf3,
-                    0x9d, 0x8b, 0x41,
-                ],
-                iv: [
-                    0x52, 0x95, 0x9d, 0xab, 0xa0, 0xbf, 0x17, 0x6e, 0xce, 0x2d, 0xc3, 0x15, 0x04,
-                    0x9e, 0xb5, 0x74,
-                ],
-                lfsr: [
-                    0x1f80_8882,
-                    0x4fc0_8639,
-                    0x246a_9891,
-                    0x1f77_c16f,
-                    0x50f0_e1c9,
-                    0x723e_8fac,
-                    0x2433_4616,
-                    0x4471_b734,
-                    0x7dba_1992,
-                    0x2518_0096,
-                    0x4637_117c,
-                    0x2a92_aac8,
-                    0x7da8_d7b5,
-                    0x58f4_5afe,
-                    0x4281_4800,
-                    0x56d7_e7d8,
-                ],
-                r1: 0x5276_1a25,
-                r2: 0x38f7_12e1,
-            },
-        ];
-        for (n, case) in cases.iter().enumerate() {
+        for (n, set) in TEST_SETS.iter().enumerate() {
             for core in [
-                run_initialisation_rounds::<false>(&case.key, &case.iv),
-                run_initialisation_rounds::<true>(&case.key, &case.iv),
+                run_initialisation_rounds::<false>(&set.key, &set.iv),
+                run_initialisation_rounds::<true>(&set.key, &set.iv),
             ] {
-                assert_eq!(core.s, case.lfsr, "test set {} LFSR", n + 1);
+                assert_eq!(core.s, set.lfsr, "test set {} LFSR", n + 1);
                 assert_eq!(
                     [core.r1, core.r2],
-                    [case.r1, case.r2],
+                    [set.r1, set.r2],
                     "test set {} R1, R2",
                     n + 1
                 );

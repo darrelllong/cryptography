@@ -36,9 +36,8 @@ const SUBSTATES: usize = 8;
 /// (RFC 4503 §2.3, §2.4).
 const SETUP_ITERATIONS: usize = 4;
 
-// Rabbit counter increments `A[i]` from RFC 4503 §2.5 (derived from the
-// fractional part of sqrt(pi) in the original Rabbit specification).
-const A: [u32; 8] = [
+/// The counter increments `A0..A7` (RFC 4503 §2.5).
+const A: [u32; SUBSTATES] = [
     0x4D34_D34D,
     0xD34D_34D3,
     0x34D3_4D34,
@@ -83,7 +82,7 @@ struct RabbitCore {
 
 impl RabbitCore {
     fn from_key(key: &[u8; KEY_BYTES]) -> Self {
-        let mut k = [0u16; 8];
+        let mut k = [0u16; SUBSTATES];
         for (i, chunk) in key.rchunks_exact(2).enumerate() {
             k[i] = load_u16_be(chunk);
         }
@@ -156,7 +155,7 @@ impl RabbitCore {
         }
         self.carry = carry;
 
-        let mut g = [0u32; 8];
+        let mut g = [0u32; SUBSTATES];
         for (i, gi) in g.iter_mut().enumerate() {
             *gi = g_func(self.x[i], self.c[i]);
         }
@@ -197,7 +196,7 @@ impl RabbitCore {
 
         // RFC 4503 publishes Rabbit test vectors in octet form using I2OSP, so
         // the stream is emitted most-significant word first in big-endian.
-        let mut out = [0u8; 16];
+        let mut out = [0u8; BLOCK_BYTES];
         out[0..4].copy_from_slice(&s[3].to_be_bytes());
         out[4..8].copy_from_slice(&s[2].to_be_bytes());
         out[8..12].copy_from_slice(&s[1].to_be_bytes());
@@ -233,8 +232,8 @@ impl Rabbit {
         core.apply_iv(iv);
         Self {
             core,
-            block: [0u8; 16],
-            offset: 16,
+            block: [0u8; BLOCK_BYTES],
+            offset: BLOCK_BYTES,
         }
     }
 
@@ -250,8 +249,8 @@ impl Rabbit {
     pub fn without_iv(key: &[u8; KEY_BYTES]) -> Self {
         Self {
             core: RabbitCore::from_key(key),
-            block: [0u8; 16],
-            offset: 16,
+            block: [0u8; BLOCK_BYTES],
+            offset: BLOCK_BYTES,
         }
     }
 
@@ -282,12 +281,13 @@ impl Rabbit {
     pub fn apply_keystream(&mut self, buf: &mut [u8]) {
         let mut done = 0usize;
         while done < buf.len() {
-            if self.offset == 16 {
+            if self.offset == BLOCK_BYTES {
                 self.refill();
             }
-            let take = core::cmp::min(16 - self.offset, buf.len() - done);
-            for i in 0..take {
-                buf[done + i] ^= self.block[self.offset + i];
+            let take = core::cmp::min(BLOCK_BYTES - self.offset, buf.len() - done);
+            let keystream = &self.block[self.offset..self.offset + take];
+            for (b, k) in buf[done..done + take].iter_mut().zip(keystream) {
+                *b ^= k;
             }
             self.offset += take;
             done += take;
@@ -301,17 +301,24 @@ impl Rabbit {
 
     /// Return the next 16 bytes of keystream.
     pub fn keystream_block(&mut self) -> [u8; BLOCK_BYTES] {
-        let mut out = [0u8; 16];
+        let mut out = [0u8; BLOCK_BYTES];
         self.apply_keystream(&mut out);
         out
     }
 }
 
+/// The state words, the counters and the counter carry are all secret.
+impl Drop for RabbitCore {
+    fn drop(&mut self) {
+        crate::ct::zeroize_slice(self.x.as_mut_slice());
+        crate::ct::zeroize_slice(self.c.as_mut_slice());
+        crate::ct::zeroize_slice(core::slice::from_mut(&mut self.carry));
+    }
+}
+
+/// The core wipes itself; what remains is the buffered keystream block.
 impl Drop for Rabbit {
     fn drop(&mut self) {
-        crate::ct::zeroize_slice(self.core.x.as_mut_slice());
-        crate::ct::zeroize_slice(self.core.c.as_mut_slice());
-        self.core.carry = 0;
         crate::ct::zeroize_slice(self.block.as_mut_slice());
         self.offset = 0;
     }
@@ -320,14 +327,7 @@ impl Drop for Rabbit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::decode_hex;
-
-    fn array<const N: usize>(hex: &str) -> [u8; N] {
-        let bytes = decode_hex(hex);
-        let mut out = [0u8; N];
-        out.copy_from_slice(&bytes);
-        out
-    }
+    use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
 
     /// RFC 4503 Appendix A.1, "Testing without IV Setup": the three keys and
     /// their first three keystream blocks S[0], S[1], S[2].
@@ -354,7 +354,7 @@ mod tests {
             ),
         ];
         for (key, expected) in cases {
-            let mut rabbit = Rabbit::without_iv(&array::<16>(key));
+            let mut rabbit = Rabbit::without_iv(&decode_hex_array::<16>(key));
             let mut out = [0u8; 48];
             rabbit.fill(&mut out);
             assert_eq!(out.as_slice(), decode_hex(expected).as_slice(), "key {key}");
@@ -387,7 +387,7 @@ mod tests {
             ),
         ];
         for (iv, expected) in cases {
-            let mut rabbit = Rabbit::new(&key, &array::<8>(iv));
+            let mut rabbit = Rabbit::new(&key, &decode_hex_array::<8>(iv));
             let mut out = [0u8; 48];
             rabbit.fill(&mut out);
             assert_eq!(out.as_slice(), decode_hex(expected).as_slice(), "iv {iv}");
@@ -398,8 +398,8 @@ mod tests {
     /// length, including many calls shorter than one 16-byte block.
     #[test]
     fn chunked_fill_matches_one_shot() {
-        let key = array::<16>("912813292E3D36FE3BFC62F1DC51C3AC");
-        let iv = array::<8>("C373F575C1267E59");
+        let key = decode_hex_array::<16>("912813292E3D36FE3BFC62F1DC51C3AC");
+        let iv = decode_hex_array::<8>("C373F575C1267E59");
         let mut one_shot = [0u8; 48];
         Rabbit::new(&key, &iv).fill(&mut one_shot);
         for lens in [[1usize; 48].as_slice(), &[3, 1, 1, 1, 15, 1, 26]] {
@@ -435,8 +435,8 @@ mod tests {
     /// as `new`.
     #[test]
     fn new_wiping_zeroes_inputs_and_matches_new() {
-        let key = array::<16>("8395741587E0C733E9E9AB01C09B0043");
-        let iv = array::<8>("A6EB561AD2F41727");
+        let key = decode_hex_array::<16>("8395741587E0C733E9E9AB01C09B0043");
+        let iv = decode_hex_array::<8>("A6EB561AD2F41727");
         let mut expected = [0u8; 40];
         Rabbit::new(&key, &iv).fill(&mut expected);
 
@@ -450,11 +450,32 @@ mod tests {
         assert_eq!(out, expected);
     }
 
+    /// Dropping the cipher leaves none of its state behind: the state words,
+    /// the counters, the carry and the buffered keystream block are all zero.
+    #[test]
+    fn state_is_zero_after_drop() {
+        /// Eight state words, eight counters and the carry are 68 bytes and
+        /// the block 16; the `usize` offset aligns the whole to eight bytes,
+        /// which pads four on a 64-bit target and none on a 32-bit one.
+        /// Padding is not a field and may hold anything.
+        const PADDING_BYTES: usize = 4;
+
+        let mut rabbit = Rabbit::new(
+            &decode_hex_array("912813292E3D36FE3BFC62F1DC51C3AC"),
+            &decode_hex_array("C373F575C1267E59"),
+        );
+        // Leave part of a keystream block buffered.
+        rabbit.fill(&mut [0u8; 5]);
+        let (before, after) = nonzero_bytes_before_and_after_drop(rabbit);
+        assert!(before > 64, "{before} nonzero bytes while live");
+        assert!(after <= PADDING_BYTES, "{after} nonzero bytes after drop");
+    }
+
     /// `without_iv_wiping` zeroes the caller's key and yields the same stream
     /// as `without_iv`.
     #[test]
     fn without_iv_wiping_zeroes_key_and_matches_without_iv() {
-        let key = array::<16>("912813292E3D36FE3BFC62F1DC51C3AC");
+        let key = decode_hex_array::<16>("912813292E3D36FE3BFC62F1DC51C3AC");
         let mut expected = [0u8; 40];
         Rabbit::without_iv(&key).fill(&mut expected);
 
