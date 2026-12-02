@@ -34,6 +34,13 @@ use rump::BigUint;
 const SCHMIDT_SAMOA_PUBLIC_LABEL: &str = "CRYPTOGRAPHY SCHMIDT-SAMOA PUBLIC KEY";
 const SCHMIDT_SAMOA_PRIVATE_LABEL: &str = "CRYPTOGRAPHY SCHMIDT-SAMOA PRIVATE KEY";
 
+/// Smallest modulus width [`SchmidtSamoa::generate`] accepts. `p` takes
+/// `⌊bits/3⌋` bits and `q` the rest. At 6 bits both have two bits, where
+/// the sampler's only prime is 3 (it sets the top and bottom bits of every
+/// candidate), so they are always equal and the search would not end. Eight
+/// bits, a 2-bit `p` and a 4-bit `q`, is the floor set here.
+const MIN_GENERATED_BITS: usize = 8;
+
 /// Public key for the Schmidt-Samoa primitive.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchmidtSamoaPublicKey {
@@ -266,16 +273,13 @@ impl SchmidtSamoa {
         rng: &mut R,
         bits: usize,
     ) -> Option<(SchmidtSamoaPublicKey, SchmidtSamoaPrivateKey)> {
-        // The split is roughly `bits / 3` for `p`, so tiny bit sizes can
-        // collapse to the same minimal prime and never yield a valid pair.
-        if bits < 8 {
+        if bits < MIN_GENERATED_BITS {
             return None;
         }
 
+        // `n = p²q`: `p` takes a third of the bits and `q` the rest.
         let p_bits = bits / 3;
-        let q_bits = bits.saturating_sub(2 * p_bits);
-        let p_bits = p_bits.max(2);
-        let q_bits = q_bits.max(2);
+        let q_bits = bits - 2 * p_bits;
         loop {
             let p = random_probable_prime(rng, p_bits)?;
             let q = random_probable_prime(rng, q_bits)?;

@@ -161,19 +161,9 @@ impl RsaPrivateKey {
         let m1 = self.p_ctx.pow(&c_mod_p, &self.d_p);
         let m2 = self.q_ctx.pow(&c_mod_q, &self.d_q);
 
-        // CRT recombination: h = (m1 - m2) mod p.
-        // m2 is reduced mod q but NOT mod p, so m2 can be ≥ p.
-        // Reduce m2 mod p first so that the conditional subtraction stays in
-        // [0, p) and `m1 + p - m2_mod_p` is always non-negative.
-        let m2_mod_p = m2.rem(&self.p);
-        let delta = if m1 >= m2_mod_p {
-            m1.sub(&m2_mod_p)
-        } else {
-            m1.add(&self.p).sub(&m2_mod_p)
-        };
-        // Reuse the cached Montgomery context for `p` instead of the standalone
-        // `BigUint::mod_mul`, which would rebuild `R mod p` / `R^2 mod p` via two
-        // full-width divisions on every private operation.
+        // CRT recombination. `m2` is reduced modulo `q`, not `p`, and may
+        // exceed `p`; `mod_sub` reduces it before subtracting.
+        let delta = BigUint::mod_sub(&m1, &m2, &self.p);
         let h = self.p_ctx.mul(&self.q_inv, &delta);
         let m = m2.add(&self.q.mul(&h));
 
@@ -245,9 +235,32 @@ impl fmt::Debug for RsaPrivateKey {
     }
 }
 
-/// Largest public exponent the FIPS 186-4 generators accept: B.3.3 step 2
-/// requires an odd `e` with `2^16 < e < 2^256`.
-const FIPS_MAX_EXPONENT_BITS: usize = 256;
+/// The set bit `k` of the default public exponent `2^k + 1`. `2^16 + 1 =
+/// 65 537` is the Fermat prime F4, the conventional sparse exponent: prime,
+/// two set bits, and inside the range FIPS 186-4 B.3.3 allows.
+const F4_EXPONENT_BIT: usize = 16;
+
+/// Bit lengths of the public exponents the FIPS 186-4 generators accept.
+/// B.3.3 step 2 requires an odd `e` with `2^16 < e < 2^256`, and an odd
+/// integer lies in that range exactly when it has 17 to 256 bits.
+const FIPS_EXPONENT_BITS: core::ops::RangeInclusive<usize> = 17..=256;
+
+/// Smallest modulus length `nlen` the generators accept. The floor is this
+/// crate's own, for experiments (B.3.3 step 1 admits only 2048 and 3072):
+/// below it the two primes have fewer than 16 bits each and the keys can be
+/// enumerated.
+const MIN_MODULUS_BITS: usize = 32;
+
+/// FIPS 186-4 B.3.1 criterion 2(d) keeps the primes apart by
+/// `|p − q| > 2^(nlen/2 − 100)`.
+const FIPS_PRIME_DISTANCE_BITS: usize = 100;
+
+/// The sparse exponent `2^bit + 1`, for `bit ≥ 1`.
+fn sparse_exponent(bit: usize) -> BigUint {
+    let mut exponent = BigUint::one();
+    exponent.set_bit(bit);
+    exponent
+}
 
 /// FIPS 186-4 B.3.1 criteria 2(b) and 2(c): a prime factor of an `nlen`-bit
 /// modulus lies in `[⌈√2 · 2^(nlen/2 − 1)⌉, 2^(nlen/2) − 1]`. The sampler
@@ -266,12 +279,12 @@ fn fips_primes_far_apart(p: &BigUint, q: &BigUint, nlen: usize) -> bool {
         return false;
     }
     let half = nlen / 2;
-    if half <= 100 {
+    if half <= FIPS_PRIME_DISTANCE_BITS {
         return true;
     }
     let difference = if p > q { p.sub(q) } else { q.sub(p) };
     let mut bound = BigUint::one();
-    bound.shl_bits(half - 100);
+    bound.shl_bits(half - FIPS_PRIME_DISTANCE_BITS);
     difference > bound
 }
 
@@ -375,11 +388,9 @@ impl Rsa {
         let q_minus_one = q.sub(&BigUint::one());
         let lambda = lcm(&p_minus_one, &q_minus_one);
 
-        let mut exponent_bit = 16usize;
+        let mut exponent_bit = F4_EXPONENT_BIT;
         loop {
-            let mut exponent = BigUint::zero();
-            exponent.set_bit(exponent_bit);
-            exponent = exponent.add(&BigUint::one());
+            let exponent = sparse_exponent(exponent_bit);
             if exponent >= n {
                 return None;
             }
@@ -421,18 +432,16 @@ impl Rsa {
         bits: usize,
         exponent: &BigUint,
     ) -> Option<(RsaPublicKey, RsaPrivateKey)> {
-        // Below 32 total bits, the split primes become so small that the key
-        // space is trivially enumerable. `nlen` must be even because both
-        // primes are `nlen/2` bits long (B.3.1: len(p) = len(q) = nlen/2).
-        if bits < 32 || !bits.is_multiple_of(2) {
+        // `nlen` must be even because both primes are `nlen/2` bits long
+        // (B.3.1: len(p) = len(q) = nlen/2).
+        if bits < MIN_MODULUS_BITS || !bits.is_multiple_of(2) {
             return None;
         }
         // B.3.3 step 2. The candidates' lower bound puts n ≥ 2^(nlen − 1), so
         // an exponent below that is also below n (RFC 8017 §3.1); without
         // that check an oversized exponent would loop forever.
         if !exponent.is_odd()
-            || exponent.bits() <= 16
-            || exponent.bits() > FIPS_MAX_EXPONENT_BITS
+            || !FIPS_EXPONENT_BITS.contains(&exponent.bits())
             || exponent.bits() >= bits
         {
             return None;
@@ -474,7 +483,7 @@ impl Rsa {
     /// [`Self::generate_with_exponent`].
     #[must_use]
     pub fn generate<R: Csprng>(rng: &mut R, bits: usize) -> Option<(RsaPublicKey, RsaPrivateKey)> {
-        Self::generate_with_exponent(rng, bits, &BigUint::from_u64(65_537))
+        Self::generate_with_exponent(rng, bits, &sparse_exponent(F4_EXPONENT_BIT))
     }
 }
 

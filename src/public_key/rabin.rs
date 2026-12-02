@@ -35,7 +35,7 @@ use core::fmt;
 use crate::public_key::io::{decode_biguints, encode_biguints};
 use crate::public_key::primes::{is_probable_prime_untrusted, random_probable_prime};
 use crate::Csprng;
-use rump::modular::{mod_inverse, mod_pow, MontgomeryContext};
+use rump::modular::{mod_inverse, MontgomeryContext};
 use rump::BigUint;
 
 /// Width in bits of the disambiguation tag: the low `TAG_BITS` bits of the
@@ -94,7 +94,7 @@ impl RabinPublicKey {
     #[must_use]
     pub fn encrypt_raw(&self, message: &BigUint) -> Option<BigUint> {
         let payload = tagged_payload(message, &self.n)?;
-        Some(mod_pow(&payload, &BigUint::from_u64(2), &self.n))
+        Some(payload.square().rem(&self.n))
     }
 
     /// Encrypt a byte string, read as a big-endian integer, with

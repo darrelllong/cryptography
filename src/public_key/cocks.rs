@@ -38,6 +38,13 @@ use rump::BigUint;
 const COCKS_PUBLIC_LABEL: &str = "CRYPTOGRAPHY COCKS PUBLIC KEY";
 const COCKS_PRIVATE_LABEL: &str = "CRYPTOGRAPHY COCKS PRIVATE KEY";
 
+/// Smallest modulus width [`Cocks::generate`] accepts. The primes take half
+/// the bits each. At 4 bits both have two bits, where the sampler's only
+/// prime is 3 (it sets the top and bottom bits of every candidate), so they
+/// are always equal and the search would not end. Eight bits, two 4-bit
+/// primes, is the floor set here.
+const MIN_GENERATED_BITS: usize = 8;
+
 /// Public key for the Cocks primitive.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CocksPublicKey {
@@ -241,9 +248,7 @@ impl Cocks {
         rng: &mut R,
         bits: usize,
     ) -> Option<(CocksPublicKey, CocksPrivateKey)> {
-        // With fewer than 8 total bits the split can collapse to the same tiny
-        // prime on both sides, so a distinct-prime key may never be found.
-        if bits < 8 {
+        if bits < MIN_GENERATED_BITS {
             return None;
         }
 
