@@ -22,12 +22,15 @@
 //! pinned digit for digit; for ECDSA the low-`s` form is a separate
 //! conversion (`EcdsaSignature::to_low_s`) and is not applied here.
 
+mod common;
+
+use common::{assert_no_failures, der, with_sha};
 use cryptography::vt::{
     b163, b233, b283, b409, b571, k163, k233, k283, k409, k571, p192, p224, p256, p384, p521,
     BigUint, CurveParams, Dsa, DsaPrivateKey, DsaPublicKey, DsaSignature, Ecdsa, EcdsaPrivateKey,
     EcdsaPublicKey, EcdsaSignature,
 };
-use cryptography::{Digest, Sha1, Sha224, Sha256, Sha384, Sha512};
+use cryptography::Digest;
 
 const APPENDIX_A2: &str = include_str!("vectors/rfc6979_appendix_a2.txt");
 
@@ -208,44 +211,6 @@ fn key_vector(number: u32) -> KeyVector {
     key
 }
 
-// ─── DER framing for the RFC's (r, s) ───────────────────────────────────────
-
-fn push_der_length(out: &mut Vec<u8>, len: usize) {
-    if len < 0x80 {
-        out.push(u8::try_from(len).expect("short-form length"));
-    } else {
-        let bytes: Vec<u8> = len
-            .to_be_bytes()
-            .into_iter()
-            .skip_while(|&b| b == 0)
-            .collect();
-        out.push(0x80 | u8::try_from(bytes.len()).expect("length of length"));
-        out.extend_from_slice(&bytes);
-    }
-}
-
-fn der_integer(value: &BigUint) -> Vec<u8> {
-    let mut content = value.to_be_bytes();
-    if content.first().is_none_or(|&b| b & 0x80 != 0) {
-        content.insert(0, 0);
-    }
-    let mut out = vec![0x02];
-    push_der_length(&mut out, content.len());
-    out.extend_from_slice(&content);
-    out
-}
-
-/// `SEQUENCE { r INTEGER, s INTEGER }`, the X9.62 / RFC 3279 signature value,
-/// which is the only public way to hand an exact `(r, s)` to a verifier.
-fn der_signature(r: &BigUint, s: &BigUint) -> Vec<u8> {
-    let mut body = der_integer(r);
-    body.extend_from_slice(&der_integer(s));
-    let mut out = vec![0x30];
-    push_der_length(&mut out, body.len());
-    out.extend_from_slice(&body);
-    out
-}
-
 // ─── ECDSA ──────────────────────────────────────────────────────────────────
 
 fn check_ecdsa<H: Digest>(
@@ -283,7 +248,7 @@ fn check_ecdsa<H: Digest>(
         failures.push(describe("sign_digest_with_nonce(k)", from_k.as_ref()));
     }
 
-    let published = EcdsaSignature::from_der(&der_signature(r, s)).expect("RFC (r, s) frames");
+    let published = EcdsaSignature::from_der(&der::signature(r, s)).expect("RFC (r, s) frames");
     if !public.verify_message::<H>(message, &published) {
         failures.push(format!("{label}: the RFC's (r, s) does not verify"));
     }
@@ -340,22 +305,12 @@ fn run_ecdsa(number: u32, curve_name: &str, curve: CurveParams) {
 
     for vector in &key.signatures {
         let label = format!("{heading} / {} / \"{}\"", vector.hash, vector.message);
-        let args = (&public, &private, q, vector, label.as_str(), &mut failures);
-        match vector.hash.as_str() {
-            "SHA-1" => check_ecdsa::<Sha1>(args.0, args.1, args.2, args.3, args.4, args.5),
-            "SHA-224" => check_ecdsa::<Sha224>(args.0, args.1, args.2, args.3, args.4, args.5),
-            "SHA-256" => check_ecdsa::<Sha256>(args.0, args.1, args.2, args.3, args.4, args.5),
-            "SHA-384" => check_ecdsa::<Sha384>(args.0, args.1, args.2, args.3, args.4, args.5),
-            "SHA-512" => check_ecdsa::<Sha512>(args.0, args.1, args.2, args.3, args.4, args.5),
-            other => panic!("{label}: unexpected hash {other}"),
-        }
+        with_sha!(
+            vector.hash.as_str(),
+            check_ecdsa(&public, &private, q, vector, &label, &mut failures)
+        );
     }
-    assert!(
-        failures.is_empty(),
-        "{} checks failed:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert_no_failures(&failures);
 }
 
 // ─── DSA ────────────────────────────────────────────────────────────────────
@@ -394,7 +349,7 @@ fn check_dsa<H: Digest>(
         failures.push(describe("sign_digest_with_nonce(k)", from_k.as_ref()));
     }
 
-    let published = DsaSignature::from_der(&der_signature(r, s)).expect("RFC (r, s) frames");
+    let published = DsaSignature::from_der(&der::signature(r, s)).expect("RFC (r, s) frames");
     if !public.verify_message::<H>(message, &published) {
         failures.push(format!("{label}: the RFC's (r, s) does not verify"));
     }
@@ -421,22 +376,12 @@ fn run_dsa(number: u32) {
     }
     for vector in &key.signatures {
         let label = format!("{heading} / {} / \"{}\"", vector.hash, vector.message);
-        let (pb, pr, l, f) = (&public, &private, label.as_str(), &mut failures);
-        match vector.hash.as_str() {
-            "SHA-1" => check_dsa::<Sha1>(pb, pr, vector, l, f),
-            "SHA-224" => check_dsa::<Sha224>(pb, pr, vector, l, f),
-            "SHA-256" => check_dsa::<Sha256>(pb, pr, vector, l, f),
-            "SHA-384" => check_dsa::<Sha384>(pb, pr, vector, l, f),
-            "SHA-512" => check_dsa::<Sha512>(pb, pr, vector, l, f),
-            other => panic!("{label}: unexpected hash {other}"),
-        }
+        with_sha!(
+            vector.hash.as_str(),
+            check_dsa(&public, &private, vector, &label, &mut failures)
+        );
     }
-    assert!(
-        failures.is_empty(),
-        "{} checks failed:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert_no_failures(&failures);
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────

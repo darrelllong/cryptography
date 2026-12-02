@@ -18,11 +18,13 @@
 //!   file's `Z` exactly when `Result = P`, and the same value from the CAVS
 //!   side (`YephemIUT^XephemCAVS`);
 //! - the Appendix C.1 byte string of `Z`, as long as `P`, and `SHA-512` of it
-//!   as `CAVSHashZZ`, for every `Result = P` record — including the ones
+//!   as `CAVSHashZZ`, for every `Result = P` record, including the ones
 //!   whose first byte is below `0x10`, which C.1 keeps at full length.
 
 mod common;
 
+use common::assert_no_failures;
+use common::cavp::{field, integer};
 use cryptography::vt::{BigUint, Dh, DhParams, DhPublicKey};
 use cryptography::Sha512;
 
@@ -34,19 +36,6 @@ struct ParameterSet {
     q: BigUint,
     g: BigUint,
     records: Vec<Vec<(&'static str, &'static str)>>,
-}
-
-fn field<'r>(record: &[(&'r str, &'r str)], key: &str, context: &str) -> &'r str {
-    record
-        .iter()
-        .find(|(name, _)| *name == key)
-        .map(|(_, value)| *value)
-        .unwrap_or_else(|| panic!("{context}: no {key}"))
-}
-
-fn integer(record: &[(&str, &str)], key: &str, context: &str) -> BigUint {
-    BigUint::from_str_radix(field(record, key, context), 16)
-        .unwrap_or_else(|| panic!("{context}: {key} is not hexadecimal"))
 }
 
 /// The `[FB - SHA512]` and `[FC - SHA512]` sets. The other bracketed lines
@@ -153,12 +142,7 @@ fn dhephem_zz_only_initiator_fb_and_fc() {
         }
         assert_eq!(counts, [20, 2, 2], "{}: P, F(2), F(5) records", set.name);
     }
-    assert!(
-        failures.is_empty(),
-        "{} checks failed:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert_no_failures(&failures);
 }
 
 fn check_record(

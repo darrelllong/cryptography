@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::decode_hex;
+use common::{decode_hex, decode_hex_array};
 use cryptography::{
     Aes128, Aes192, Aes256, BlockCipher, Cmac, Digest, Hmac, Sha224, Sha384, Sha512, TripleDes,
 };
@@ -168,130 +168,41 @@ fn check_hmac<H: Digest>(number: u32, expected: fn(&HmacCase) -> &'static str, l
     }
 }
 
-/// RFC 4231 Test Case 1, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_1_hmac_sha224() {
-    check_hmac::<Sha224>(1, |c| c.sha224, "HMAC-SHA-224");
+/// One test per row: `name => RFC 4231 test case, hash, the case's field
+/// holding that hash's tag, label`.
+macro_rules! rfc4231_tests {
+    ($($name:ident => $number:literal, $hash:ty, $field:ident, $label:literal;)+) => {
+        $(
+            #[test]
+            fn $name() {
+                check_hmac::<$hash>($number, |c| c.$field, $label);
+            }
+        )+
+    };
 }
 
-/// RFC 4231 Test Case 1, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_1_hmac_sha384() {
-    check_hmac::<Sha384>(1, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 1, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_1_hmac_sha512() {
-    check_hmac::<Sha512>(1, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 2, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_2_hmac_sha224() {
-    check_hmac::<Sha224>(2, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 2, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_2_hmac_sha384() {
-    check_hmac::<Sha384>(2, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 2, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_2_hmac_sha512() {
-    check_hmac::<Sha512>(2, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 3, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_3_hmac_sha224() {
-    check_hmac::<Sha224>(3, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 3, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_3_hmac_sha384() {
-    check_hmac::<Sha384>(3, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 3, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_3_hmac_sha512() {
-    check_hmac::<Sha512>(3, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 4, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_4_hmac_sha224() {
-    check_hmac::<Sha224>(4, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 4, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_4_hmac_sha384() {
-    check_hmac::<Sha384>(4, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 4, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_4_hmac_sha512() {
-    check_hmac::<Sha512>(4, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 5, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_5_hmac_sha224() {
-    check_hmac::<Sha224>(5, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 5, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_5_hmac_sha384() {
-    check_hmac::<Sha384>(5, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 5, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_5_hmac_sha512() {
-    check_hmac::<Sha512>(5, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 6, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_6_hmac_sha224() {
-    check_hmac::<Sha224>(6, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 6, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_6_hmac_sha384() {
-    check_hmac::<Sha384>(6, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 6, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_6_hmac_sha512() {
-    check_hmac::<Sha512>(6, |c| c.sha512, "HMAC-SHA-512");
-}
-
-/// RFC 4231 Test Case 7, HMAC-SHA-224.
-#[test]
-fn rfc4231_case_7_hmac_sha224() {
-    check_hmac::<Sha224>(7, |c| c.sha224, "HMAC-SHA-224");
-}
-
-/// RFC 4231 Test Case 7, HMAC-SHA-384.
-#[test]
-fn rfc4231_case_7_hmac_sha384() {
-    check_hmac::<Sha384>(7, |c| c.sha384, "HMAC-SHA-384");
-}
-
-/// RFC 4231 Test Case 7, HMAC-SHA-512.
-#[test]
-fn rfc4231_case_7_hmac_sha512() {
-    check_hmac::<Sha512>(7, |c| c.sha512, "HMAC-SHA-512");
+rfc4231_tests! {
+    rfc4231_case_1_hmac_sha224 => 1, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_1_hmac_sha384 => 1, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_1_hmac_sha512 => 1, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_2_hmac_sha224 => 2, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_2_hmac_sha384 => 2, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_2_hmac_sha512 => 2, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_3_hmac_sha224 => 3, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_3_hmac_sha384 => 3, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_3_hmac_sha512 => 3, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_4_hmac_sha224 => 4, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_4_hmac_sha384 => 4, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_4_hmac_sha512 => 4, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_5_hmac_sha224 => 5, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_5_hmac_sha384 => 5, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_5_hmac_sha512 => 5, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_6_hmac_sha224 => 6, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_6_hmac_sha384 => 6, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_6_hmac_sha512 => 6, Sha512, sha512, "HMAC-SHA-512";
+    rfc4231_case_7_hmac_sha224 => 7, Sha224, sha224, "HMAC-SHA-224";
+    rfc4231_case_7_hmac_sha384 => 7, Sha384, sha384, "HMAC-SHA-384";
+    rfc4231_case_7_hmac_sha512 => 7, Sha512, sha512, "HMAC-SHA-512";
 }
 
 fn check_cmac<C: BlockCipher>(mac: &Cmac<C>, message: &str, tag: &str, label: &str) {
@@ -325,253 +236,87 @@ const CMAC_AES128_KEY: &str = "2B7E151628AED2A6ABF7158809CF4F3C";
 const CMAC_AES192_KEY: &str = "8E73B0F7DA0E6452C810F32B809079E562F8EAD2522C6B7B";
 /// AES_CMAC.pdf, CMAC-AES256 key.
 const CMAC_AES256_KEY: &str = "603DEB1015CA71BE2B73AEF0857D77811F352C073B6108D72D9810A30914DFF4";
-
-/// AES_CMAC.pdf, CMAC-AES128, Example #3 (Mlen = 20).
-#[test]
-fn cmac_aes128_example_3() {
-    let key = decode_hex(CMAC_AES128_KEY);
-    let mac = Cmac::new(Aes128::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A57",
-        "7D85449EA6EA19C823A7BF78837DFADE",
-        "CMAC-AES128 Example #3",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES128, Example #4 (Mlen = 64).
-#[test]
-fn cmac_aes128_example_4() {
-    let key = decode_hex(CMAC_AES128_KEY);
-    let mac = Cmac::new(Aes128::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51\
-        30C81C46A35CE411E5FBC1191A0A52EFF69F2445DF4F9B17AD2B417BE66C3710",
-        "51F0BEBF7E3B9D92FC49741779363CFE",
-        "CMAC-AES128 Example #4",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES192, Example #1 (Mlen = 0).
-#[test]
-fn cmac_aes192_example_1() {
-    let key = decode_hex(CMAC_AES192_KEY);
-    let mac = Cmac::new(Aes192::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "",
-        "D17DDF46ADAACDE531CAC483DE7A9367",
-        "CMAC-AES192 Example #1",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES192, Example #2 (Mlen = 16).
-#[test]
-fn cmac_aes192_example_2() {
-    let key = decode_hex(CMAC_AES192_KEY);
-    let mac = Cmac::new(Aes192::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172A",
-        "9E99A7BF31E710900662F65E617C5184",
-        "CMAC-AES192 Example #2",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES192, Example #3 (Mlen = 20).
-#[test]
-fn cmac_aes192_example_3() {
-    let key = decode_hex(CMAC_AES192_KEY);
-    let mac = Cmac::new(Aes192::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A57",
-        "3D75C194ED96070444A9FA7EC740ECF8",
-        "CMAC-AES192 Example #3",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES192, Example #4 (Mlen = 64).
-#[test]
-fn cmac_aes192_example_4() {
-    let key = decode_hex(CMAC_AES192_KEY);
-    let mac = Cmac::new(Aes192::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51\
-        30C81C46A35CE411E5FBC1191A0A52EFF69F2445DF4F9B17AD2B417BE66C3710",
-        "A1D5DF0EED790F794D77589659F39A11",
-        "CMAC-AES192 Example #4",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES256, Example #1 (Mlen = 0).
-#[test]
-fn cmac_aes256_example_1() {
-    let key = decode_hex(CMAC_AES256_KEY);
-    let mac = Cmac::new(Aes256::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "",
-        "028962F61B7BF89EFC6B551F4667D983",
-        "CMAC-AES256 Example #1",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES256, Example #2 (Mlen = 16).
-#[test]
-fn cmac_aes256_example_2() {
-    let key = decode_hex(CMAC_AES256_KEY);
-    let mac = Cmac::new(Aes256::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172A",
-        "28A7023F452E8F82BD4BF28D8C37C35C",
-        "CMAC-AES256 Example #2",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES256, Example #3 (Mlen = 20).
-#[test]
-fn cmac_aes256_example_3() {
-    let key = decode_hex(CMAC_AES256_KEY);
-    let mac = Cmac::new(Aes256::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A57",
-        "156727DC0878944A023C1FE03BAD6D93",
-        "CMAC-AES256 Example #3",
-    );
-}
-
-/// AES_CMAC.pdf, CMAC-AES256, Example #4 (Mlen = 64).
-#[test]
-fn cmac_aes256_example_4() {
-    let key = decode_hex(CMAC_AES256_KEY);
-    let mac = Cmac::new(Aes256::new(&key.try_into().expect("AES key")));
-    check_cmac(
-        &mac,
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51\
-        30C81C46A35CE411E5FBC1191A0A52EFF69F2445DF4F9B17AD2B417BE66C3710",
-        "E1992190549F6ED5696A2C056C315410",
-        "CMAC-AES256 Example #4",
-    );
-}
-
 /// TDES_CMAC.pdf, first CMAC-TDES block: Key1 || Key2 || Key3.
 const CMAC_TDEA_3KEY: &str = "0123456789ABCDEF23456789ABCDEF01456789ABCDEF0123";
 /// TDES_CMAC.pdf, second CMAC-TDES block: Key1 || Key2 (its Key3 equals Key1).
 const CMAC_TDEA_2KEY: &str = "0123456789ABCDEF23456789ABCDEF01";
 
-/// TDES_CMAC.pdf, 3-key TDEA, Sample #1 (0-byte message).
-#[test]
-fn cmac_tdea_3key_sample_1() {
-    let key = decode_hex(CMAC_TDEA_3KEY);
-    let cipher =
-        TripleDes::new_3key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "",
-        "7DB0D37DF936C550",
-        "TDEA 3key Sample #1",
-    );
+/// AES_CMAC.pdf Example #4, the 64-byte message. Every other example and
+/// sample of both documents takes its message from the front of this one.
+const CMAC_MESSAGE: &str = "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51\
+                            30C81C46A35CE411E5FBC1191A0A52EFF69F2445DF4F9B17AD2B417BE66C3710";
+
+fn cmac_aes128() -> Cmac<Aes128> {
+    Cmac::new(Aes128::new(&decode_hex_array(CMAC_AES128_KEY)))
 }
 
-/// TDES_CMAC.pdf, 3-key TDEA, Sample #2 (16-byte message).
-#[test]
-fn cmac_tdea_3key_sample_2() {
-    let key = decode_hex(CMAC_TDEA_3KEY);
-    let cipher =
-        TripleDes::new_3key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172A",
-        "30239CF1F52E6609",
-        "TDEA 3key Sample #2",
-    );
+fn cmac_aes192() -> Cmac<Aes192> {
+    Cmac::new(Aes192::new(&decode_hex_array(CMAC_AES192_KEY)))
 }
 
-/// TDES_CMAC.pdf, 3-key TDEA, Sample #3 (20-byte message).
-#[test]
-fn cmac_tdea_3key_sample_3() {
-    let key = decode_hex(CMAC_TDEA_3KEY);
-    let cipher =
-        TripleDes::new_3key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A57",
-        "6C9F3EE4923F6BE2",
-        "TDEA 3key Sample #3",
-    );
+fn cmac_aes256() -> Cmac<Aes256> {
+    Cmac::new(Aes256::new(&decode_hex_array(CMAC_AES256_KEY)))
 }
 
-/// TDES_CMAC.pdf, 3-key TDEA, Sample #4 (32-byte message).
-#[test]
-fn cmac_tdea_3key_sample_4() {
-    let key = decode_hex(CMAC_TDEA_3KEY);
-    let cipher =
-        TripleDes::new_3key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51",
-        "99429BD0BF7904E5",
-        "TDEA 3key Sample #4",
-    );
+fn cmac_tdea_3key() -> Cmac<TripleDes> {
+    let key = decode_hex_array(CMAC_TDEA_3KEY);
+    Cmac::new(TripleDes::new_3key(&key).expect("NIST key is accepted"))
 }
 
-/// TDES_CMAC.pdf, 2-key TDEA, Sample #1 (0-byte message).
-#[test]
-fn cmac_tdea_2key_sample_1() {
-    let key = decode_hex(CMAC_TDEA_2KEY);
-    let cipher =
-        TripleDes::new_2key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "",
-        "79CE52A7F786A960",
-        "TDEA 2key Sample #1",
-    );
+fn cmac_tdea_2key() -> Cmac<TripleDes> {
+    let key = decode_hex_array(CMAC_TDEA_2KEY);
+    Cmac::new(TripleDes::new_2key(&key).expect("NIST key is accepted"))
 }
 
-/// TDES_CMAC.pdf, 2-key TDEA, Sample #2 (16-byte message).
-#[test]
-fn cmac_tdea_2key_sample_2() {
-    let key = decode_hex(CMAC_TDEA_2KEY);
-    let cipher =
-        TripleDes::new_2key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172A",
-        "CC18A0B79AF2413B",
-        "TDEA 2key Sample #2",
-    );
+/// One test per row: `name => keyed CMAC, message length in bytes (a prefix
+/// of `CMAC_MESSAGE`), published tag, label`.
+macro_rules! cmac_tests {
+    ($($(#[$doc:meta])* $name:ident => $mac:expr, $len:literal, $tag:literal, $label:literal;)+) => {
+        $(
+            $(#[$doc])*
+            #[test]
+            fn $name() {
+                check_cmac(&$mac, &CMAC_MESSAGE[..2 * $len], $tag, $label);
+            }
+        )+
+    };
 }
 
-/// TDES_CMAC.pdf, 2-key TDEA, Sample #3 (20-byte message).
-#[test]
-fn cmac_tdea_2key_sample_3() {
-    let key = decode_hex(CMAC_TDEA_2KEY);
-    let cipher =
-        TripleDes::new_2key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A57",
-        "C06D377ECD101969",
-        "TDEA 2key Sample #3",
-    );
-}
-
-/// TDES_CMAC.pdf, 2-key TDEA, Sample #4 (32-byte message).
-#[test]
-fn cmac_tdea_2key_sample_4() {
-    let key = decode_hex(CMAC_TDEA_2KEY);
-    let cipher =
-        TripleDes::new_2key(&key.try_into().expect("TDEA key")).expect("NIST key is accepted");
-    check_cmac(
-        &Cmac::new(cipher),
-        "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E51",
-        "9CD33580F9B64DFB",
-        "TDEA 2key Sample #4",
-    );
+cmac_tests! {
+    /// AES_CMAC.pdf, CMAC-AES128, Example #3 (Mlen = 20).
+    cmac_aes128_example_3 => cmac_aes128(), 20, "7D85449EA6EA19C823A7BF78837DFADE", "CMAC-AES128 Example #3";
+    /// AES_CMAC.pdf, CMAC-AES128, Example #4 (Mlen = 64).
+    cmac_aes128_example_4 => cmac_aes128(), 64, "51F0BEBF7E3B9D92FC49741779363CFE", "CMAC-AES128 Example #4";
+    /// AES_CMAC.pdf, CMAC-AES192, Example #1 (Mlen = 0).
+    cmac_aes192_example_1 => cmac_aes192(), 0, "D17DDF46ADAACDE531CAC483DE7A9367", "CMAC-AES192 Example #1";
+    /// AES_CMAC.pdf, CMAC-AES192, Example #2 (Mlen = 16).
+    cmac_aes192_example_2 => cmac_aes192(), 16, "9E99A7BF31E710900662F65E617C5184", "CMAC-AES192 Example #2";
+    /// AES_CMAC.pdf, CMAC-AES192, Example #3 (Mlen = 20).
+    cmac_aes192_example_3 => cmac_aes192(), 20, "3D75C194ED96070444A9FA7EC740ECF8", "CMAC-AES192 Example #3";
+    /// AES_CMAC.pdf, CMAC-AES192, Example #4 (Mlen = 64).
+    cmac_aes192_example_4 => cmac_aes192(), 64, "A1D5DF0EED790F794D77589659F39A11", "CMAC-AES192 Example #4";
+    /// AES_CMAC.pdf, CMAC-AES256, Example #1 (Mlen = 0).
+    cmac_aes256_example_1 => cmac_aes256(), 0, "028962F61B7BF89EFC6B551F4667D983", "CMAC-AES256 Example #1";
+    /// AES_CMAC.pdf, CMAC-AES256, Example #2 (Mlen = 16).
+    cmac_aes256_example_2 => cmac_aes256(), 16, "28A7023F452E8F82BD4BF28D8C37C35C", "CMAC-AES256 Example #2";
+    /// AES_CMAC.pdf, CMAC-AES256, Example #3 (Mlen = 20).
+    cmac_aes256_example_3 => cmac_aes256(), 20, "156727DC0878944A023C1FE03BAD6D93", "CMAC-AES256 Example #3";
+    /// AES_CMAC.pdf, CMAC-AES256, Example #4 (Mlen = 64).
+    cmac_aes256_example_4 => cmac_aes256(), 64, "E1992190549F6ED5696A2C056C315410", "CMAC-AES256 Example #4";
+    /// TDES_CMAC.pdf, 3-key TDEA, Sample #1 (0-byte message).
+    cmac_tdea_3key_sample_1 => cmac_tdea_3key(), 0, "7DB0D37DF936C550", "TDEA key";
+    /// TDES_CMAC.pdf, 3-key TDEA, Sample #2 (16-byte message).
+    cmac_tdea_3key_sample_2 => cmac_tdea_3key(), 16, "30239CF1F52E6609", "TDEA key";
+    /// TDES_CMAC.pdf, 3-key TDEA, Sample #3 (20-byte message).
+    cmac_tdea_3key_sample_3 => cmac_tdea_3key(), 20, "6C9F3EE4923F6BE2", "TDEA key";
+    /// TDES_CMAC.pdf, 3-key TDEA, Sample #4 (32-byte message).
+    cmac_tdea_3key_sample_4 => cmac_tdea_3key(), 32, "99429BD0BF7904E5", "TDEA key";
+    /// TDES_CMAC.pdf, 2-key TDEA, Sample #1 (0-byte message).
+    cmac_tdea_2key_sample_1 => cmac_tdea_2key(), 0, "79CE52A7F786A960", "TDEA key";
+    /// TDES_CMAC.pdf, 2-key TDEA, Sample #2 (16-byte message).
+    cmac_tdea_2key_sample_2 => cmac_tdea_2key(), 16, "CC18A0B79AF2413B", "TDEA key";
+    /// TDES_CMAC.pdf, 2-key TDEA, Sample #3 (20-byte message).
+    cmac_tdea_2key_sample_3 => cmac_tdea_2key(), 20, "C06D377ECD101969", "TDEA key";
+    /// TDES_CMAC.pdf, 2-key TDEA, Sample #4 (32-byte message).
+    cmac_tdea_2key_sample_4 => cmac_tdea_2key(), 32, "9CD33580F9B64DFB", "TDEA key";
 }

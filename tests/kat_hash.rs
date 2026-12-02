@@ -88,10 +88,21 @@ fn check_digest<H: Digest>(message: &[u8], expected: &str, label: &str) {
     assert_eq!(out, expected, "{label}: incremental");
 }
 
-/// One-call and piecewise absorb/squeeze of 512 output bytes (4096 bits).
-fn check_xof<X: Xof>(new: fn() -> X, message: &[u8], expected: &str, label: &str) {
+/// One-call and piecewise absorb/squeeze of 512 output bytes (4096 bits), and
+/// the type's one-shot `digest`.
+fn check_xof<X: Xof>(
+    new: fn() -> X,
+    digest: fn(&[u8], &mut [u8]),
+    message: &[u8],
+    expected: &str,
+    label: &str,
+) {
     let expected = decode_hex(expected);
     assert_eq!(expected.len(), 512, "{label}: 4096-bit output");
+
+    let mut out = vec![0u8; expected.len()];
+    digest(message, &mut out);
+    assert_eq!(out, expected, "{label}: one-shot digest");
 
     let mut xof = new();
     xof.update(message);
@@ -390,14 +401,12 @@ const SHAKE128_MSG0: &str = "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1
 /// SHAKE128, empty message, 4096-bit output (SHAKE128_Msg0.pdf).
 #[test]
 fn shake128_msg0_4096_bit_output() {
-    let message: &[u8] = b"";
-    check_xof(Shake128::new, message, SHAKE128_MSG0, "SHAKE128_Msg0");
-    let mut out = [0u8; 512];
-    Shake128::digest(message, &mut out);
-    assert_eq!(
-        out.to_vec(),
-        decode_hex(SHAKE128_MSG0),
-        "SHAKE128_Msg0: Shake128::digest"
+    check_xof(
+        Shake128::new,
+        Shake128::digest,
+        b"",
+        SHAKE128_MSG0,
+        "SHAKE128_Msg0",
     );
 }
 
@@ -422,14 +431,12 @@ const SHAKE128_MSG1600: &str = "131ab8d2b594946b9c81333f9bb6e0ce75c3b93104fa3469
 /// SHAKE128, 1600-bit message, 4096-bit output (SHAKE128_Msg1600.pdf).
 #[test]
 fn shake128_msg1600_4096_bit_output() {
-    let message: &[u8] = &message_1600();
-    check_xof(Shake128::new, message, SHAKE128_MSG1600, "SHAKE128_Msg1600");
-    let mut out = [0u8; 512];
-    Shake128::digest(message, &mut out);
-    assert_eq!(
-        out.to_vec(),
-        decode_hex(SHAKE128_MSG1600),
-        "SHAKE128_Msg1600: Shake128::digest"
+    check_xof(
+        Shake128::new,
+        Shake128::digest,
+        &message_1600(),
+        SHAKE128_MSG1600,
+        "SHAKE128_Msg1600",
     );
 }
 
@@ -454,14 +461,12 @@ const SHAKE256_MSG0: &str = "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50
 /// SHAKE256, empty message, 4096-bit output (SHAKE256_Msg0.pdf).
 #[test]
 fn shake256_msg0_4096_bit_output() {
-    let message: &[u8] = b"";
-    check_xof(Shake256::new, message, SHAKE256_MSG0, "SHAKE256_Msg0");
-    let mut out = [0u8; 512];
-    Shake256::digest(message, &mut out);
-    assert_eq!(
-        out.to_vec(),
-        decode_hex(SHAKE256_MSG0),
-        "SHAKE256_Msg0: Shake256::digest"
+    check_xof(
+        Shake256::new,
+        Shake256::digest,
+        b"",
+        SHAKE256_MSG0,
+        "SHAKE256_Msg0",
     );
 }
 
@@ -486,13 +491,11 @@ const SHAKE256_MSG1600: &str = "cd8a920ed141aa0407a22d59288652e9d9f1a7ee0c1e7c1c
 /// SHAKE256, 1600-bit message, 4096-bit output (SHAKE256_Msg1600.pdf).
 #[test]
 fn shake256_msg1600_4096_bit_output() {
-    let message: &[u8] = &message_1600();
-    check_xof(Shake256::new, message, SHAKE256_MSG1600, "SHAKE256_Msg1600");
-    let mut out = [0u8; 512];
-    Shake256::digest(message, &mut out);
-    assert_eq!(
-        out.to_vec(),
-        decode_hex(SHAKE256_MSG1600),
-        "SHAKE256_Msg1600: Shake256::digest"
+    check_xof(
+        Shake256::new,
+        Shake256::digest,
+        &message_1600(),
+        SHAKE256_MSG1600,
+        "SHAKE256_Msg1600",
     );
 }

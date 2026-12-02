@@ -28,8 +28,10 @@
 
 mod common;
 
+use common::cavp::{field, integer};
+use common::{assert_no_failures, der, with_sha};
 use cryptography::vt::{BigUint, Dsa, DsaParams, DsaPrivateKey, DsaPublicKey, DsaSignature};
-use cryptography::{Digest, Sha1, Sha224, Sha256, Sha384, Sha512};
+use cryptography::Digest;
 
 const VECTORS: &str = include_str!("vectors/fips186_4_dsa_keypair_siggen_sigver.txt");
 
@@ -53,19 +55,6 @@ impl Group {
             None => format!("{} L={} N={}", self.file, self.l, self.n),
         }
     }
-}
-
-fn field<'r>(record: &[(&'r str, &'r str)], key: &str, context: &str) -> &'r str {
-    record
-        .iter()
-        .find(|(name, _)| *name == key)
-        .map(|(_, value)| *value)
-        .unwrap_or_else(|| panic!("{context}: no {key}"))
-}
-
-fn integer(record: &[(&str, &str)], key: &str, context: &str) -> BigUint {
-    BigUint::from_str_radix(field(record, key, context), 16)
-        .unwrap_or_else(|| panic!("{context}: {key} is not hexadecimal"))
 }
 
 fn bytes(record: &[(&str, &str)], key: &str, context: &str) -> Vec<u8> {
@@ -255,25 +244,11 @@ fn check_siggen_group(group: &Group, records: usize, failures: &mut Vec<String>)
     let hash = group.hash.expect("SigGen groups name a hash");
     for (index, record) in group.records.iter().take(records).enumerate() {
         let context = format!("{} record {index}", group.describe());
-        let (p, r, c, f) = (&params, record.as_slice(), context.as_str(), &mut *failures);
-        match hash {
-            "SHA-1" => check_siggen_record::<Sha1>(p, r, c, f),
-            "SHA-224" => check_siggen_record::<Sha224>(p, r, c, f),
-            "SHA-256" => check_siggen_record::<Sha256>(p, r, c, f),
-            "SHA-384" => check_siggen_record::<Sha384>(p, r, c, f),
-            "SHA-512" => check_siggen_record::<Sha512>(p, r, c, f),
-            other => panic!("{context}: unexpected hash {other}"),
-        }
+        with_sha!(
+            hash,
+            check_siggen_record(&params, record, &context, failures)
+        );
     }
-}
-
-fn report(failures: Vec<String>) {
-    assert!(
-        failures.is_empty(),
-        "{} checks failed:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
 }
 
 /// Three records of each `L = 1024` group, one group per hash.
@@ -285,7 +260,7 @@ fn siggen_1024_160_every_hash() {
     for group in &groups {
         check_siggen_group(group, 3, &mut failures);
     }
-    report(failures);
+    assert_no_failures(&failures);
 }
 
 #[test]
@@ -297,7 +272,7 @@ fn siggen_every_group_every_record() {
     for group in &groups {
         check_siggen_group(group, usize::MAX, &mut failures);
     }
-    report(failures);
+    assert_no_failures(&failures);
 }
 
 // ── SigVer.rsp ──────────────────────────────────────────────────────────────
@@ -307,7 +282,9 @@ fn siggen_every_group_every_record() {
 fn verdict<H: Digest>(params: &DsaParams, record: &[(&str, &str)], context: &str) -> bool {
     let message = bytes(record, "Msg", context);
     let y = integer(record, "Y", context);
-    let signature = DsaSignature::from_der(&der_signature(
+    // Through `Dss-Sig-Value`, so the record's integers reach the verifier
+    // through the same decoder a wire signature would.
+    let signature = DsaSignature::from_der(&der::signature(
         &integer(record, "R", context),
         &integer(record, "S", context),
     ))
@@ -316,40 +293,6 @@ fn verdict<H: Digest>(params: &DsaParams, record: &[(&str, &str)], context: &str
         Some(public) => public.verify_message::<H>(&message, &signature),
         None => false,
     }
-}
-
-/// `Dss-Sig-Value` of `(r, s)`, so the record's integers reach the verifier
-/// through the same decoder a wire signature would.
-fn der_signature(r: &BigUint, s: &BigUint) -> Vec<u8> {
-    fn integer(value: &BigUint) -> Vec<u8> {
-        let mut magnitude = value.to_be_bytes();
-        if magnitude.first().is_some_and(|byte| byte & 0x80 != 0) {
-            magnitude.insert(0, 0);
-        }
-        let mut out = vec![0x02];
-        out.extend(length(magnitude.len()));
-        out.extend(magnitude);
-        out
-    }
-    fn length(len: usize) -> Vec<u8> {
-        if len < 0x80 {
-            vec![len as u8]
-        } else {
-            let bytes: Vec<u8> = len
-                .to_be_bytes()
-                .into_iter()
-                .skip_while(|&b| b == 0)
-                .collect();
-            let mut out = vec![0x80 | bytes.len() as u8];
-            out.extend(bytes);
-            out
-        }
-    }
-    let body = [integer(r), integer(s)].concat();
-    let mut out = vec![0x30];
-    out.extend(length(body.len()));
-    out.extend(body);
-    out
 }
 
 fn check_sigver_group(group: &Group, failures: &mut Vec<String>) {
@@ -366,15 +309,7 @@ fn check_sigver_group(group: &Group, failures: &mut Vec<String>) {
             _ => panic!("{context}: unrecognized Result {result}"),
         };
         verdicts[usize::from(expected)] += 1;
-        let (p, r, c) = (&params, record.as_slice(), context.as_str());
-        let actual = match hash {
-            "SHA-1" => verdict::<Sha1>(p, r, c),
-            "SHA-224" => verdict::<Sha224>(p, r, c),
-            "SHA-256" => verdict::<Sha256>(p, r, c),
-            "SHA-384" => verdict::<Sha384>(p, r, c),
-            "SHA-512" => verdict::<Sha512>(p, r, c),
-            other => panic!("{context}: unexpected hash {other}"),
-        };
+        let actual = with_sha!(hash, verdict(&params, record, &context));
         if actual != expected {
             failures.push(format!("{context}: verdict {actual}, Result = {result}"));
         }
@@ -398,7 +333,7 @@ fn sigver_1024_160_every_hash_every_record() {
     for group in &groups {
         check_sigver_group(group, &mut failures);
     }
-    report(failures);
+    assert_no_failures(&failures);
 }
 
 #[test]
@@ -410,5 +345,5 @@ fn sigver_every_group_every_record() {
     for group in &groups {
         check_sigver_group(group, &mut failures);
     }
-    report(failures);
+    assert_no_failures(&failures);
 }

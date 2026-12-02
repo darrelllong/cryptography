@@ -142,7 +142,7 @@ const CASES: [Case; 16] = [
         tag: "2519498e80f1478f37ba55bd6d27618c",
     },
     // McGrew & Viega, GCM specification, Appendix B, Test Case 11:
-    // AES-192, as Test Case 4 with an 8-byte IV.
+    // AES-192, as Test Case 10 with an 8-byte IV.
     Case {
         number: 11,
         key: "feffe9928665731c6d6a8f9467308308feffe9928665731c",
@@ -155,7 +155,7 @@ const CASES: [Case; 16] = [
         tag: "65dcc57fcf623a24094fcca40d3533f8",
     },
     // McGrew & Viega, GCM specification, Appendix B, Test Case 12:
-    // AES-192, as Test Case 4 with a 60-byte IV.
+    // AES-192, as Test Case 10 with a 60-byte IV.
     Case {
         number: 12,
         key: "feffe9928665731c6d6a8f9467308308feffe9928665731c",
@@ -217,7 +217,7 @@ const CASES: [Case; 16] = [
         tag: "76fc6ece0f4e1768cddf8853bb2d551b",
     },
     // McGrew & Viega, GCM specification, Appendix B, Test Case 17:
-    // AES-256, as Test Case 4 with an 8-byte IV.
+    // AES-256, as Test Case 16 with an 8-byte IV.
     Case {
         number: 17,
         key: "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
@@ -230,7 +230,7 @@ const CASES: [Case; 16] = [
         tag: "3a337dbf46a792c45e454913fe2ea8f2",
     },
     // McGrew & Viega, GCM specification, Appendix B, Test Case 18:
-    // AES-256, as Test Case 4 with a 60-byte IV.
+    // AES-256, as Test Case 16 with a 60-byte IV.
     Case {
         number: 18,
         key: "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
@@ -403,13 +403,13 @@ fn test_case_10() {
     check(10, aes192);
 }
 
-/// Test Case 11: AES-192, as Test Case 4 with an 8-byte IV.
+/// Test Case 11: AES-192, as Test Case 10 with an 8-byte IV.
 #[test]
 fn test_case_11() {
     check(11, aes192);
 }
 
-/// Test Case 12: AES-192, as Test Case 4 with a 60-byte IV.
+/// Test Case 12: AES-192, as Test Case 10 with a 60-byte IV.
 #[test]
 fn test_case_12() {
     check(12, aes192);
@@ -439,13 +439,13 @@ fn test_case_16() {
     check(16, aes256);
 }
 
-/// Test Case 17: AES-256, as Test Case 4 with an 8-byte IV.
+/// Test Case 17: AES-256, as Test Case 16 with an 8-byte IV.
 #[test]
 fn test_case_17() {
     check(17, aes256);
 }
 
-/// Test Case 18: AES-256, as Test Case 4 with a 60-byte IV.
+/// Test Case 18: AES-256, as Test Case 16 with a 60-byte IV.
 #[test]
 fn test_case_18() {
     check(18, aes256);

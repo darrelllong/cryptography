@@ -27,7 +27,7 @@
 
 mod common;
 
-use common::{decode_hex, encode_hex};
+use common::{assert_no_failures, decode_hex, encode_hex};
 use cryptography::modes::{Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv, Aes256GcmSivCt};
 
 const APPENDIX_C: &str = include_str!("vectors/rfc8452_appendix_c.txt");
@@ -218,52 +218,42 @@ fn appendix_parses_into_fifty_records() {
     assert_eq!(parse().len(), 50);
 }
 
+/// Check every record of section `$section`, which holds `$count` of them,
+/// with each of the AEAD types named, and report all failures together.
+macro_rules! check_section {
+    ($section:literal, $count:literal, $($aead:ty),+) => {{
+        let records = section($section);
+        assert_eq!(records.len(), $count);
+        let mut failures = Vec::new();
+        for (index, record) in records.iter().enumerate() {
+            $(check_record!($aead, record, index, failures);)+
+        }
+        assert_no_failures(&failures);
+    }};
+}
+
 /// RFC 8452 C.1: AEAD_AES_128_GCM_SIV, all 24 records, on the T-table AES.
 #[test]
 fn c1_aead_aes_128_gcm_siv() {
-    let records = section("C.1");
-    assert_eq!(records.len(), 24);
-    let mut failures = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        check_record!(Aes128GcmSiv, record, index, failures);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_section!("C.1", 24, Aes128GcmSiv);
 }
 
 /// RFC 8452 C.1 on the constant-time AES.
 #[test]
 fn c1_aead_aes_128_gcm_siv_ct() {
-    let records = section("C.1");
-    assert_eq!(records.len(), 24);
-    let mut failures = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        check_record!(Aes128GcmSivCt, record, index, failures);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_section!("C.1", 24, Aes128GcmSivCt);
 }
 
 /// RFC 8452 C.2: AEAD_AES_256_GCM_SIV, all 24 records, on the T-table AES.
 #[test]
 fn c2_aead_aes_256_gcm_siv() {
-    let records = section("C.2");
-    assert_eq!(records.len(), 24);
-    let mut failures = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        check_record!(Aes256GcmSiv, record, index, failures);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_section!("C.2", 24, Aes256GcmSiv);
 }
 
 /// RFC 8452 C.2 on the constant-time AES.
 #[test]
 fn c2_aead_aes_256_gcm_siv_ct() {
-    let records = section("C.2");
-    assert_eq!(records.len(), 24);
-    let mut failures = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        check_record!(Aes256GcmSivCt, record, index, failures);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_section!("C.2", 24, Aes256GcmSivCt);
 }
 
 /// RFC 8452 C.3: the two AEAD_AES_256_GCM_SIV counter-wrap records, whose tag
@@ -271,12 +261,5 @@ fn c2_aead_aes_256_gcm_siv_ct() {
 /// implementations.
 #[test]
 fn c3_counter_wrap() {
-    let records = section("C.3");
-    assert_eq!(records.len(), 2);
-    let mut failures = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        check_record!(Aes256GcmSiv, record, index, failures);
-        check_record!(Aes256GcmSivCt, record, index, failures);
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_section!("C.3", 2, Aes256GcmSiv, Aes256GcmSivCt);
 }

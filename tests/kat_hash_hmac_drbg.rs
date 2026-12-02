@@ -23,99 +23,10 @@
 
 mod common;
 
-use common::{decode_hex, encode_hex};
+use common::drbgvs::{self, Flow, Trial};
 use cryptography::cprng::hash_drbg::HashDrbg;
 use cryptography::cprng::hmac_drbg::HmacDrbg;
 use cryptography::cprng::DrbgError;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Flow {
-    NoReseed,
-    ReseedFirst,
-}
-
-struct Trial {
-    count: u32,
-    fields: Vec<(String, Vec<u8>)>,
-}
-
-struct Group {
-    flow: Flow,
-    parameters: Vec<String>,
-    trials: Vec<Trial>,
-}
-
-impl Trial {
-    fn all(&self, name: &str) -> Vec<&[u8]> {
-        self.fields
-            .iter()
-            .filter(|(n, _)| n == name)
-            .map(|(_, v)| v.as_slice())
-            .collect()
-    }
-
-    fn one(&self, name: &str) -> &[u8] {
-        let found = self.all(name);
-        assert_eq!(found.len(), 1, "COUNT = {}: one `{name}`", self.count);
-        found[0]
-    }
-}
-
-fn parse(text: &str, rsp: &str) -> Vec<Group> {
-    let no_reseed = format!("# ---- drbgvectors_no_reseed/{rsp} ----");
-    let pr_false = format!("# ---- drbgvectors_pr_false/{rsp} ----");
-    let mut groups: Vec<Group> = Vec::new();
-    let mut flow = None;
-    let mut in_header = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('#') {
-            if line == no_reseed {
-                flow = Some(Flow::NoReseed);
-            } else if line == pr_false {
-                flow = Some(Flow::ReseedFirst);
-            }
-            continue;
-        }
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') {
-            if !in_header {
-                groups.push(Group {
-                    flow: flow.expect("group header before a file marker"),
-                    parameters: Vec::new(),
-                    trials: Vec::new(),
-                });
-                in_header = true;
-            }
-            groups
-                .last_mut()
-                .expect("group just pushed")
-                .parameters
-                .push(line.to_owned());
-            continue;
-        }
-        in_header = false;
-        let (name, value) = line.split_once(" =").expect("`NAME = value` record line");
-        let value = value.trim();
-        let group = groups.last_mut().expect("record before a group header");
-        if name == "COUNT" {
-            group.trials.push(Trial {
-                count: value.parse().expect("decimal COUNT"),
-                fields: Vec::new(),
-            });
-        } else {
-            group
-                .trials
-                .last_mut()
-                .expect("field before COUNT")
-                .fields
-                .push((name.to_owned(), decode_hex(value)));
-        }
-    }
-    groups
-}
 
 /// The one mechanism under test, driven through the DRBGVS sequence.
 trait Mechanism: Sized {
@@ -184,7 +95,7 @@ fn run_trial<M: Mechanism>(flow: Flow, trial: &Trial) -> Vec<u8> {
 }
 
 fn run_all<M: Mechanism>(which: &str, text: &str, rsp: &str) {
-    let groups = parse(text, rsp);
+    let groups = drbgvs::parse(text, rsp);
     let mut checked = 0;
     for flow in [Flow::NoReseed, Flow::ReseedFirst] {
         for personalization in [0, 256] {
@@ -198,30 +109,8 @@ fn run_all<M: Mechanism>(which: &str, text: &str, rsp: &str) {
                     format!("[AdditionalInputLen = {additional}]"),
                     "[ReturnedBitsLen = 1024]".to_owned(),
                 ];
-                let found: Vec<&Group> = groups
-                    .iter()
-                    .filter(|g| g.flow == flow && g.parameters == wanted)
-                    .collect();
-                assert_eq!(found.len(), 1, "{which} {flow:?} {wanted:?}");
-                let group = found[0];
-                let counts: Vec<u32> = group.trials.iter().map(|t| t.count).collect();
-                assert_eq!(counts, (0..15).collect::<Vec<u32>>());
-                let failures: Vec<String> = group
-                    .trials
-                    .iter()
-                    .filter_map(|trial| {
-                        let got = run_trial::<M>(flow, trial);
-                        let expected = trial.one("ReturnedBits");
-                        (got != expected).then(|| {
-                            format!(
-                                "COUNT = {}: ReturnedBits = {}, got {}",
-                                trial.count,
-                                encode_hex(expected),
-                                encode_hex(&got)
-                            )
-                        })
-                    })
-                    .collect();
+                let group = drbgvs::group(&groups, flow, &wanted);
+                let failures = drbgvs::mismatches(group, |trial| run_trial::<M>(flow, trial));
                 assert!(
                     failures.is_empty(),
                     "{which} {flow:?} pers {personalization} add {additional}:\n{}",
