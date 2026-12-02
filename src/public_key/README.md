@@ -125,7 +125,7 @@ tabulated in `pkix.rs`.
 | `ml_kem.rs` | ML-KEM-512/768/1024 (FIPS 203) |
 | `ml_dsa.rs` | ML-DSA-44/65/87 (FIPS 204) |
 | `ntru_pqc_shared.rs` | The round-3 NTRU KEM shared by its four parameter sets: sampling, packing, the constant-time sort, encapsulation and decapsulation |
-| `ntru_poly_mul.rs` | Polynomial multiplication shared by the NTRU KEM modules |
+| `ntru_poly_mul.rs` | Polynomial multiplication shared by the round-3 NTRU KEM and NTRUEncrypt |
 | `ntru_hps509.rs`, `ntru_hps677.rs`, `ntru_hps821.rs`, `ntru_hrss701.rs` | ntruhps2048509, ntruhps2048677, ntruhps4096821, ntruhrss701 |
 | `ntru_ees_core.rs` | NTRUEncrypt SVES-3 (IEEE Std 1363.1-2008, ANSI X9.98), shared by the nine parameter-set modules |
 | `ntru_ees401ep1.rs`, `ntru_ees443ep1.rs`, `ntru_ees449ep1.rs`, `ntru_ees541ep1.rs`, `ntru_ees677ep1.rs`, `ntru_ees1087ep1.rs`, `ntru_ees1087ep2.rs`, `ntru_ees1171ep1.rs`, `ntru_ees1499ep1.rs` | One `define_ees_set!` invocation each, binding the parameter constants and the ring degree |

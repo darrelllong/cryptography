@@ -3,9 +3,8 @@
 Block and stream cipher primitive implementations.
 
 Each file in this directory covers one cipher family: key schedule, encrypt,
-decrypt, and the optional software constant-time (`Ct`) variant.  Higher-level
-concerns — operating modes, authenticated encryption, MAC construction — live in
-`../modes/` and `../hash/`.
+decrypt, and the optional software constant-time (`Ct`) variant. Operating
+modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
 
 ## Block ciphers
 
@@ -32,22 +31,28 @@ concerns — operating modes, authenticated encryption, MAC construction — liv
 | `chacha20.rs` | ChaCha20 and XChaCha20 | RFC 8439 |
 | `rabbit.rs` | Rabbit | RFC 4503 |
 | `salsa20.rs` | Salsa20 | eSTREAM |
-| `snow3g.rs` | SNOW 3G | ETSI TS 135 202 |
-| `zuc.rs` | ZUC-128 | 3GPP TS 35.221 |
+| `snow3g.rs` | SNOW 3G | 3GPP TS 35.216 (ETSI/SAGE UEA2 & UIA2, Document 2) |
+| `zuc.rs` | ZUC-128 | 3GPP TS 35.222 (ETSI/SAGE 128-EEA3 & 128-EIA3, Document 2) |
 
 ## Naming conventions
 
-- Plain struct (e.g., `Aes128`) — reference implementation; may use
+- Plain struct (e.g., `Aes128`): the fast implementation; may use
   table-driven paths that are not hardened against cache-timing attacks.
-- `Ct` suffix (e.g., `Aes128Ct`) — software constant-time variant using ANF
-  S-box evaluation from `crate::ct`; access pattern is independent of key and
-  plaintext data.
+- `Ct` suffix (e.g., `Aes128Ct`): the software constant-time variant, whose
+  branches and memory accesses do not depend on the key or the data. Most
+  evaluate their S-boxes in algebraic normal form with the helpers of
+  `crate::ct`; AES uses a boolean circuit, and CAST-128 and Twofish scan the
+  whole table for every lookup. Serpent's bitsliced rounds have no table to
+  index, so its `Ct` names are aliases of the plain types.
 
 ## Shared utilities
 
-- `simon_speck_util.rs` — shared round-function helpers factored out of
-  `simon.rs` and `speck.rs` to avoid duplication.
-- `cast128_tables.rs` — RFC 2144 Appendix A S-box constants, kept in a separate
+- `simon_speck_util.rs`: the word loads, stores and rotations `simon.rs` and
+  `speck.rs` share.
+- `word_stream.rs`: the byte interface over the 32-bit keystream words of
+  `snow3g.rs` and `zuc.rs`, with its tests.
+- `cast128_tables.rs`: RFC 2144 Appendix A S-box constants, kept in a separate
   file so `cast128.rs` shows the algorithm rather than the data tables.
-- `mod.rs` — module declarations, public re-exports, and the Ct policy note
+- `mod.rs`: module declarations, the `impl_block_cipher!` macro that
+  implements `BlockCipher` for every block cipher, and the `Ct` policy note
   enforced by `src/scrub.rs`.
