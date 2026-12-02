@@ -337,39 +337,36 @@ impl HpkeContext {
         nonce
     }
 
-    /// `IncrementSeq()` (§5.2), which refuses to wrap: a context that has
-    /// sealed `2^64 - 1` messages is spent. The RFC's limit is
-    /// `2^(8·Nn) - 1`, one per distinct nonce; a 64-bit counter reaches its
-    /// own limit first and so never repeats a nonce.
-    fn advance(&mut self) -> Option<()> {
-        self.sequence = self.sequence.checked_add(1)?;
-        Some(())
-    }
-
     /// Seal `plaintext` with `aad` as the next message of this context.
     ///
-    /// Returns `None` when the sequence number would wrap.
+    /// Returns `None` from a spent context, one that has sealed `2^64 - 1`
+    /// messages: `IncrementSeq()` (§5.2) refuses to wrap. The RFC's limit is
+    /// `2^(8·Nn) - 1`, one per distinct nonce; a 64-bit counter reaches its
+    /// own limit first and so never repeats a nonce.
     #[must_use]
     pub fn seal(&mut self, aad: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
+        let next = self.sequence.checked_add(1)?;
         let mut nonce = self.nonce();
         let ct = self.aead.seal(&self.key, &nonce, aad, plaintext);
         zeroize_slice(nonce.as_mut_slice());
-        self.advance()?;
+        self.sequence = next;
         Some(ct)
     }
 
     /// Open the next message of this context.
     ///
+    /// Returns `None` from a spent context, before anything is decrypted.
     /// Returns `None` if authentication fails, in which case the sequence
     /// number does not advance and the plaintext is wiped: a caller that
     /// retries must supply the message this context is waiting for.
     #[must_use]
     pub fn open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
+        let next = self.sequence.checked_add(1)?;
         let mut nonce = self.nonce();
         let opened = self.aead.open(&self.key, &nonce, aad, ciphertext);
         zeroize_slice(nonce.as_mut_slice());
         let plaintext = opened?;
-        self.advance()?;
+        self.sequence = next;
         Some(plaintext)
     }
 
@@ -969,14 +966,12 @@ mod tests {
             )
             .expect("the key schedule");
             for sequence in 0..2u64 {
+                context.sequence = sequence;
                 assert_eq!(
                     context.nonce(),
                     tagged_field(&map, tag, &format!("SEQ{sequence}_NONCE")),
                     "{tag}: nonce at sequence {sequence}"
                 );
-                context
-                    .advance()
-                    .expect("a sequence number below the limit");
             }
         }
     }
@@ -1016,23 +1011,42 @@ mod tests {
         assert!(receiver().open(b"aad", &sealed[..TAG_BYTES - 1]).is_none());
     }
 
-    /// A context whose counter has reached its last value seals nothing more,
-    /// so no nonce is ever used twice.
+    /// A context whose counter has reached its last value seals and opens
+    /// nothing more, so no nonce is ever used twice.
     #[test]
-    fn a_spent_context_seals_nothing_further() {
-        let mut context = key_schedule(
-            HpkeAead::Aes128Gcm,
-            HpkeMode::Base,
-            &[0x01u8; SECRET_BYTES],
-            b"info",
-            &[],
-            &[],
-        )
-        .expect("the key schedule");
-        context.sequence = u64::MAX - 1;
-        assert!(context.seal(b"aad", b"the last message").is_some());
-        assert!(context.seal(b"aad", b"one too many").is_none());
-        assert_eq!(context.sequence(), u64::MAX);
+    fn a_spent_context_seals_and_opens_nothing_further() {
+        let context = || {
+            let mut context = key_schedule(
+                HpkeAead::Aes128Gcm,
+                HpkeMode::Base,
+                &[0x01u8; SECRET_BYTES],
+                b"info",
+                &[],
+                &[],
+            )
+            .expect("the key schedule");
+            context.sequence = u64::MAX - 1;
+            context
+        };
+        let (mut sender, mut receiver) = (context(), context());
+        let last = sender
+            .seal(b"aad", b"the last message")
+            .expect("the last message");
+        assert!(sender.seal(b"aad", b"one too many").is_none());
+        assert_eq!(sender.sequence(), u64::MAX);
+
+        assert_eq!(
+            receiver.open(b"aad", &last).as_deref(),
+            Some(&b"the last message"[..])
+        );
+        // The message a spent context would be waiting for, sealed under the
+        // nonce of that sequence number, is refused like any other.
+        let nonce = receiver.nonce();
+        let beyond = receiver
+            .aead
+            .seal(&receiver.key, &nonce, b"aad", b"one too many");
+        assert!(receiver.open(b"aad", &beyond).is_none());
+        assert_eq!(receiver.sequence(), u64::MAX);
     }
 
     /// VerifyPSKInputs (§5.1): a key without its identifier, an identifier
