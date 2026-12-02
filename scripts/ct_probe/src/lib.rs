@@ -163,9 +163,10 @@ pub extern "Rust" fn chacha20_keystream(key: &[u8; 32], nonce: &[u8; 12], data: 
     ChaCha20::new(key, nonce).apply_keystream(data);
 }
 
-/// ML-KEM decapsulation, including the implicit rejection of FIPS 203 §7.3
-/// lines 9–11: the shared secret is selected under a mask, and the selection
-/// must not become a branch on whether the ciphertext was well formed.
+/// ML-KEM decapsulation, including the implicit rejection of FIPS 203
+/// Algorithm 18, lines 9–11: the shared secret is selected under a mask, and
+/// the selection must not become a branch on whether the ciphertext was well
+/// formed.
 #[inline(never)]
 #[no_mangle]
 pub extern "Rust" fn ml_kem_decaps(

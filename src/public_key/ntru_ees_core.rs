@@ -232,10 +232,9 @@
 //! lists and hash pools are heap-allocated. Buffers holding secret-derived
 //! data are cleared with [`crate::zeroize_slice`] (volatile writes) before
 //! release, and the dense forms of `F`, `f⁻¹` and `g` are built in
-//! caller-owned buffers so no copy of them escapes. Wiping is still best
-//! effort. Values moved or returned by value can leave copies this module
-//! does not reach: the mask and message trit arrays, the hashers' internal
-//! state, and the shared multiplier's scratch buffers.
+//! caller-owned buffers so no copy of them escapes. Values moved or returned
+//! by value can leave copies this module does not reach: the mask and message
+//! trit arrays and the hashers' internal state.
 
 use crate::hash::sha1::Sha1;
 use crate::hash::sha2::Sha256;
