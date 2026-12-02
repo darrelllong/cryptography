@@ -19,6 +19,8 @@ exclude = [
     "fuzz/**",
     "benchmarks/**",
     "assets/**",
+    "bench/**",
+    "review/**",
     "scripts/**",
     "target/**",
     ".claude/**",

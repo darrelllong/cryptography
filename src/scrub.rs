@@ -327,7 +327,13 @@ mod tests {
     /// `tests/wipe_behaviour.rs` observes.
     #[test]
     fn manifest_enables_rump_wipe_and_declares_no_wipe_feature() {
-        let cargo = include_str!("../Cargo.toml");
+        // The manifest as written: a published package carries it as
+        // `Cargo.toml.orig`, beside the `Cargo.toml` that `cargo package`
+        // wrote without the path.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cargo = std::fs::read_to_string(root.join("Cargo.toml.orig"))
+            .or_else(|_| std::fs::read_to_string(root.join("Cargo.toml")))
+            .expect("the package has a manifest");
         let dependency = cargo
             .lines()
             .find_map(|line| line.strip_prefix("rust-mp = "))
@@ -347,7 +353,7 @@ mod tests {
             "the rust-mp dependency must enable rump's wipe feature: {dependency}"
         );
         assert!(
-            !section_keys(cargo, "features")
+            !section_keys(&cargo, "features")
                 .iter()
                 .any(|key| key == "wipe"),
             "no cargo feature may control wiping"
