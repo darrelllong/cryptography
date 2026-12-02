@@ -1,6 +1,6 @@
-//! Classical and modern block ciphers, stream ciphers, and DRBGs
-//! implemented in pure, safe, portable Rust directly from their published
-//! specifications.
+//! Classical and modern block ciphers, stream ciphers, modes of operation,
+//! hash functions, DRBGs and public-key schemes implemented in pure, safe,
+//! portable Rust directly from their published specifications.
 //!
 //! Timing policy:
 //! - Public-key primitives are variable-time. They live under [`crate::vt`],
@@ -476,7 +476,7 @@ pub mod vt {
 #[cfg(test)]
 mod scrub;
 
-/// Every Rust code block in the manual and the README is a doctest.
+/// Every Rust code block in the manual is a doctest.
 #[cfg(doctest)]
 #[doc = include_str!("../MANUAL.md")]
 pub struct ManualDoctests;
