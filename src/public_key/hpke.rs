@@ -58,6 +58,9 @@ const DIGEST_BYTES: usize = 32;
 /// The version prefix every labelled derivation carries (§4).
 const VERSION: &[u8] = b"HPKE-v1";
 
+/// `Nt`, the tag length: every AEAD of §7.3 offered here produces 16 octets.
+const TAG_BYTES: usize = 16;
+
 /// The modes of §5.1 Table 1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HpkeMode {
@@ -119,77 +122,87 @@ impl HpkeAead {
         12
     }
 
-    /// `Nt`, the tag length; every AEAD here produces 128 bits.
-    const fn tag_bytes(self) -> usize {
-        16
-    }
-
+    /// `Seal(key, nonce, aad, pt)` (§5.2): the ciphertext with its tag
+    /// appended. The key is copied into an array filled in place, which the
+    /// cipher's constructor wipes.
     fn seal(self, key: &[u8], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
-        let mut out = plaintext.to_vec();
-        let tag: Vec<u8> = match self {
+        let data = plaintext.to_vec();
+        match self {
             HpkeAead::Aes128Gcm => {
                 let mut k = [0u8; 16];
                 k.copy_from_slice(key);
                 let aead = Gcm::new(Aes128Ct::new_wiping(&mut k));
-                aead.encrypt_in_place(nonce, aad, &mut out).to_vec()
+                seal_under(&aead, nonce, aad, data)
             }
             HpkeAead::Aes256Gcm => {
                 let mut k = [0u8; 32];
                 k.copy_from_slice(key);
                 let aead = Gcm::new(Aes256Ct::new_wiping(&mut k));
-                aead.encrypt_in_place(nonce, aad, &mut out).to_vec()
+                seal_under(&aead, nonce, aad, data)
             }
             HpkeAead::ChaCha20Poly1305 => {
                 let mut k = [0u8; 32];
                 k.copy_from_slice(key);
-                let mut n = [0u8; 12];
-                n.copy_from_slice(nonce);
                 let aead = ChaCha20Poly1305::new_wiping(&mut k);
-                aead.encrypt_in_place(&n, aad, &mut out).to_vec()
+                seal_under(&aead, nonce, aad, data)
             }
-        };
-        out.extend_from_slice(&tag);
-        out
+        }
     }
 
+    /// `Open(key, nonce, aad, ct)` (§5.2): the plaintext, or `None` when the
+    /// ciphertext is shorter than a tag or the tag does not verify.
     fn open(self, key: &[u8], nonce: &[u8], aad: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
-        let tag_at = ciphertext.len().checked_sub(self.tag_bytes())?;
-        let (body, tag) = ciphertext.split_at(tag_at);
-        let mut out = body.to_vec();
-        let opened = match self {
+        let (body, tag) = ciphertext.split_last_chunk::<TAG_BYTES>()?;
+        let data = body.to_vec();
+        match self {
             HpkeAead::Aes128Gcm => {
                 let mut k = [0u8; 16];
                 k.copy_from_slice(key);
                 let aead = Gcm::new(Aes128Ct::new_wiping(&mut k));
-                let mut t = [0u8; 16];
-                t.copy_from_slice(tag);
-                aead.decrypt_in_place(nonce, aad, &mut out, &t)
+                open_under(&aead, nonce, aad, data, tag)
             }
             HpkeAead::Aes256Gcm => {
                 let mut k = [0u8; 32];
                 k.copy_from_slice(key);
                 let aead = Gcm::new(Aes256Ct::new_wiping(&mut k));
-                let mut t = [0u8; 16];
-                t.copy_from_slice(tag);
-                aead.decrypt_in_place(nonce, aad, &mut out, &t)
+                open_under(&aead, nonce, aad, data, tag)
             }
             HpkeAead::ChaCha20Poly1305 => {
                 let mut k = [0u8; 32];
                 k.copy_from_slice(key);
-                let mut n = [0u8; 12];
-                n.copy_from_slice(nonce);
-                let mut t = [0u8; 16];
-                t.copy_from_slice(tag);
                 let aead = ChaCha20Poly1305::new_wiping(&mut k);
-                aead.decrypt_in_place(&n, aad, &mut out, &t)
+                open_under(&aead, nonce, aad, data, tag)
             }
-        };
-        if opened {
-            Some(out)
-        } else {
-            zeroize_slice(out.as_mut_slice());
-            None
         }
+    }
+}
+
+/// Encrypt `data` in place under `aead` and append the tag.
+fn seal_under<A: Aead<Tag = [u8; TAG_BYTES]>>(
+    aead: &A,
+    nonce: &[u8],
+    aad: &[u8],
+    mut data: Vec<u8>,
+) -> Vec<u8> {
+    let tag = aead.encrypt_in_place(nonce, aad, &mut data);
+    data.extend_from_slice(&tag);
+    data
+}
+
+/// Check `tag` and decrypt `data` in place under `aead`. A buffer whose tag
+/// does not verify is wiped.
+fn open_under<A: Aead<Tag = [u8; TAG_BYTES]>>(
+    aead: &A,
+    nonce: &[u8],
+    aad: &[u8],
+    mut data: Vec<u8>,
+    tag: &[u8; TAG_BYTES],
+) -> Option<Vec<u8>> {
+    if aead.decrypt_in_place(nonce, aad, &mut data, tag) {
+        Some(data)
+    } else {
+        zeroize_slice(data.as_mut_slice());
+        None
     }
 }
 
@@ -275,8 +288,7 @@ fn derive_key_pair(ikm: &[u8]) -> Option<(X25519PrivateKey, X25519PublicKey)> {
     let mut scalar = [0u8; X25519_LEN];
     scalar.copy_from_slice(&sk);
     zeroize_slice(sk.as_mut_slice());
-    let private = X25519PrivateKey::from_raw_bytes(&scalar);
-    zeroize_slice(scalar.as_mut_slice());
+    let private = X25519PrivateKey::from_raw_bytes_wiping(&mut scalar);
     let public = private.to_public_key();
     Some((private, public))
 }
@@ -424,6 +436,21 @@ fn key_schedule(
     })
 }
 
+/// `KeySchedule` over a KEM shared secret, which is wiped whether or not a
+/// context comes of it: the tail of every `Setup` function of §5.1.
+fn context_from(
+    aead: HpkeAead,
+    mode: HpkeMode,
+    mut shared_secret: Vec<u8>,
+    info: &[u8],
+    psk: &[u8],
+    psk_id: &[u8],
+) -> Option<HpkeContext> {
+    let context = key_schedule(aead, mode, &shared_secret, info, psk, psk_id);
+    zeroize_slice(shared_secret.as_mut_slice());
+    context
+}
+
 /// `Encap(pkR)` (§4.1): a fresh ephemeral key pair, the Diffie-Hellman shared
 /// secret with the recipient, and the encapsulation that carries the ephemeral
 /// public key.
@@ -537,10 +564,9 @@ impl Hpke {
         info: &[u8],
         rng: &mut R,
     ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (mut shared, enc) = encap(recipient, rng)?;
-        let context = key_schedule(aead, HpkeMode::Base, &shared, info, &[], &[]);
-        zeroize_slice(shared.as_mut_slice());
-        Some((enc, context?))
+        let (shared, enc) = encap(recipient, rng)?;
+        let context = context_from(aead, HpkeMode::Base, shared, info, &[], &[])?;
+        Some((enc, context))
     }
 
     /// `SetupBaseR(enc, skR, info)` (§5.1.1).
@@ -551,10 +577,8 @@ impl Hpke {
         recipient: &X25519PrivateKey,
         info: &[u8],
     ) -> Option<HpkeContext> {
-        let mut shared = decap(enc, recipient)?;
-        let context = key_schedule(aead, HpkeMode::Base, &shared, info, &[], &[]);
-        zeroize_slice(shared.as_mut_slice());
-        context
+        let shared = decap(enc, recipient)?;
+        context_from(aead, HpkeMode::Base, shared, info, &[], &[])
     }
 
     /// `SetupPSKS(pkR, info, psk, psk_id)` (§5.1.2).
@@ -567,10 +591,9 @@ impl Hpke {
         psk_id: &[u8],
         rng: &mut R,
     ) -> Option<([u8; X25519_LEN], HpkeContext)> {
-        let (mut shared, enc) = encap(recipient, rng)?;
-        let context = key_schedule(aead, HpkeMode::Psk, &shared, info, psk, psk_id);
-        zeroize_slice(shared.as_mut_slice());
-        Some((enc, context?))
+        let (shared, enc) = encap(recipient, rng)?;
+        let context = context_from(aead, HpkeMode::Psk, shared, info, psk, psk_id)?;
+        Some((enc, context))
     }
 
     /// `SetupPSKR(enc, skR, info, psk, psk_id)` (§5.1.2).
@@ -583,10 +606,8 @@ impl Hpke {
         psk: &[u8],
         psk_id: &[u8],
     ) -> Option<HpkeContext> {
-        let mut shared = decap(enc, recipient)?;
-        let context = key_schedule(aead, HpkeMode::Psk, &shared, info, psk, psk_id);
-        zeroize_slice(shared.as_mut_slice());
-        context
+        let shared = decap(enc, recipient)?;
+        context_from(aead, HpkeMode::Psk, shared, info, psk, psk_id)
     }
 
     /// `SetupAuthS(pkR, info, skS)` (§5.1.3).
@@ -599,11 +620,10 @@ impl Hpke {
         rng: &mut R,
     ) -> Option<([u8; X25519_LEN], HpkeContext)> {
         let (ephemeral_public, ephemeral) = X25519::generate(rng);
-        let (mut shared, enc) =
+        let (shared, enc) =
             auth_encap_with_ephemeral(recipient, sender, &ephemeral, &ephemeral_public)?;
-        let context = key_schedule(aead, HpkeMode::Auth, &shared, info, &[], &[]);
-        zeroize_slice(shared.as_mut_slice());
-        Some((enc, context?))
+        let context = context_from(aead, HpkeMode::Auth, shared, info, &[], &[])?;
+        Some((enc, context))
     }
 
     /// `SetupAuthR(enc, skR, info, pkS)` (§5.1.3).
@@ -615,10 +635,8 @@ impl Hpke {
         info: &[u8],
         sender: &X25519PublicKey,
     ) -> Option<HpkeContext> {
-        let mut shared = auth_decap(enc, recipient, sender)?;
-        let context = key_schedule(aead, HpkeMode::Auth, &shared, info, &[], &[]);
-        zeroize_slice(shared.as_mut_slice());
-        context
+        let shared = auth_decap(enc, recipient, sender)?;
+        context_from(aead, HpkeMode::Auth, shared, info, &[], &[])
     }
 
     /// `SetupAuthPSKS(pkR, info, psk, psk_id, skS)` (§5.1.4).
@@ -633,11 +651,10 @@ impl Hpke {
         rng: &mut R,
     ) -> Option<([u8; X25519_LEN], HpkeContext)> {
         let (ephemeral_public, ephemeral) = X25519::generate(rng);
-        let (mut shared, enc) =
+        let (shared, enc) =
             auth_encap_with_ephemeral(recipient, sender, &ephemeral, &ephemeral_public)?;
-        let context = key_schedule(aead, HpkeMode::AuthPsk, &shared, info, psk, psk_id);
-        zeroize_slice(shared.as_mut_slice());
-        Some((enc, context?))
+        let context = context_from(aead, HpkeMode::AuthPsk, shared, info, psk, psk_id)?;
+        Some((enc, context))
     }
 
     /// `SetupAuthPSKR(enc, skR, info, psk, psk_id, pkS)` (§5.1.4).
@@ -651,10 +668,8 @@ impl Hpke {
         psk_id: &[u8],
         sender: &X25519PublicKey,
     ) -> Option<HpkeContext> {
-        let mut shared = auth_decap(enc, recipient, sender)?;
-        let context = key_schedule(aead, HpkeMode::AuthPsk, &shared, info, psk, psk_id);
-        zeroize_slice(shared.as_mut_slice());
-        context
+        let shared = auth_decap(enc, recipient, sender)?;
+        context_from(aead, HpkeMode::AuthPsk, shared, info, psk, psk_id)
     }
 
     /// `Seal(pkR, info, aad, pt)` (§6.1): the single-shot base-mode API, which
@@ -967,6 +982,41 @@ mod tests {
                     .expect("a sequence number below the limit");
             }
         }
+    }
+
+    /// The vector file holds Appendix A.1 and A.2, whose AEADs are
+    /// AES-128-GCM and ChaCha20-Poly1305, so AES-256-GCM is checked here:
+    /// `aead_id` 0x0002 with `Nk = 32` (§7.3), a sealed record that is
+    /// AES-256-GCM's own ciphertext and tag under the context's key and
+    /// first nonce, and one that the recipient opens unless it was changed.
+    #[test]
+    fn aes_256_gcm_records_are_the_aeads_own_and_open() {
+        let aead = HpkeAead::Aes256Gcm;
+        assert_eq!((aead.id(), aead.key_bytes()), (0x0002, 32));
+        let (recipient, recipient_public) = derive_key_pair(b"recipient").expect("a key pair");
+        let mut rng = crate::CtrDrbgAes256::new(&[0x9c; 48]);
+        let (enc, mut sender) =
+            Hpke::setup_sender(aead, &recipient_public, b"info", &mut rng).expect("setup");
+        let key: [u8; 32] = sender.key.as_slice().try_into().expect("Nk = 32");
+        let nonce = sender.nonce();
+        let message = b"a record under AES-256-GCM";
+        let sealed = sender.seal(b"aad", message).expect("seal");
+
+        let mut expected = message.to_vec();
+        let tag = Gcm::new(Aes256Ct::new(&key)).encrypt(&nonce, b"aad", &mut expected);
+        expected.extend_from_slice(&tag);
+        assert_eq!(sealed, expected);
+
+        let receiver = || Hpke::setup_receiver(aead, &enc, &recipient, b"info").expect("setup");
+        assert_eq!(
+            receiver().open(b"aad", &sealed).as_deref(),
+            Some(message.as_slice())
+        );
+        let mut changed = sealed.clone();
+        changed[0] ^= 0x01;
+        assert!(receiver().open(b"aad", &changed).is_none());
+        assert!(receiver().open(b"other", &sealed).is_none());
+        assert!(receiver().open(b"aad", &sealed[..TAG_BYTES - 1]).is_none());
     }
 
     /// A context whose counter has reached its last value seals nothing more,
