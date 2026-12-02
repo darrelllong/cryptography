@@ -1,0 +1,12 @@
+2026-12-02T09:38:54-0800
+Linux darby 6.18.60+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.60-1+rpt1 (2026-11-03) aarch64 GNU/Linux
+CPU(s):                                  4
+Model name:                              Cortex-A76
+CPU(s) scaling MHz:                      100%
+ondemand
+ 09:38:54 up 7 days,  6:32,  2 users,  load average: 1.66, 0.43, 0.14
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cryptography 4724d827b6418fb91e07cdcc8b3a7ae87ffe82fd
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+ct_timing sha256 472c4fdc0f5842ff055fe2b5d54730f420a0b0ecd06e272f99047e32f6c1347f
+runs 2 of the 5 started, pinned to CPU 3

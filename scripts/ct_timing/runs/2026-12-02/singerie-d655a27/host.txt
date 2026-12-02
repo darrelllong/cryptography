@@ -1,0 +1,12 @@
+2026-12-02T10:14:20-0800
+Linux singerie 7.2.7+rex-amd64 #1 SMP PREEMPT_DYNAMIC AMD Ryzen AI Developer Platform 7.2.7-1+r x86_64 GNU/Linux
+CPU(s):                                  32
+Model name:                              AMD RYZEN AI MAX+ 395 w/ Radeon 8060S
+CPU(s) scaling MHz:                      37%
+powersave
+ 10:14:20 up 2 days, 23:58,  2 users,  load average: 1.00, 1.08, 1.01
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cryptography d655a27a5540ad1b4da9f559aa720fdd6dfb7ee7
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+ct_timing sha256 3e0e9625eb488878e8a6db9630e5bbfe0249951dc61d8d7a802bde87130b8bce
+runs 5, pinned to CPU 9

@@ -1,0 +1,15 @@
+control: early-exit compare     flagged 5 of 5: 215.35 214.96 179.78 218.83 217.35
+control: identical classes      flagged 0 of 5: 1.45 1.40 2.22 1.06 1.04
+Hmac::<Sha256>::verify          flagged 0 of 5: 2.04 1.00 2.20 0.88 2.51
+Aes128Ct::encrypt_block         flagged 0 of 5: 1.42 1.32 1.66 0.80 0.71
+X25519::scalar_mult             flagged 0 of 5: 2.16 2.70 0.79 1.44 1.58
+X25519::scalar_mult (two fixed) flagged 0 of 5: 1.98 2.02 1.95 1.06 2.67
+X25519::scalar_mult (swap count) flagged 0 of 5: 2.27 2.31 1.83 1.63 1.94
+X25519::scalar_mult (point)     flagged 0 of 5: 2.09 1.30 0.86 1.26 1.36
+Hmac::<Sha256>::verify (middle) flagged 0 of 5: 1.87 1.71 0.97 2.06 1.25
+ChaCha20Poly1305::open (reject) flagged 0 of 5: 1.95 0.80 0.91 1.94 1.27
+ChaCha20Poly1305::open (accept) flagged 4 of 5: 74.75 25.87 12.72 29.28 3.78
+Ed25519::from_seed + sign       flagged 0 of 5: 2.06 1.87 1.10 1.08 1.42
+Ed25519::sign_message (nonce)   flagged 0 of 5: 2.07 1.47 2.01 2.00 1.37
+control: identical signatures   flagged 0 of 5: 0.87 1.04 0.98 2.85 1.13
+MlKem::decaps                   flagged 0 of 5: 1.53 1.44 1.70 2.00 1.49

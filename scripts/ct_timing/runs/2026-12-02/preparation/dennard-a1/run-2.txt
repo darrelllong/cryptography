@@ -1,0 +1,29 @@
+diagnostic battery: 800000 measurements per experiment
+control: early-exit compare     |t| =  537.26 (quarter 268.84) at crop  900/1000   FLAGGED
+  class 0: byte 0
+  class 1: byte 31
+heap fixtures at 0x5555555e8780 0x5555555e8370 0x5555555e8fa0
+A1 AEAD two keys, heap          |t| =    7.95 (quarter   2.32) at crop  500/1000   FLAGGED
+  class 0: fixed key
+  class 1: other key
+A2 AEAD one key, heap twins     |t| =    1.75 (quarter   1.20) at crop  500/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+A3 AEAD two keys, page apart    |t| =   65.47 (quarter  30.71) at crop  700/1000   FLAGGED
+  class 0: fixed key
+  class 1: other key
+A4 AEAD one key, page apart     |t| =    1.47 (quarter   1.66) at crop  100/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+K1 ML-KEM flip in the loop      |t| =    1.12 (quarter   1.41) at crop  200/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K2 ML-KEM fixtures, page apart  |t| =    1.65 (quarter   1.16) at crop  200/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K3 ML-KEM well-formed twice     |t| =    2.28 (quarter   1.78) at crop  300/1000   no difference found
+  class 0: well-formed
+  class 1: well-formed
+K4 ML-KEM tampered twice        |t| =    2.48 (quarter   3.39) at crop  600/1000   no difference found
+  class 0: tampered
+  class 1: tampered

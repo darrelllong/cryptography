@@ -1,0 +1,14 @@
+2026-12-02T10:11:52-0800
+Linux hathor 7.0.0-1025-nvidia #26~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov  3 19:27:25 UTC 2 aarch64 aarch64 aarch64 GNU/Linux
+CPU(s):                                  20
+Model name:                              Cortex-X925
+CPU(s) scaling MHz:                      100%
+Model name:                              Cortex-A725
+CPU(s) scaling MHz:                      100%
+performance
+ 10:11:52 up 5 days,  2:03,  1 user,  load average: 1.07, 1.14, 1.00
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cryptography d655a27a5540ad1b4da9f559aa720fdd6dfb7ee7
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+ct_timing sha256 1460667906e92680f582e900dd511303e944cef5f7d9983bf0f30daed7ea0d5c
+runs 5, pinned to CPU 9

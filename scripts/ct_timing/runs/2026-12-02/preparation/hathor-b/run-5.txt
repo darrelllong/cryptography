@@ -1,0 +1,34 @@
+diagnostic battery 4: 800000 measurements per experiment
+control: early-exit compare     |t| =  242.90 (quarter 142.06) at crop  900/1000   FLAGGED
+  class 0: byte 0
+  class 1: byte 31
+A8 AEAD two keys, indexed       |t| =    2.35 (quarter   0.92) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+A9 AEAD one key, indexed        |t| =    1.75 (quarter   0.87) at crop 1000/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+M1 AEAD two keys, masked        |t| =    1.54 (quarter   0.97) at crop  100/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+M2 AEAD one key, masked         |t| =    1.21 (quarter   1.38) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+M2' AEAD other key, masked      |t| =    0.87 (quarter   2.10) at crop 1000/1000   no difference found
+  class 0: other key
+  class 1: other key
+K5 ML-KEM indexed               |t| =   67.30 (quarter  24.72) at crop  900/1000   FLAGGED
+  class 0: well-formed
+  class 1: tampered
+K6 ML-KEM indexed twins         |t| =   14.10 (quarter   5.73) at crop  900/1000   FLAGGED
+  class 0: well-formed
+  class 1: well-formed
+M3 ML-KEM masked                |t| =    1.92 (quarter   1.67) at crop  300/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+M4 ML-KEM masked twins          |t| =    1.30 (quarter   1.31) at crop  100/1000   no difference found
+  class 0: well-formed
+  class 1: well-formed
+M4' ML-KEM masked tampered twins |t| =    2.05 (quarter   1.68) at crop  200/1000   no difference found
+  class 0: tampered
+  class 1: tampered

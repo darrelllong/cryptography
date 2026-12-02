@@ -1,0 +1,47 @@
+diagnostic battery: 800000 measurements per experiment
+control: early-exit compare     |t| =  262.00 (quarter 123.08) at crop  900/1000   FLAGGED
+  class 0: byte 0
+  class 1: byte 31
+heap fixtures at 0xb153aa964780 0xb153aa964370 0xb153aa964fa0
+A1 AEAD two keys, heap          |t| =    0.95 (quarter   1.95) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+A2 AEAD one key, heap twins     |t| =    0.42 (quarter   1.31) at crop 1000/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+A3 AEAD two keys, page apart    |t| =    2.61 (quarter   1.54) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+A4 AEAD one key, page apart     |t| =    1.81 (quarter   1.22) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+A6 AEAD two keys, indexed       |t| =    2.72 (quarter   0.50) at crop  100/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+A7 AEAD one key, branch         |t| =   13.92 (quarter   2.11) at crop  900/1000   FLAGGED
+  class 0: fixed key
+  class 1: fixed key
+A8 AEAD two keys, array pair    |t| =    3.67 (quarter   1.21) at crop  900/1000   no difference found
+  class 0: first of the pair
+  class 1: second of the pair
+A9 AEAD one key, array pair     |t| =    1.22 (quarter   1.13) at crop  300/1000   no difference found
+  class 0: first of the pair
+  class 1: second of the pair
+K1 ML-KEM flip in the loop      |t| =    2.04 (quarter   3.22) at crop  600/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K2 ML-KEM fixtures, page apart  |t| =   19.21 (quarter   9.78) at crop  900/1000   FLAGGED
+  class 0: well-formed
+  class 1: tampered
+K5 ML-KEM array pair            |t| =    2.40 (quarter   1.82) at crop  900/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K6 ML-KEM array twins           |t| =    1.82 (quarter   1.37) at crop  900/1000   no difference found
+  class 0: well-formed
+  class 1: well-formed
+K3 ML-KEM well-formed twice     |t| =   11.58 (quarter   4.22) at crop  900/1000   FLAGGED
+  class 0: well-formed
+  class 1: well-formed
+K4 ML-KEM tampered twice        |t| =   59.19 (quarter  26.45) at crop  900/1000   FLAGGED
+  class 0: tampered
+  class 1: tampered

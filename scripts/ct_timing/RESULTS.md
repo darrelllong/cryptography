@@ -273,3 +273,125 @@ What the measurement is worth knowing for:
   four hosts, two of them ARM, and each flagged pair belongs to exactly one of
   them. A newer ARM core than the Pi's, the Cortex-X925, separates none of the
   pairs at all.
+
+## 2026-12-02: repeated process runs, and what the preparation measured
+
+`repeat.sh <runs> <directory>` builds the battery once, records the host, the
+revisions and the binary's SHA-256, runs the binary as that many separate
+processes and keeps each run's output with a summary of every row across
+them. The records of this section are in [runs/2026-12-02](runs/2026-12-02/),
+one directory per host and harness commit.
+
+### The September harness, five processes a host
+
+At `4724d82` the battery was the harness of the sections above: each
+experiment's preparation chose its class's input by a test on the class. Five
+runs on the Ryzen AI Max+ 395 (`singerie`) and the Cortex-X925 (`hathor`), two
+on the Cortex-A76 (`darby`), each pinned to one core:
+
+| Host | Row | Flagged | Readings |
+|---|---|---|---|
+| Ryzen AI Max+ 395 | `ChaCha20Poly1305::open`, two keys, both accept | 4 of 5 | 74.75, 25.87, 12.72, 29.28, 3.78 |
+| Cortex-X925 | `MlKem::decaps`, well-formed / tampered | 2 of 5 | 9.76, 1.89, 4.78, 1.46, 1.72 |
+| Cortex-A76 | `X25519::scalar_mult`, all-zero / dense scalar | 2 of 2 | 9.35, 6.06 |
+| Cortex-A76 | `X25519::scalar_mult`, alternating bits / long runs | 2 of 2 | 12.19, 17.07 |
+
+Every other row read 0.71 to 2.85 on the Ryzen, 0.42 to 3.31 on the
+Cortex-X925 and 0.68 to 2.75 on the Cortex-A76, and the early-exit control was
+flagged in every run. The two rows flagged on the Ryzen and the Cortex-X925
+are the two whose preparations did unequal work by class: the AEAD row built
+its input in an `if` on the class with two different arms, and the ML-KEM row
+flipped a ciphertext bit inside the loop for one class.
+
+### What the preparation contributes
+
+Two reduced batteries took the AEAD and ML-KEM rows apart. Their sources are
+[battery-a.rs](runs/2026-12-02/preparation/battery-a.rs) and
+[battery-b.rs](runs/2026-12-02/preparation/battery-b.rs); battery A was built
+three times as experiments were added, and each build ran five times on an
+EPYC 7452 (`dennard`). The third build ran once and battery B five times on
+the Ryzen and the Cortex-X925. Each row below has one input in both classes
+unless it says otherwise, so a reading above the threshold is the harness.
+
+| Preparation | EPYC 7452 | Ryzen AI Max+ 395 | Cortex-X925 |
+|---|---|---|---|
+| A branch on the class whose two arms build the same AEAD input (A7) | 19.75, 17.24, 14.61, 14.87, 9.79 in one build; 1.85, 81.07, 48.74, 51.18, 94.55 in the next | 1.94 | 13.92 |
+| The class indexes a pair of AEAD fixtures (A9) | 0.49 to 3.06 over ten runs | 4.58; then 4.69, 1.64, 1.34, 1.75, 2.32 | 1.08 to 2.56 over six runs |
+| The class indexes a pair of ML-KEM ciphertexts (K6) | 1.10, 1.45, 1.30, 7.51, 4.09; then 2.27, 1.78, 1.21, 12.98, 13.13 | 9.02; then 6.04, 0.61, 1.92, 1.79, 3.75 | 1.82; then 33.29, 1.76, 1.02, 26.70, 14.10 |
+| The same pair a page apart (K3, K4) | 0.78 to 3.23 over thirty readings | 2.18, 0.93 | 11.58, 59.19 |
+| Both fixtures read, one kept under a mask: AEAD (M2, M2′) | 0.64 to 1.78 | 1.00 to 2.35 | 0.34 to 1.82 |
+| Both fixtures read, one kept under a mask: ML-KEM (M4, M4′) | 0.79 to 2.93 | 0.80 to 2.15 | 0.86 to 2.35 |
+| Masked, two AEAD keys (M1) | 1.28 to 2.39 | 1.00 to 2.18 | 0.19 to 1.54 |
+| Masked, well-formed / tampered ciphertext (M3) | 0.89 to 2.68 | 1.15 to 2.86 | 0.60 to 1.92 |
+| Masked, the early-exit control | 274 to 552 | 187 to 252 | 165 to 243 |
+
+A branch steered by the class separates two identical classes, and whether it
+does depends on the build: the same source read 19.75 in one binary and 1.85
+in the first run of the next. Taking the branch away is not enough. With the
+class only indexing a pair of fixtures, identical inputs still separate, at
+33.29 and 59.19 on the Cortex-X925: the preparation copies from one of two
+addresses, and the span that follows starts from what that copy left in the
+caches. With both fixtures read on every iteration and one kept under a mask,
+no row with one input in both classes exceeded 2.93 in sixty readings on the
+three hosts, and the control still separates.
+
+### The harness now
+
+`experiment` takes an experiment's two fixtures as byte strings of one
+length. Every iteration reads both and keeps one under a `black_box` mask,
+and the preparation is handed the kept copy and never the class, so before the
+timed span the classes differ in data and in no instruction or address. Five
+runs of that battery, `d655a27`, on each host:
+
+| Row | Ryzen AI Max+ 395 | Cortex-X925 | Apple M4 Pro | Apple M4 Pro, DIT set |
+|---|---|---|---|---|
+| control: early-exit compare | 207 to 278, **5 of 5 flagged** | 189 to 279, **5 of 5 flagged** | 44.93 to 51.45, **5 of 5 flagged** | 48.55 to 51.78, **5 of 5 flagged** |
+| control: identical classes | 0.73 to 1.98 | 0.95 to 1.80 | 0.90 to 2.49 | 0.78 to 1.89 |
+| `Hmac::<Sha256>::verify`, byte 0 / byte 31 | 1.02 to 2.56 | 0.74 to 2.17 | 1.19 to 2.10 | 0.47 to 1.99 |
+| `Aes128Ct::encrypt_block` | 1.33 to 2.19 | 1.03 to 2.37 | 0.56 to 2.50 | 0.35 to 1.92 |
+| `X25519::scalar_mult`, all-zero / dense scalar | 1.14 to 2.43 | 1.35 to 2.33 | 17.15 to 40.12, **5 of 5 flagged** | 1.51 to 4.18 |
+| `X25519::scalar_mult`, two ordinary fixed scalars | 0.94 to 2.58 | 1.01 to 1.94 | 0.99 to 2.47 | 1.07 to 1.82 |
+| `X25519::scalar_mult`, alternating bits / long runs | 1.04 to 2.37 | 1.46 to 2.44 | 5.72 to 8.75, **4 of 5 flagged** | 0.84 to 2.32 |
+| `X25519::scalar_mult`, low-order point / base point | 1.10 to 2.36 | 1.20 to 2.79 | 0.80 to 2.71 | 1.06 to 2.21 |
+| `Hmac::<Sha256>::verify`, byte 15 / byte 31 | 0.95 to 1.46 | 0.58 to 1.69 | 0.89 to 2.39 | 0.24 to 2.78 |
+| `ChaCha20Poly1305::open`, both reject | 0.77 to 1.49 | 0.88 to 2.24 | 0.44 to 1.57 | 0.59 to 1.91 |
+| `ChaCha20Poly1305::open`, two keys, both accept | 0.58 to 1.86 | 0.88 to 2.42 | 1.08 to 2.40 | 0.88 to 1.80 |
+| `Ed25519::from_seed` + sign, dense / one-bit seed | 0.97 to 2.13 | 1.27 to 3.24 | 1.18 to 2.39 | 1.70 to 2.81 |
+| `Ed25519::sign_message`, nonce of few / many set bits | 1.08 to 2.00 | 0.94 to 2.47 | 1.11 to 2.55 | 1.15 to 3.06 |
+| control: identical signatures | 1.08 to 2.55 | 1.06 to 2.50 | 1.17 to 2.23 | 0.81 to 3.17 |
+| `MlKem::decaps`, well-formed / tampered | 0.94 to 2.18 | 1.60 to 3.20 | 1.05 to 2.01 | 0.85 to 1.88 |
+
+The Ryzen and the Cortex-X925 were idle and pinned. The M4 Pro (`dyson`) ran
+unpinned at load averages of 5 to 28, with builds running beside it; its
+controls read as the others' do.
+
+On the Ryzen and the Cortex-X925 no row under test is flagged in any run. The
+AEAD and ML-KEM flags of the September harness were its preparation.
+
+### X25519 on the M4 Pro is the processor's timing mode
+
+The M4 Pro separates the all-zero scalar from a dense one in five runs of
+five, at 33.68, 21.01, 36.25, 40.12 and 17.15, and the alternating scalar
+from the long-run one at 6.58, 5.72, 7.52, 8.68 and 8.75. Two ordinary scalars
+of similar swap count and the two points do not separate. That is the result
+of the September sections above, with the preparation ruled out.
+
+The last column is the same battery with one change: at the start of `main`
+the process sets `PSTATE.DIT`, the data-independent-timing bit of Armv8.4
+(`FEAT_DIT`; system register `S3_3_C4_C2_5`, bit 24), and reads it back as 1.
+With the bit set the two rows read 1.86, 3.69, 1.79, 1.51, 4.18 and 1.80,
+0.86, 2.32, 0.84, 1.62, and no row is flagged in any of the five runs.
+
+With the bit clear the architecture allows an instruction's time to depend on
+its operands, and this processor's does for something the ladder executes;
+with it set, it does not. The ladder's code is the same in both columns, so
+RFC 7748's function is unchanged for every input, twist points included. The
+cswap variant and the scalar blinding weighed above address a property of the
+code, and the cause is not there.
+
+The library does not set the bit: doing so takes two instructions of inline
+assembly, and the library's only `unsafe` code is its volatile wipe. A process
+that needs X25519 or X448 to run in time independent of the scalar on an Apple
+M-series processor sets `PSTATE.DIT` on the thread before calling them.
+`hw.optional.arm.FEAT_DIT` reports the feature on macOS and the `dit` flag of
+`/proc/cpuinfo` on Linux; the Cortex-X925 has it and the Cortex-A76 does not.

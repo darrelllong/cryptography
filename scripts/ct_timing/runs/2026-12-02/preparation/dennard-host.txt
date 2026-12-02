@@ -1,0 +1,7 @@
+2026-12-02T18:57Z
+Linux 6.8.0-136-generic x86_64
+Model name:                              AMD EPYC 7452 32-Core Processor
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cryptography 4724d827b6418fb91e07cdcc8b3a7ae87ffe82fd
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+pinned: round 1 CPU 40, round 2 CPU 80, round 3 CPU 100, round 4 CPU 60

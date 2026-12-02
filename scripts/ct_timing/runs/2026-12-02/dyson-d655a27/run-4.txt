@@ -1,0 +1,52 @@
+measurements: 800000 per experiment (10000 discarded), threshold |t| > 4.5
+host build: rustc rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
+
+control: early-exit compare     |t| =   46.08 (quarter  23.17) at crop  900/1000   FLAGGED
+  class 0: differs at byte 0
+  class 1: differs at byte 31
+control: identical classes      |t| =    0.90 (quarter   1.44) at crop  400/1000   no difference found
+  class 0: differs at byte 31
+  class 1: differs at byte 31
+Hmac::<Sha256>::verify          |t| =    1.19 (quarter   0.91) at crop  900/1000   no difference found
+  class 0: differs at byte 0
+  class 1: differs at byte 31
+Aes128Ct::encrypt_block         |t| =    0.83 (quarter   0.93) at crop 1000/1000   no difference found
+  class 0: all-zero key and block
+  class 1: dense key and block
+X25519::scalar_mult             |t| =   40.12 (quarter  22.57) at crop  500/1000   FLAGGED
+  class 0: scalar of zero bytes
+  class 1: dense scalar
+X25519::scalar_mult (two fixed) |t| =    1.98 (quarter   1.82) at crop  100/1000   no difference found
+  class 0: fixed scalar A
+  class 1: fixed scalar B
+X25519::scalar_mult (swap count) |t| =    8.68 (quarter   4.97) at crop  800/1000   FLAGGED
+  class 0: alternating bits
+  class 1: long runs
+X25519::scalar_mult (point)     |t| =    1.70 (quarter   2.24) at crop 1000/1000   no difference found
+  class 0: low-order point
+  class 1: ordinary point
+Hmac::<Sha256>::verify (middle) |t| =    1.52 (quarter   3.72) at crop  700/1000   no difference found
+  class 0: differs at byte 15
+  class 1: differs at byte 31
+ChaCha20Poly1305::open (reject) |t| =    0.78 (quarter   1.67) at crop 1000/1000   no difference found
+  class 0: tag differs at byte 0
+  class 1: tag differs at byte 7
+ChaCha20Poly1305::open (accept) |t| =    1.08 (quarter   2.51) at crop 1000/1000   no difference found
+  class 0: one fixed key
+  class 1: another fixed key
+Ed25519::from_seed + sign       |t| =    2.08 (quarter   1.60) at crop  800/1000   no difference found
+  class 0: dense seed
+  class 1: one-bit seed
+nonce search over 20000 messages: 97 set bits against 157
+Ed25519::sign_message (nonce)   |t| =    1.74 (quarter   1.77) at crop  100/1000   no difference found
+  class 0: few set bits in r
+  class 1: many set bits in r
+control: identical signatures   |t| =    1.73 (quarter   1.86) at crop  300/1000   no difference found
+  class 0: few set bits in r, both
+  class 1: few set bits in r, both
+MlKem::decaps                   |t| =    1.41 (quarter   1.49) at crop 1000/1000   no difference found
+  class 0: well-formed ciphertext
+  class 1: tampered ciphertext
+
+FAILURE: X25519::scalar_mult separated the two scalar classes
+FAILURE: X25519::scalar_mult separated two scalars by their swap counts

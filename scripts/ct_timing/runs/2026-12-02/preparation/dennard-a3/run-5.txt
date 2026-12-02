@@ -1,0 +1,47 @@
+diagnostic battery: 800000 measurements per experiment
+control: early-exit compare     |t| =  392.42 (quarter 193.48) at crop  900/1000   FLAGGED
+  class 0: byte 0
+  class 1: byte 31
+heap fixtures at 0x5555555ea780 0x5555555ea370 0x5555555eafa0
+A1 AEAD two keys, heap          |t| =   12.58 (quarter   6.45) at crop  900/1000   FLAGGED
+  class 0: fixed key
+  class 1: other key
+A2 AEAD one key, heap twins     |t| =    2.41 (quarter   3.11) at crop  500/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+A3 AEAD two keys, page apart    |t| =    7.25 (quarter   4.81) at crop  900/1000   FLAGGED
+  class 0: fixed key
+  class 1: other key
+A4 AEAD one key, page apart     |t| =    0.82 (quarter   1.31) at crop  500/1000   no difference found
+  class 0: fixed key
+  class 1: fixed key
+A6 AEAD two keys, indexed       |t| =    3.22 (quarter   2.80) at crop  900/1000   no difference found
+  class 0: fixed key
+  class 1: other key
+A7 AEAD one key, branch         |t| =   94.55 (quarter  21.72) at crop  700/1000   FLAGGED
+  class 0: fixed key
+  class 1: fixed key
+A8 AEAD two keys, array pair    |t| =    0.71 (quarter   2.39) at crop  100/1000   no difference found
+  class 0: first of the pair
+  class 1: second of the pair
+A9 AEAD one key, array pair     |t| =    0.49 (quarter   1.40) at crop  300/1000   no difference found
+  class 0: first of the pair
+  class 1: second of the pair
+K1 ML-KEM flip in the loop      |t| =    2.08 (quarter   0.89) at crop  200/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K2 ML-KEM fixtures, page apart  |t| =    1.05 (quarter   2.69) at crop 1000/1000   no difference found
+  class 0: well-formed
+  class 1: tampered
+K5 ML-KEM array pair            |t| =   12.05 (quarter   8.88) at crop  800/1000   FLAGGED
+  class 0: well-formed
+  class 1: tampered
+K6 ML-KEM array twins           |t| =    4.09 (quarter   1.67) at crop  800/1000   no difference found
+  class 0: well-formed
+  class 1: well-formed
+K3 ML-KEM well-formed twice     |t| =    1.49 (quarter   1.69) at crop  600/1000   no difference found
+  class 0: well-formed
+  class 1: well-formed
+K4 ML-KEM tampered twice        |t| =    1.49 (quarter   1.27) at crop  700/1000   no difference found
+  class 0: tampered
+  class 1: tampered

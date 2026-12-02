@@ -1,0 +1,9 @@
+2026-12-02T10:06:49-0800
+Darwin dyson 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:44:56 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6041 arm64
+Apple M4 Pro
+10:06  up 7 days,  2:42, 3 users, load averages: 5.04 11.34 18.35
+rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)
+cryptography d655a27a5540ad1b4da9f559aa720fdd6dfb7ee7
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+ct_timing sha256 b3d78584383b1c6120938890ba33d5d74b63ec9526f275bcbd356d34add9ed67
+runs 5
