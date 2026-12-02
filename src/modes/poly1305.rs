@@ -246,6 +246,7 @@ impl Drop for Poly1305 {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // drop probes read initialized primitive storage only
 mod tests {
     use super::{poly1305_mac, Poly1305, TagState};
     use crate::test_utils::{
@@ -268,14 +269,19 @@ mod tests {
     fn tag_state_is_wiped_on_drop() {
         let mut state = TagState::new(&[0xa5; 16]);
         state.absorb(u128::MAX, 1);
-        let (before, after) = nonzero_bytes_before_and_after_drop(state);
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) = unsafe { nonzero_bytes_before_and_after_drop(state) };
         assert!(before > 16, "the live state is not all zero");
         assert_eq!(after, 0, "bytes left after drop");
     }
 
     #[test]
     fn poly1305_key_is_wiped_on_drop() {
-        let (before, after) = nonzero_bytes_before_and_after_drop(Poly1305::new(&[0x5a; 32]));
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) =
+            unsafe { nonzero_bytes_before_and_after_drop(Poly1305::new(&[0x5a; 32])) };
         assert_eq!(before, 32);
         assert_eq!(after, 0, "bytes left after drop");
     }

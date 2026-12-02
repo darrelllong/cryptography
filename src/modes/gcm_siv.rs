@@ -349,6 +349,7 @@ impl<C: GcmSivBlockCipher> AesGcmSiv<C> {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // drop probes read initialized primitive storage only
 mod tests {
     use super::{
         derive_key_bytes, input_len_allowed, polyval, Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv,
@@ -526,7 +527,9 @@ mod tests {
     fn nonce_keys_are_wiped_on_drop() {
         let keygen = Aes128::new(&[0x5au8; 16]);
         let keys = NonceKeys::derive(&keygen, &[0xa5u8; 12]);
-        let (before, after) = nonzero_bytes_before_and_after_drop(keys);
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) = unsafe { nonzero_bytes_before_and_after_drop(keys) };
         assert!(before > 16, "the live keys are not all zero");
         assert_eq!(after, 0, "bytes left after drop");
     }

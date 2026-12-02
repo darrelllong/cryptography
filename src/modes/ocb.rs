@@ -468,6 +468,7 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // drop probes read initialized primitive storage only
 mod tests {
     use super::{nonce_block_from_bytes, offset_from_stretch, Ocb, OcbOffsets};
     use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
@@ -488,7 +489,9 @@ mod tests {
             .iter()
             .filter(|&&b| b != 0)
             .count();
-        let (before, after) = nonzero_bytes_before_and_after_drop(offsets);
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) = unsafe { nonzero_bytes_before_and_after_drop(offsets) };
         assert!(before > 6 * 16, "the live offsets are not all zero");
         assert_eq!(after, filled_bytes, "key-derived bytes left after drop");
     }

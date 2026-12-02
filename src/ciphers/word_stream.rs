@@ -226,35 +226,28 @@ macro_rules! byte_stream_tests {
             }
         }
 
-        /// Dropping a cipher reaches its core: most of the core's bytes are
-        /// nonzero while it is live, and at most the padding afterwards.
-        /// Each core's own test reads its fields one by one.
+        /// The destructor wipes each selected core field, including registers
+        /// and pending keystream. Layout padding is never read.
         #[test]
+        #[allow(unsafe_code)] // observes initialized primitive fields after drop
         fn state_is_zero_after_drop() {
-            /// `ks` and `ks_len` are five bytes among 32-bit words, so the
-            /// core's layout pads three bytes. Padding is not a field and
-            /// may hold anything.
-            const PADDING_BYTES: usize = 3;
-
-            fn check<T>(name: &str, cipher: T) {
-                let (before, after) =
-                    crate::test_utils::nonzero_bytes_before_and_after_drop(cipher);
-                assert!(
-                    before > core::mem::size_of::<T>() / 2,
-                    "{name}: {before} nonzero bytes while live"
-                );
-                assert!(
-                    after <= PADDING_BYTES,
-                    "{name}: {after} nonzero bytes after drop"
-                );
+            macro_rules! check {
+                ($Cipher:ty) => {{
+                    let mut cipher = <$Cipher>::new(&STREAM_KEY, &STREAM_IV);
+                    cipher.fill(&mut [0u8; 5]);
+                    let base = core::mem::offset_of!($Cipher, core);
+                    let ranges = core_drop_ranges().map(|r| base + r.start..base + r.end);
+                    // SAFETY: core_drop_ranges selects only primitive fields;
+                    // their destructors overwrite them without changing layout.
+                    let (before, after) = unsafe {
+                        crate::test_utils::bytes_in_ranges_before_and_after_drop(cipher, &ranges)
+                    };
+                    assert!(before.iter().filter(|&&b| b != 0).count() > before.len() / 2);
+                    assert!(after.iter().all(|&b| b == 0));
+                }};
             }
-            let mut fast = $Fast::new(&STREAM_KEY, &STREAM_IV);
-            let mut ct = $Ct::new(&STREAM_KEY, &STREAM_IV);
-            // Leave three bytes of a word pending.
-            fast.fill(&mut [0u8; 5]);
-            ct.fill(&mut [0u8; 5]);
-            check(stringify!($Fast), fast);
-            check(stringify!($Ct), ct);
+            check!($Fast);
+            check!($Ct);
         }
     };
 }

@@ -334,7 +334,7 @@ impl Drop for Rabbit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
+    use crate::test_utils::{bytes_in_ranges_before_and_after_drop, decode_hex, decode_hex_array};
 
     /// RFC 4503 Appendix A.1, "Testing without IV Setup": the three keys and
     /// their first three keystream blocks S[0], S[1], S[2].
@@ -471,26 +471,35 @@ mod tests {
         assert_eq!(core.carry, 0);
     }
 
-    /// Dropping the cipher reaches the core and the buffered keystream
-    /// block: of the 84 bytes of fields, most of them nonzero while the
-    /// cipher is live, at most the padding is nonzero afterwards.
+    /// The destructor wipes the core and buffered keystream, excluding padding.
     #[test]
+    #[allow(unsafe_code)] // the selected fields are initialized integers/arrays
     fn state_is_zero_after_drop() {
-        /// Eight state words, eight counters and the carry are 68 bytes and
-        /// the block 16; the `usize` offset aligns the whole to eight bytes,
-        /// which pads four on a 64-bit target and none on a 32-bit one.
-        /// Padding is not a field and may hold anything.
-        const PADDING_BYTES: usize = 4;
-
         let mut rabbit = Rabbit::new(
             &decode_hex_array("912813292E3D36FE3BFC62F1DC51C3AC"),
             &decode_hex_array("C373F575C1267E59"),
         );
-        // Leave part of a keystream block buffered.
         rabbit.fill(&mut [0u8; 5]);
-        let (before, after) = nonzero_bytes_before_and_after_drop(rabbit);
-        assert!(before > 64, "{before} nonzero bytes while live");
-        assert!(after <= PADDING_BYTES, "{after} nonzero bytes after drop");
+        let base = core::mem::offset_of!(Rabbit, core);
+        let x = base + core::mem::offset_of!(RabbitCore, x);
+        let c = base + core::mem::offset_of!(RabbitCore, c);
+        let carry = base + core::mem::offset_of!(RabbitCore, carry);
+        let block = core::mem::offset_of!(Rabbit, block);
+        // SAFETY: these ranges cover only u32 fields and the byte buffer.
+        // Drop overwrites them; no padding or pointer storage is selected.
+        let (before, after) = unsafe {
+            bytes_in_ranges_before_and_after_drop(
+                rabbit,
+                &[
+                    x..x + 4 * SUBSTATES,
+                    c..c + 4 * SUBSTATES,
+                    carry..carry + 4,
+                    block..block + BLOCK_BYTES,
+                ],
+            )
+        };
+        assert!(before.iter().filter(|&&b| b != 0).count() > 64);
+        assert!(after.iter().all(|&b| b == 0));
     }
 
     /// `without_iv_wiping` zeroes the caller's key and yields the same stream

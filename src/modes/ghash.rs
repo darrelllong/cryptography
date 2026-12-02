@@ -203,6 +203,7 @@ pub(super) fn polyval(h: &[u8; BLOCK_BYTES], input: &[u8]) -> [u8; BLOCK_BYTES] 
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // drop probes read initialized primitive storage only
 mod tests {
     use super::{polyval, times_u, HashSubkey, SubkeyTable, VariableTimeSubkey, R};
     use crate::test_utils::{
@@ -213,7 +214,9 @@ mod tests {
     #[test]
     fn subkey_table_is_wiped_on_drop() {
         let h = element("b83b533708bf535d0aa6e52980d53b78");
-        let (before, after) = nonzero_bytes_before_and_after_drop(SubkeyTable::new(h));
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) = unsafe { nonzero_bytes_before_and_after_drop(SubkeyTable::new(h)) };
         assert!(before > 1024, "the live table is not all zero");
         assert_eq!(after, 0, "bytes left after drop");
     }
@@ -221,7 +224,10 @@ mod tests {
     #[test]
     fn variable_time_subkey_is_wiped_on_drop() {
         let h = element("b83b533708bf535d0aa6e52980d53b78");
-        let (before, after) = nonzero_bytes_before_and_after_drop(VariableTimeSubkey::new(h));
+        // SAFETY: this concrete type contains only initialized integer/array fields,
+        // with no padding; its destructor leaves that storage initialized.
+        let (before, after) =
+            unsafe { nonzero_bytes_before_and_after_drop(VariableTimeSubkey::new(h)) };
         assert_eq!(before, 16);
         assert_eq!(after, 0, "bytes left after drop");
     }

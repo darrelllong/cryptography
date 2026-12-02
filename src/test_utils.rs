@@ -58,7 +58,9 @@ mod drop_probe;
 mod rng;
 mod vectors;
 
-pub(crate) use drop_probe::{bytes_before_and_after_drop, nonzero_bytes_before_and_after_drop};
+pub(crate) use drop_probe::{
+    bytes_in_ranges_before_and_after_drop, nonzero_bytes_before_and_after_drop,
+};
 pub(crate) use rng::{StuckRng, Xorshift64Star};
 pub(crate) use vectors::{
     decode_hex, decode_hex_array, encode_hex, kat_records, parse_vector_map, tagged_field,

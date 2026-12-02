@@ -745,7 +745,7 @@ mod tests {
         pem_decode, AlgorithmIdentifier, OneAsymmetricKey, PRIVATE_KEY_LABEL,
     };
     use crate::test_utils::{
-        bytes_before_and_after_drop, decode_hex, decode_hex_array, openssl3, ScratchFile,
+        bytes_in_ranges_before_and_after_drop, decode_hex, decode_hex_array, openssl3, ScratchFile,
     };
     use crate::CtrDrbgAes256;
     use rump::BigUint;
@@ -1236,18 +1236,23 @@ mod tests {
         assert!(!public.verify_message_bytes(b"tamper", &sig));
     }
 
-    /// Dropping a key runs `wipe_secrets`: the seed, the clamped scalar bytes
-    /// and the nonce prefix are each in the key's storage while it is live,
-    /// and none of them is there after the drop.
+    /// The destructor clears the seed, scalar bytes and nonce prefix.
     #[test]
+    #[allow(unsafe_code)] // reads only the three initialized byte-array fields
     fn drop_leaves_no_secret_bytes_in_the_key() {
         let (_, private) = Ed25519::from_seed([0x6d; 32]);
-        let secrets = [private.seed, private.scalar_bytes, private.prefix];
-        let (before, after) = bytes_before_and_after_drop(private);
-        for secret in secrets {
-            assert!(before.windows(32).any(|window| window == secret));
-            assert!(!after.windows(32).any(|window| window == secret));
-        }
+        let secrets = [private.seed, private.scalar_bytes, private.prefix].concat();
+        let offsets = [
+            core::mem::offset_of!(Ed25519PrivateKey, seed),
+            core::mem::offset_of!(Ed25519PrivateKey, scalar_bytes),
+            core::mem::offset_of!(Ed25519PrivateKey, prefix),
+        ];
+        let ranges = offsets.map(|offset| offset..offset + super::SEED_LEN);
+        // SAFETY: all three fields are [u8; 32] throughout destruction.
+        // BigUint, OnceLock, their pointers, and padding are not read.
+        let (before, after) = unsafe { bytes_in_ranges_before_and_after_drop(private, &ranges) };
+        assert_eq!(before, secrets);
+        assert_eq!(after, [0; 3 * super::SEED_LEN]);
     }
 
     /// `wipe_secrets` clears the seed, the clamped scalar in both its forms
