@@ -239,6 +239,7 @@
 
 use crate::hash::sha1::Sha1;
 use crate::hash::sha2::Sha256;
+use crate::hash::Digest;
 use crate::Csprng;
 
 // ---- parameter definitions --------------------------------------------------
@@ -247,11 +248,14 @@ use crate::Csprng;
 const LENGTH_OCTETS: usize = 1;
 
 /// Largest hash output this module handles (SHA-256).
-const MAX_HASH_OCTETS: usize = 32;
+const MAX_HASH_OCTETS: usize = <Sha256 as Digest>::OUTPUT_LEN;
 
-/// Octets before the packed ring element in a key blob: tag, OID length and
-/// the three OID octets (convention 12).
-pub const KEY_BLOB_HEADER_BYTES: usize = 5;
+/// Octets of a parameter-set OID (`00 02 04` for `ees401ep1`).
+const OID_BYTES: usize = 3;
+
+/// Octets before the packed ring element in a key blob: the tag, the OID
+/// length and the OID (convention 12).
+pub const KEY_BLOB_HEADER_BYTES: usize = 2 + OID_BYTES;
 
 /// Key-blob tag of a public key (convention 12).
 const PUBLIC_KEY_TAG: u8 = 0x01;
@@ -282,33 +286,24 @@ impl HashKind {
     /// Output length in octets (`hLen`).
     pub const fn output_len(self) -> usize {
         match self {
-            HashKind::Sha1 => 20,
-            HashKind::Sha256 => 32,
+            HashKind::Sha1 => <Sha1 as Digest>::OUTPUT_LEN,
+            HashKind::Sha256 => <Sha256 as Digest>::OUTPUT_LEN,
         }
     }
 
     /// `Hash(parts[0] ‖ parts[1] ‖ …)` into `out`, which must be exactly
     /// [`Self::output_len`] octets.
     fn digest(self, parts: &[&[u8]], out: &mut [u8]) {
+        fn concatenated<H: Digest>(parts: &[&[u8]], out: &mut [u8]) {
+            let mut h = H::new();
+            for &part in parts {
+                h.update(part);
+            }
+            h.finalize_into(out);
+        }
         match self {
-            HashKind::Sha1 => {
-                let mut h = Sha1::new();
-                for &part in parts {
-                    h.update(part);
-                }
-                let mut digest = h.finalize();
-                out.copy_from_slice(&digest);
-                crate::zeroize_slice(&mut digest);
-            }
-            HashKind::Sha256 => {
-                let mut h = Sha256::new();
-                for &part in parts {
-                    h.update(part);
-                }
-                let mut digest = h.finalize();
-                out.copy_from_slice(&digest);
-                crate::zeroize_slice(&mut digest);
-            }
+            HashKind::Sha1 => concatenated::<Sha1>(parts, out),
+            HashKind::Sha256 => concatenated::<Sha256>(parts, out),
         }
     }
 }
@@ -366,7 +361,7 @@ pub struct EesParams {
     /// Bits of the packed public key placed in `sData` (a multiple of 8).
     pub pklen_bits: usize,
     /// The three-octet parameter-set OID that starts `sData`.
-    pub oid: [u8; 3],
+    pub oid: [u8; OID_BYTES],
     /// Hash for MGF-TP-1 and IGF-2.
     pub hash: HashKind,
 }
@@ -440,12 +435,22 @@ impl EesParams {
         }
     }
 
+    /// Octets of `F` packed as `N` trits.
+    const fn trit_packed_bytes(&self) -> usize {
+        self.n.div_ceil(TRITS_PER_OCTET)
+    }
+
+    /// Octets of `F` packed as its index lists.
+    const fn index_packed_bytes(&self) -> usize {
+        (self.nonzero_indices() * self.index_bits()).div_ceil(8)
+    }
+
     /// Packing of `F` in a private-key blob (convention 12).
     pub const fn private_key_packing(&self) -> KeyPacking {
         match self.trapdoor {
             TrapdoorKind::ProductForm { .. } => KeyPacking::Indices,
             TrapdoorKind::Dense { .. } => {
-                if (self.nonzero_indices() * self.index_bits()).div_ceil(8) <= self.n.div_ceil(5) {
+                if self.index_packed_bytes() <= self.trit_packed_bytes() {
                     KeyPacking::Indices
                 } else {
                     KeyPacking::Trits
@@ -457,8 +462,8 @@ impl EesParams {
     /// Octets of the packed `F`.
     pub const fn packed_private_bytes(&self) -> usize {
         match self.private_key_packing() {
-            KeyPacking::Trits => self.n.div_ceil(5),
-            KeyPacking::Indices => (self.nonzero_indices() * self.index_bits()).div_ceil(8),
+            KeyPacking::Trits => self.trit_packed_bytes(),
+            KeyPacking::Indices => self.index_packed_bytes(),
         }
     }
 
@@ -699,7 +704,7 @@ impl Trapdoor {
         debug_assert_eq!(out.len(), params.packed_private_bytes());
         match (params.private_key_packing(), self) {
             (KeyPacking::Trits, Trapdoor::Dense(t)) => {
-                let mut digits = vec![0u8; params.n.div_ceil(5) * 5];
+                let mut digits = vec![0u8; params.trit_packed_bytes() * TRITS_PER_OCTET];
                 for &i in &t.ones {
                     digits[usize::from(i)] = 1;
                 }
@@ -1276,13 +1281,16 @@ fn invertible_mod_q<const N: usize>(p: &Poly<N>) -> bool {
 
 // ---- key blobs and ciphertexts (convention 12) ----------------------------------
 
+/// The header of a key blob: `tag ‖ 0x03 ‖ OID`.
+fn blob_header(tag: u8, params: &EesParams) -> [u8; KEY_BLOB_HEADER_BYTES] {
+    let [oid0, oid1, oid2] = params.oid;
+    [tag, OID_BYTES as u8, oid0, oid1, oid2]
+}
+
+/// What follows the header of a key blob with this tag and this set's OID.
 fn blob_body<'a>(blob: &'a [u8], tag: u8, params: &EesParams) -> Option<&'a [u8]> {
-    if blob.len() < KEY_BLOB_HEADER_BYTES {
-        return None;
-    }
-    let (header, body) = blob.split_at(KEY_BLOB_HEADER_BYTES);
-    let expected = [tag, 3, params.oid[0], params.oid[1], params.oid[2]];
-    (header == expected).then_some(body)
+    let (header, body) = blob.split_at_checked(KEY_BLOB_HEADER_BYTES)?;
+    (header == blob_header(tag, params)).then_some(body)
 }
 
 fn packed_ring_canonical(packed: &[u8], params: &EesParams) -> bool {
@@ -1309,8 +1317,7 @@ pub fn public_key_from_blob<'a>(blob: &'a [u8], params: &EesParams) -> Option<&'
 pub fn public_key_blob(packed_h: &[u8], params: &EesParams) -> Vec<u8> {
     debug_assert_eq!(packed_h.len(), params.packed_ring_bytes());
     let mut blob = Vec::with_capacity(params.public_key_bytes());
-    blob.extend_from_slice(&[PUBLIC_KEY_TAG, 3]);
-    blob.extend_from_slice(&params.oid);
+    blob.extend_from_slice(&blob_header(PUBLIC_KEY_TAG, params));
     blob.extend_from_slice(packed_h);
     blob
 }
@@ -1367,9 +1374,9 @@ fn key_pair_valid<const N: usize>(
 pub fn private_key_blob(trapdoor: &Trapdoor, packed_h: &[u8], params: &EesParams) -> Vec<u8> {
     debug_assert_eq!(packed_h.len(), params.packed_ring_bytes());
     let mut blob = vec![0u8; params.private_key_bytes()];
-    blob[..2].copy_from_slice(&[PRIVATE_KEY_TAG, 3]);
-    blob[2..KEY_BLOB_HEADER_BYTES].copy_from_slice(&params.oid);
-    let (public, private) = blob[KEY_BLOB_HEADER_BYTES..].split_at_mut(params.packed_ring_bytes());
+    let (header, body) = blob.split_at_mut(KEY_BLOB_HEADER_BYTES);
+    header.copy_from_slice(&blob_header(PRIVATE_KEY_TAG, params));
+    let (public, private) = body.split_at_mut(params.packed_ring_bytes());
     public.copy_from_slice(packed_h);
     trapdoor.write_packed(params, private);
     blob

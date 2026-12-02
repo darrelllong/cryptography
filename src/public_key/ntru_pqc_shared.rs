@@ -1566,12 +1566,8 @@ macro_rules! define_ntru_kem {
             /// validated, so any correctly-sized byte string is accepted.
             #[must_use]
             pub fn from_wire_bytes(bytes: &[u8]) -> Option<Self> {
-                if bytes.len() != PUBLIC_KEY_BYTES {
-                    return None;
-                }
-                let mut out = [0u8; PUBLIC_KEY_BYTES];
-                out.copy_from_slice(bytes);
-                Some(Self { bytes: out })
+                let bytes = <[u8; PUBLIC_KEY_BYTES]>::try_from(bytes).ok()?;
+                Some(Self { bytes })
             }
 
             /// Copy of the encoding, `PUBLIC_KEY_BYTES` bytes; round-trips
@@ -1597,12 +1593,8 @@ macro_rules! define_ntru_kem {
             /// on the content.
             #[must_use]
             pub fn from_wire_bytes(bytes: &[u8]) -> Option<Self> {
-                if bytes.len() != PRIVATE_KEY_BYTES {
-                    return None;
-                }
-                let mut out = [0u8; PRIVATE_KEY_BYTES];
-                out.copy_from_slice(bytes);
-                Some(Self { bytes: out })
+                let bytes = <[u8; PRIVATE_KEY_BYTES]>::try_from(bytes).ok()?;
+                Some(Self { bytes })
             }
 
             /// Copy the packed private key out as a plain array
@@ -1630,12 +1622,8 @@ macro_rules! define_ntru_kem {
             /// is instead absorbed by decapsulation's implicit rejection.
             #[must_use]
             pub fn from_wire_bytes(bytes: &[u8]) -> Option<Self> {
-                if bytes.len() != CIPHERTEXT_BYTES {
-                    return None;
-                }
-                let mut out = [0u8; CIPHERTEXT_BYTES];
-                out.copy_from_slice(bytes);
-                Some(Self { bytes: out })
+                let bytes = <[u8; CIPHERTEXT_BYTES]>::try_from(bytes).ok()?;
+                Some(Self { bytes })
             }
 
             /// Copy of the encoding, `CIPHERTEXT_BYTES` bytes; round-trips
