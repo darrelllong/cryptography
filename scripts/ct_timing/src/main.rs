@@ -44,9 +44,14 @@
 //! machine, did not find a difference.
 //!
 //! The experiment must also control what happens *around* the timed span,
-//! or it measures its own preparation. Three rules follow, and `RESULTS.md`
+//! or it measures its own preparation. Four rules follow, and `RESULTS.md`
 //! records the measurements behind them:
 //!
+//! - Both classes run the same instructions before the span. An experiment's
+//!   two fixtures are a pair, the class indexes the pair, and the preparation
+//!   is handed the fixture and never the class, so it has nothing to branch
+//!   on. A branch steered by the class separates two identical classes even
+//!   when both arms build the same value.
 //! - Both classes do the same work before the span: they copy the same
 //!   buffers, and a key schedule is built outside the span.
 //! - Every fixture is built once, and an iteration copies one of them whole
@@ -75,8 +80,8 @@ use std::time::Instant;
 
 use cryptography::public_key::ed25519::Ed25519;
 use cryptography::vt::BigUint;
-use cryptography::{Aes128Ct, ChaCha20, ChaCha20Poly1305, CtrDrbgAes256, Hmac, Sha256, Sha512};
 use cryptography::vt::{MlKem, MlKemCiphertext, MlKemParameterSet, X25519};
+use cryptography::{Aes128Ct, ChaCha20, ChaCha20Poly1305, CtrDrbgAes256, Hmac, Sha256, Sha512};
 
 /// Timed runs per experiment, before cropping. The statistic is computed on
 /// the first quarter of them and on all of them.
@@ -246,20 +251,23 @@ impl Coin {
     }
 }
 
-/// Run one experiment: `prepare` builds a class's input outside the timed
-/// span, `run` is what gets timed, and the coin picks the class. Prints the
-/// experiment's row and returns whether it was flagged.
-fn experiment<T>(
+/// Run one experiment: `fixtures` holds the two classes' inputs, the coin
+/// picks one, `prepare` builds the span's input from it outside the timed
+/// span, and `run` is what gets timed. `prepare` is handed the fixture and
+/// never the class, so no instruction before the span can branch on the
+/// class. Prints the experiment's row and returns whether it was flagged.
+fn experiment<F, T>(
     name: &str,
     classes: [&str; 2],
     coin: &mut Coin,
-    mut prepare: impl FnMut(usize) -> T,
+    fixtures: &[F; 2],
+    mut prepare: impl FnMut(&F) -> T,
     mut run: impl FnMut(&mut T),
 ) -> bool {
     let mut samples = Samples::new();
     for i in 0..MEASUREMENTS {
         let class = coin.class();
-        let mut input = prepare(class);
+        let mut input = prepare(&fixtures[class]);
         let start = Instant::now();
         run(black_box(&mut input));
         let elapsed = start.elapsed().as_nanos() as f64;
@@ -283,6 +291,15 @@ fn experiment<T>(
         classes[0], classes[1]
     );
     flagged
+}
+
+/// One sealed AEAD message with the key that opens it: a fixture of the two
+/// `ChaCha20Poly1305::open` experiments.
+#[derive(Clone)]
+struct Sealed {
+    body: [u8; AEAD_MESSAGE_BYTES],
+    tag: [u8; 16],
+    key: [u8; 32],
 }
 
 /// The positive control: a comparison that stops at the first differing byte.
@@ -343,11 +360,8 @@ fn main() {
         "control: early-exit compare",
         ["differs at byte 0", "differs at byte 31"],
         &mut coin,
-        |class| {
-            let mut tag = [0u8; 32];
-            tag.copy_from_slice(if class == 0 { &tag_first } else { &tag_last });
-            tag
-        },
+        &[tag_first, tag_last],
+        |tag| *tag,
         |tag| {
             black_box(early_exit_equal(&reference, tag));
         },
@@ -362,12 +376,8 @@ fn main() {
         "control: identical classes",
         ["differs at byte 31", "differs at byte 31"],
         &mut coin,
-        |_| {
-            let mut tag = reference;
-            let last = tag.len() - 1;
-            tag[last] ^= 0xff;
-            tag
-        },
+        &[tag_last, tag_last],
+        |tag| *tag,
         |tag| {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
@@ -382,11 +392,8 @@ fn main() {
         "Hmac::<Sha256>::verify",
         ["differs at byte 0", "differs at byte 31"],
         &mut coin,
-        |class| {
-            let mut tag = [0u8; 32];
-            tag.copy_from_slice(if class == 0 { &tag_first } else { &tag_last });
-            tag
-        },
+        &[tag_first, tag_last],
+        |tag| *tag,
         |tag| {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
@@ -397,20 +404,15 @@ fn main() {
 
     // Two fixed keys and blocks, one all-zero and one dense: the bitsliced AES
     // claims the same work whatever the secret is.
+    let dense_aes_key: [u8; 16] = FIXED_KEY[..16].try_into().expect("sixteen bytes");
     let aes = experiment(
         "Aes128Ct::encrypt_block",
         ["all-zero key and block", "dense key and block"],
         &mut coin,
-        |class| {
-            // Both classes copy one fixture, so what precedes the timed span
-            // is the same work either way. The key schedule is built here too,
-            // so what is timed is the block function alone.
-            let mut key = [0u8; 16];
-            let mut block = [0u8; 16];
-            key.copy_from_slice(if class == 0 { &[0u8; 16] } else { &FIXED_KEY[..16] });
-            block.copy_from_slice(if class == 0 { &[0u8; 16] } else { &FIXED_BLOCK });
-            (Aes128Ct::new(&key), block)
-        },
+        &[([0u8; 16], [0u8; 16]), (dense_aes_key, FIXED_BLOCK)],
+        // The key schedule is built here, so what is timed is the block
+        // function alone.
+        |(key, block)| (Aes128Ct::new(key), *block),
         |(cipher, block)| {
             black_box(cipher.encrypt_block(block));
         },
@@ -429,11 +431,8 @@ fn main() {
         "X25519::scalar_mult",
         ["scalar of zero bytes", "dense scalar"],
         &mut coin,
-        |class| {
-            let mut scalar = [0u8; 32];
-            scalar.copy_from_slice(if class == 0 { &[0u8; 32] } else { &FIXED_KEY });
-            scalar
-        },
+        &[[0u8; 32], FIXED_KEY],
+        |scalar| *scalar,
         |scalar| {
             black_box(X25519::scalar_mult(scalar, &base));
         },
@@ -449,11 +448,8 @@ fn main() {
         "X25519::scalar_mult (two fixed)",
         ["fixed scalar A", "fixed scalar B"],
         &mut coin,
-        |class| {
-            let mut scalar = [0u8; 32];
-            scalar.copy_from_slice(if class == 0 { &FIXED_KEY } else { &OTHER_KEY });
-            scalar
-        },
+        &[FIXED_KEY, OTHER_KEY],
+        |scalar| *scalar,
         |scalar| {
             black_box(X25519::scalar_mult(scalar, &base));
         },
@@ -469,15 +465,8 @@ fn main() {
         "X25519::scalar_mult (swap count)",
         ["alternating bits", "long runs"],
         &mut coin,
-        |class| {
-            let mut scalar = [0u8; 32];
-            scalar.copy_from_slice(if class == 0 {
-                &ALTERNATING_SCALAR
-            } else {
-                &LONG_RUN_SCALAR
-            });
-            scalar
-        },
+        &[ALTERNATING_SCALAR, LONG_RUN_SCALAR],
+        |scalar| *scalar,
         |scalar| {
             black_box(X25519::scalar_mult(scalar, &base));
         },
@@ -494,11 +483,8 @@ fn main() {
         "X25519::scalar_mult (point)",
         ["low-order point", "ordinary point"],
         &mut coin,
-        |class| {
-            let mut u = [0u8; 32];
-            u.copy_from_slice(if class == 0 { &LOW_ORDER_POINT } else { &base });
-            u
-        },
+        &[LOW_ORDER_POINT, base],
+        |u| *u,
         |u| {
             black_box(X25519::scalar_mult(&FIXED_KEY, u));
         },
@@ -513,11 +499,8 @@ fn main() {
         "Hmac::<Sha256>::verify (middle)",
         ["differs at byte 15", "differs at byte 31"],
         &mut coin,
-        |class| {
-            let mut tag = [0u8; 32];
-            tag.copy_from_slice(if class == 0 { &tag_middle } else { &tag_last });
-            tag
-        },
+        &[tag_middle, tag_last],
+        |tag| *tag,
         |tag| {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
@@ -533,34 +516,36 @@ fn main() {
     // What can be secret is where the tag first differs, so both classes here
     // reject and differ only in that: an early exit in the comparison is what
     // would separate them.
-    let aead_key = FIXED_KEY;
     let aead_nonce = [0x5au8; 12];
     let aead_aad = *b"ct_timing associated data";
-    let mut aead_message = vec![0u8; AEAD_MESSAGE_BYTES];
+    let mut aead_message = [0u8; AEAD_MESSAGE_BYTES];
     for (index, byte) in aead_message.iter_mut().enumerate() {
         *byte = (index % 251) as u8;
     }
-    let (sealed_body, good_tag) = {
-        let mut buffer = aead_message.clone();
-        let aead = ChaCha20Poly1305::new(&aead_key);
-        let tag = aead.encrypt_in_place(&aead_nonce, &aead_aad, &mut buffer);
-        (buffer, tag)
+    let seal = |key: [u8; 32]| {
+        let mut body = aead_message;
+        let tag = ChaCha20Poly1305::new(&key).encrypt_in_place(&aead_nonce, &aead_aad, &mut body);
+        Sealed { body, tag, key }
     };
-    let mut wrong_first = good_tag;
-    wrong_first[0] ^= 0xff;
-    let mut wrong_middle = good_tag;
-    wrong_middle[good_tag.len() / 2 - 1] ^= 0xff;
-    let aead = ChaCha20Poly1305::new(&aead_key);
+    let sealed = seal(FIXED_KEY);
+    let wrong_tag_at = |index: usize| {
+        let mut wrong = sealed.clone();
+        wrong.tag[index] ^= 0xff;
+        wrong
+    };
+    // The body is copied into the span's input by value, onto the stack: a
+    // heap clone's address would come from the allocator's state. The cipher
+    // is built here from the fixture's key, by both classes alike.
+    let open_input =
+        |sealed: &Sealed| (sealed.body, sealed.tag, ChaCha20Poly1305::new(&sealed.key));
     let reject = experiment(
         "ChaCha20Poly1305::open (reject)",
         ["tag differs at byte 0", "tag differs at byte 7"],
         &mut coin,
-        |class| {
-            let tag = if class == 0 { wrong_first } else { wrong_middle };
-            (sealed_body.clone(), tag)
-        },
-        |(buffer, tag)| {
-            black_box(aead.decrypt_in_place(&aead_nonce, &aead_aad, buffer, tag));
+        &[wrong_tag_at(0), wrong_tag_at(sealed.tag.len() / 2 - 1)],
+        open_input,
+        |(body, tag, cipher)| {
+            black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, body, tag));
         },
     );
     if reject {
@@ -569,37 +554,14 @@ fn main() {
 
     // The accepting path under two different keys: the same message length,
     // the same work, different secrets.
-    //
-    // Each class builds its own cipher in the preparation rather than sharing
-    // two long-lived ones. Sharing would make the classes differ in something
-    // other than the key: the experiment above leaves its cipher hot in cache,
-    // and the class that reuses it is faster for that reason alone.
-    let other_aead_key = OTHER_KEY;
-    let (other_body, other_tag) = {
-        let mut buffer = aead_message.clone();
-        let aead = ChaCha20Poly1305::new(&other_aead_key);
-        let tag = aead.encrypt_in_place(&aead_nonce, &aead_aad, &mut buffer);
-        (buffer, tag)
-    };
     let accept = experiment(
         "ChaCha20Poly1305::open (accept)",
         ["one fixed key", "another fixed key"],
         &mut coin,
-        // The body is copied into a fixed-size buffer on the stack, not
-        // cloned onto the heap: a heap clone's address comes from the
-        // allocator's state, which the class's source buffer can bias.
-        |class| {
-            let mut body = [0u8; AEAD_MESSAGE_BYTES];
-            if class == 0 {
-                body.copy_from_slice(&sealed_body);
-                (body, good_tag, ChaCha20Poly1305::new(&aead_key))
-            } else {
-                body.copy_from_slice(&other_body);
-                (body, other_tag, ChaCha20Poly1305::new(&other_aead_key))
-            }
-        },
-        |(buffer, tag, cipher)| {
-            black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, buffer, tag));
+        &[sealed.clone(), seal(OTHER_KEY)],
+        open_input,
+        |(body, tag, cipher)| {
+            black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, body, tag));
         },
     );
     if accept {
@@ -614,24 +576,20 @@ fn main() {
     let mut sparse_seed = [0u8; 32];
     sparse_seed[0] = 1;
     let (_, dense_key) = Ed25519::from_seed(dense_seed);
-    let signed_message = aead_message.clone();
+    let signed_message = aead_message;
     let sign = experiment(
         "Ed25519::from_seed + sign",
         ["dense seed", "one-bit seed"],
         &mut coin,
-        // The class's seed is copied into one slot and the key derived from
-        // it inside the timed span. A key is heap objects, so two long-lived
-        // keys are two addresses and a cloned key is wherever the allocator's
-        // state puts it, and either separates the classes by address.
-        // Deriving it here puts the same allocations, in the same order, on
-        // both classes' path. Key generation runs the same constant-time comb
-        // as signing, so the span holds two operations the claim covers and
-        // nothing else.
-        |class| {
-            let mut seed = [0u8; 32];
-            seed.copy_from_slice(if class == 0 { &dense_seed } else { &sparse_seed });
-            seed
-        },
+        // The key is derived from the class's seed inside the timed span. A
+        // key is heap objects, so two long-lived keys are two addresses and a
+        // cloned key is wherever the allocator's state puts it, and either
+        // separates the classes by address. Deriving it in the span puts the
+        // same allocations, in the same order, on both classes' path. Key
+        // generation runs the same constant-time comb as signing, so the span
+        // holds two operations the claim covers and nothing else.
+        &[dense_seed, sparse_seed],
+        |seed| *seed,
         |seed| {
             let (_, key) = Ed25519::from_seed(*seed);
             black_box(key.sign_message(&signed_message));
@@ -689,19 +647,8 @@ fn main() {
         "Ed25519::sign_message (nonce)",
         ["few set bits in r", "many set bits in r"],
         &mut coin,
-        // The class's message is copied into one buffer rather than handed
-        // over as one of two addresses. Two fixtures at two addresses differ
-        // in where they sit as well as in what they hold, and a timed span
-        // that read one or the other would separate the classes by address.
-        |class| {
-            let mut message = [0u8; MESSAGE_SEARCH_BYTES];
-            message.copy_from_slice(if class == 0 {
-                &few_bits_message
-            } else {
-                &many_bits_message
-            });
-            message
-        },
+        &[few_bits_message, many_bits_message],
+        |message| *message,
         |message| {
             black_box(dense_key.sign_message(message));
         },
@@ -711,20 +658,23 @@ fn main() {
     }
 
     // A negative control of the operations' own weight. The 32-byte control
-    // above cannot see the drift a signature sees, so this signs the same
-    // message under the same key in both classes; a separation here is the
+    // above cannot see the drift a signature sees, so this is the experiment
+    // above with one message in both classes; a separation here is the
     // machine, not the code, and says the run's heavy rows are not to be read.
     let heavy_null = experiment(
         "control: identical signatures",
-        ["dense seed, both", "dense seed, both"],
+        ["few set bits in r, both", "few set bits in r, both"],
         &mut coin,
-        |_| dense_key.clone(),
-        |key| {
-            black_box(key.sign_message(&signed_message));
+        &[few_bits_message, few_bits_message],
+        |message| *message,
+        |message| {
+            black_box(dense_key.sign_message(message));
         },
     );
     if heavy_null {
-        failures.push("the identical-signature control was flagged: the heavy rows of this run say nothing");
+        failures.push(
+            "the identical-signature control was flagged: the heavy rows of this run say nothing",
+        );
     }
 
     // ML-KEM decapsulation of a well-formed ciphertext against a tampered one.
@@ -742,16 +692,15 @@ fn main() {
         MlKem::keygen(MlKemParameterSet::MlKem768, &mut drbg).expect("key pair");
     let (ciphertext, _) = MlKem::encaps(&public_key, &mut drbg);
     let good_wire = ciphertext.to_wire_bytes();
+    let mut tampered_wire = good_wire.clone();
+    tampered_wire[0] ^= 1;
     let kem = experiment(
         "MlKem::decaps",
         ["well-formed ciphertext", "tampered ciphertext"],
         &mut coin,
-        |class| {
-            let mut wire = good_wire.clone();
-            if class == 1 {
-                wire[0] ^= 1;
-            }
-            MlKemCiphertext::from_wire_bytes(MlKemParameterSet::MlKem768, &wire)
+        &[good_wire, tampered_wire],
+        |wire| {
+            MlKemCiphertext::from_wire_bytes(MlKemParameterSet::MlKem768, wire)
                 .expect("ciphertext of the right length")
         },
         |ciphertext| {
