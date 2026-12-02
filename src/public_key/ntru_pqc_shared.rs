@@ -1795,7 +1795,7 @@ macro_rules! define_ntru_kem {
             use $crate::public_key::ntru_pqc_shared::{
                 coins_sampling_zero_f, coins_sampling_zero_g, coins_sampling_zero_m,
                 coins_sampling_zero_r, sample_plaintext_bytes, Family, ScriptedCoinSource,
-                KAT_DEFAULT_COUNTS,
+                KAT_DEFAULT_COUNTS, PRF_KEY_BYTES,
             };
             use $crate::CtrDrbgAes256;
 
@@ -1828,9 +1828,9 @@ macro_rules! define_ntru_kem {
             }
 
             /// SHA3-256(prf_key ‖ ciphertext), spec §1.12.3 line 5.
-            fn rejection_key(sk: &$sk_ty, ct: &[u8]) -> [u8; 32] {
+            fn rejection_key(sk: &$sk_ty, ct: &[u8]) -> [u8; SHARED_SECRET_BYTES] {
                 let mut h = Sha3_256::new();
-                h.update(&sk.as_bytes()[PRIVATE_KEY_BYTES - 32..]);
+                h.update(&sk.as_bytes()[PRIVATE_KEY_BYTES - PRF_KEY_BYTES..]);
                 h.update(ct);
                 h.finalize()
             }
@@ -1889,9 +1889,9 @@ macro_rules! define_ntru_kem {
                 assert_eq!(ct, ct2);
             }
 
-            /// Keys from `CtrDrbgAes256::new(&[0x64; 48])`, as in the
-            /// review's reproduction of the zero-polynomial case.
-            fn reproduction_keys() -> ($pk_ty, $sk_ty) {
+            /// The key pair the zero-polynomial encapsulation tests run
+            /// under, from `CtrDrbgAes256::new(&[0x64; 48])`.
+            fn encaps_test_keys() -> ($pk_ty, $sk_ty) {
                 $type_name::keygen(&mut CtrDrbgAes256::new(&[0x64u8; 48]))
             }
 
@@ -1907,47 +1907,46 @@ macro_rules! define_ntru_kem {
                     .unwrap_or_default()
             }
 
-            /// Encapsulation from a source that answers every request with
-            /// `coins`, which sample a zero polynomial, must panic after
-            /// exactly two requests: no endless loop, and no ciphertext built
-            /// from refused coins.
-            fn assert_encaps_refuses_loudly(pk: &$pk_ty, coins: &[u8]) {
+            /// `operation`, run on a source that answers every request with
+            /// `coins`, which sample a zero polynomial, must panic with the
+            /// message of the operation called `name` after exactly two
+            /// requests: no endless loop, and nothing built from refused
+            /// coins.
+            fn assert_refuses_loudly(
+                name: &str,
+                coins: &[u8],
+                operation: impl FnOnce(&mut ScriptedCoinSource<CtrDrbgAes256>),
+            ) {
                 // The DRBG behind the script is never reached.
                 let mut source = ScriptedCoinSource::new(
                     coins.to_vec(),
                     usize::MAX,
                     CtrDrbgAes256::new(&[0u8; 48]),
                 );
-                let message = panic_message(|| {
-                    let _ = $type_name::encaps(pk, &mut source);
-                });
+                let message = panic_message(|| operation(&mut source));
+                let refusal =
+                    format!("NTRU {name}: 2 consecutive coin draws sampled a zero polynomial");
                 assert!(
-                    message.contains("NTRU encapsulation: 2 consecutive coin draws sampled a zero polynomial")
-                        && message.ends_with("the random source is broken"),
+                    message.contains(&refusal) && message.ends_with("the random source is broken"),
                     "unexpected panic message: {message}"
                 );
                 assert_eq!(source.requests(), 2, "requests before giving up");
             }
 
-            /// Key generation from a source that answers every request with
-            /// `fg_bits`, which sample a zero polynomial, must panic after
-            /// exactly two requests, before prf_key is drawn: no endless
-            /// loop, and no key pair built from refused coins.
-            fn assert_keygen_refuses_loudly(fg_bits: &[u8]) {
-                let mut source = ScriptedCoinSource::new(
-                    fg_bits.to_vec(),
-                    usize::MAX,
-                    CtrDrbgAes256::new(&[0u8; 48]),
-                );
-                let message = panic_message(|| {
-                    let _ = $type_name::keygen(&mut source);
+            /// Encapsulation refuses `coins` loudly: no ciphertext is built
+            /// from them.
+            fn assert_encaps_refuses_loudly(pk: &$pk_ty, coins: &[u8]) {
+                assert_refuses_loudly("encapsulation", coins, |source| {
+                    let _ = $type_name::encaps(pk, source);
                 });
-                assert!(
-                    message.contains("NTRU key generation: 2 consecutive coin draws sampled a zero polynomial")
-                        && message.ends_with("the random source is broken"),
-                    "unexpected panic message: {message}"
-                );
-                assert_eq!(source.requests(), 2, "requests before giving up");
+            }
+
+            /// Key generation refuses `fg_bits` loudly, before prf_key is
+            /// drawn: no key pair is built from them.
+            fn assert_keygen_refuses_loudly(fg_bits: &[u8]) {
+                assert_refuses_loudly("key generation", fg_bits, |source| {
+                    let _ = $type_name::keygen(source);
+                });
             }
 
             /// Key generation from a source whose first request is `fg_bits`,
@@ -2046,7 +2045,7 @@ macro_rules! define_ntru_kem {
             /// them and replaced when only the first request does.
             #[test]
             fn encaps_never_uses_zero_r() {
-                let (pk, sk) = reproduction_keys();
+                let (pk, sk) = encaps_test_keys();
                 let all_zero = vec![0u8; sample_plaintext_bytes(N, FAMILY)];
                 for coins in [all_zero, coins_sampling_zero_r(N, FAMILY)] {
                     assert_encaps_refuses_loudly(&pk, &coins);
@@ -2060,7 +2059,7 @@ macro_rules! define_ntru_kem {
             /// so the same coins are used at once and decapsulate correctly.
             #[test]
             fn encaps_never_uses_zero_hrss_m() {
-                let (pk, sk) = reproduction_keys();
+                let (pk, sk) = encaps_test_keys();
                 let coins = coins_sampling_zero_m(N, FAMILY);
                 match FAMILY {
                     Family::Hrss => {
@@ -2103,10 +2102,7 @@ macro_rules! define_ntru_kem {
             fn run_kat_count(rsp: &str, count: usize) {
                 let entry = $crate::public_key::ntru_pqc_shared::parse_kat_entry(rsp, count)
                     .unwrap_or_else(|| panic!("KAT count={count} missing"));
-                assert_eq!(entry.seed.len(), 48, "seed length");
-                let mut seed = [0u8; 48];
-                seed.copy_from_slice(&entry.seed);
-                let mut drbg = CtrDrbgAes256::new(&seed);
+                let mut drbg = CtrDrbgAes256::new(&entry.seed);
 
                 let (pk, sk) = $type_name::keygen(&mut drbg);
                 assert_eq!(
@@ -2145,67 +2141,42 @@ pub(crate) use define_ntru_kem;
 // Known-answer file parsing (tests only)
 // ===========================================================================
 
-/// One entry of a NIST PQC `.rsp` KAT file: 48-byte seed plus the
+/// One entry of a NIST PQC `.rsp` KAT file: the 48-byte DRBG seed and the
 /// reference-implementation outputs.
 #[cfg(test)]
-#[derive(Debug)]
 pub(crate) struct KatEntry {
-    pub seed: Vec<u8>,
+    pub seed: [u8; 48],
     pub pk: Vec<u8>,
     pub sk: Vec<u8>,
     pub ct: Vec<u8>,
     pub ss: Vec<u8>,
 }
 
-/// Parse the `count = N` entry out of a NIST PQC `.rsp` KAT file. Returns
-/// `None` if the count is absent (e.g. asking for entry 100 from a 100-entry
-/// file).
+/// The `count = N` entry of a NIST PQC `.rsp` KAT file, or `None` when the
+/// file has no such entry (entry 100 of a 100-entry file, say) or the entry
+/// lacks one of the five fields.
 ///
-/// The parser scans line-by-line for the literal `count = N` header
-/// (after `str::trim`), then collects every `key = hex` line that
-/// follows until either a blank line, the next `count =` header, or
-/// end-of-file. Unrecognised keys are ignored. This means an extra
-/// metadata line in a future `.rsp` (e.g. `mlen = 32`) does not
-/// silently truncate the entry.
+/// The file's `key = value` lines are read by
+/// [`crate::test_utils::vector_fields`]. An entry runs from its `count` line
+/// to the next, and a key that [`KatEntry`] does not hold is skipped, so
+/// another metadata line (`mlen = 32`, say) does not cut the entry short.
 #[cfg(test)]
 pub(crate) fn parse_kat_entry(rsp: &str, count: usize) -> Option<KatEntry> {
-    let target = format!("count = {count}");
-    let mut lines = rsp.lines();
-    while let Some(line) = lines.next() {
-        if line.trim() == target {
-            let mut seed = None;
-            let mut pk = None;
-            let mut sk = None;
-            let mut ct = None;
-            let mut ss = None;
-            for line in lines.by_ref() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with("count = ") {
-                    break;
-                }
-                let Some((key, value)) = trimmed.split_once(" = ") else {
-                    continue;
-                };
-                let bytes = crate::test_utils::decode_hex(value);
-                match key.trim() {
-                    "seed" => seed = Some(bytes),
-                    "pk" => pk = Some(bytes),
-                    "sk" => sk = Some(bytes),
-                    "ct" => ct = Some(bytes),
-                    "ss" => ss = Some(bytes),
-                    _ => {}
-                }
-            }
-            return Some(KatEntry {
-                seed: seed?,
-                pk: pk?,
-                sk: sk?,
-                ct: ct?,
-                ss: ss?,
-            });
-        }
-    }
-    None
+    use crate::test_utils::{decode_hex, decode_hex_array, vector_fields};
+
+    let count = count.to_string();
+    let fields: std::collections::HashMap<&str, &str> = vector_fields(rsp)
+        .skip_while(|&(key, value)| key != "count" || value != count)
+        .skip(1)
+        .take_while(|&(key, _)| key != "count")
+        .collect();
+    Some(KatEntry {
+        seed: decode_hex_array(fields.get("seed")?),
+        pk: decode_hex(fields.get("pk")?),
+        sk: decode_hex(fields.get("sk")?),
+        ct: decode_hex(fields.get("ct")?),
+        ss: decode_hex(fields.get("ss")?),
+    })
 }
 
 /// The entries of the NIST round-3 KAT files (100 each) that the per-set
@@ -2317,6 +2288,10 @@ pub(crate) fn coins_sampling_zero_g(n: usize, family: Family) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::public_key::ntru_hps509::NtruHps509;
+    use crate::public_key::ntru_hps677::NtruHps677;
+    use crate::public_key::ntru_hps821::NtruHps821;
+    use crate::public_key::ntru_hrss701::NtruHrss701;
     use crate::test_utils::Xorshift64Star;
 
     /// Test data for the polynomial arithmetic, drawn from the crate's test
@@ -2328,12 +2303,8 @@ mod tests {
             Self(Xorshift64Star::new(seed))
         }
 
-        fn next_u64(&mut self) -> u64 {
-            self.0.next_u64()
-        }
-
         fn next_u32(&mut self) -> u32 {
-            (self.next_u64() >> 32) as u32
+            (self.0.next_u64() >> 32) as u32
         }
 
         fn below(&mut self, bound: u32) -> u32 {
@@ -3116,34 +3087,6 @@ mod tests {
         check_public_key_conditions::<701>(13, Family::Hrss, 33);
     }
 
-    struct TestHps509;
-
-    impl ParameterSet<509> for TestHps509 {
-        const LOG_Q: u32 = 11;
-        const FAMILY: Family = Family::Hps;
-    }
-
-    struct TestHps677;
-
-    impl ParameterSet<677> for TestHps677 {
-        const LOG_Q: u32 = 11;
-        const FAMILY: Family = Family::Hps;
-    }
-
-    struct TestHps821;
-
-    impl ParameterSet<821> for TestHps821 {
-        const LOG_Q: u32 = 12;
-        const FAMILY: Family = Family::Hps;
-    }
-
-    struct TestHrss701;
-
-    impl ParameterSet<701> for TestHrss701 {
-        const LOG_Q: u32 = 13;
-        const FAMILY: Family = Family::Hrss;
-    }
-
     /// A KEM key pair (packed private key, packed public key) from `seed`.
     fn test_key_pair<P: ParameterSet<N>, const N: usize>(seed: u64) -> (Vec<u8>, Vec<u8>) {
         let mut rng = TestRng::new(seed);
@@ -3193,10 +3136,10 @@ mod tests {
 
     #[test]
     fn explicit_seeds_sampling_zero_f_are_refused() {
-        check_explicit_seed_sampling_zero_f::<TestHps509, 509>(51);
-        check_explicit_seed_sampling_zero_f::<TestHps677, 677>(52);
-        check_explicit_seed_sampling_zero_f::<TestHps821, 821>(53);
-        check_explicit_seed_sampling_zero_f::<TestHrss701, 701>(54);
+        check_explicit_seed_sampling_zero_f::<NtruHps509, 509>(51);
+        check_explicit_seed_sampling_zero_f::<NtruHps677, 677>(52);
+        check_explicit_seed_sampling_zero_f::<NtruHps821, 821>(53);
+        check_explicit_seed_sampling_zero_f::<NtruHrss701, 701>(54);
     }
 
     /// g bits that give only zero `Ternary_Plus` coefficients at the
@@ -3218,10 +3161,10 @@ mod tests {
 
     #[test]
     fn explicit_seeds_sampling_zero_hrss_g_are_refused() {
-        check_explicit_seed_sampling_zero_g::<TestHrss701, 701>();
-        check_explicit_seed_sampling_zero_g::<TestHps509, 509>();
-        check_explicit_seed_sampling_zero_g::<TestHps677, 677>();
-        check_explicit_seed_sampling_zero_g::<TestHps821, 821>();
+        check_explicit_seed_sampling_zero_g::<NtruHrss701, 701>();
+        check_explicit_seed_sampling_zero_g::<NtruHps509, 509>();
+        check_explicit_seed_sampling_zero_g::<NtruHps677, 677>();
+        check_explicit_seed_sampling_zero_g::<NtruHps821, 821>();
     }
 
     /// `sample_fg` refuses exactly the seeds whose f, or ntru-hrss g, is
@@ -3280,10 +3223,10 @@ mod tests {
 
     #[test]
     fn decryption_treats_zero_polynomials_as_outside_the_sample_spaces() {
-        check_decryption_rejects_zero_polynomials::<TestHps509, 509>(2020);
-        check_decryption_rejects_zero_polynomials::<TestHps677, 677>(2021);
-        check_decryption_rejects_zero_polynomials::<TestHps821, 821>(2022);
-        check_decryption_rejects_zero_polynomials::<TestHrss701, 701>(2023);
+        check_decryption_rejects_zero_polynomials::<NtruHps509, 509>(2020);
+        check_decryption_rejects_zero_polynomials::<NtruHps677, 677>(2021);
+        check_decryption_rejects_zero_polynomials::<NtruHps821, 821>(2022);
+        check_decryption_rejects_zero_polynomials::<NtruHrss701, 701>(2023);
     }
 
     /// Runs the explicit-coins [`encapsulate`] and reports whether it accepted
@@ -3334,10 +3277,10 @@ mod tests {
 
     #[test]
     fn explicit_coins_sampling_zero_r_are_refused() {
-        check_explicit_coins_sampling_zero_r::<TestHps509, 509>(41);
-        check_explicit_coins_sampling_zero_r::<TestHps677, 677>(42);
-        check_explicit_coins_sampling_zero_r::<TestHps821, 821>(43);
-        check_explicit_coins_sampling_zero_r::<TestHrss701, 701>(44);
+        check_explicit_coins_sampling_zero_r::<NtruHps509, 509>(41);
+        check_explicit_coins_sampling_zero_r::<NtruHps677, 677>(42);
+        check_explicit_coins_sampling_zero_r::<NtruHps821, 821>(43);
+        check_explicit_coins_sampling_zero_r::<NtruHrss701, 701>(44);
     }
 
     /// m bits that give only zero `Ternary` coefficients at the explicit-coins
@@ -3360,9 +3303,9 @@ mod tests {
 
     #[test]
     fn explicit_coins_sampling_zero_hrss_m_are_refused() {
-        check_explicit_coins_sampling_zero_m::<TestHrss701, 701>(45);
-        check_explicit_coins_sampling_zero_m::<TestHps509, 509>(46);
-        check_explicit_coins_sampling_zero_m::<TestHps677, 677>(47);
-        check_explicit_coins_sampling_zero_m::<TestHps821, 821>(48);
+        check_explicit_coins_sampling_zero_m::<NtruHrss701, 701>(45);
+        check_explicit_coins_sampling_zero_m::<NtruHps509, 509>(46);
+        check_explicit_coins_sampling_zero_m::<NtruHps677, 677>(47);
+        check_explicit_coins_sampling_zero_m::<NtruHps821, 821>(48);
     }
 }

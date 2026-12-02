@@ -2459,7 +2459,7 @@ pub(crate) use define_ees_set;
 pub(crate) mod test_vectors {
     use super::{
         BitReader, BitWriter, EesParams, KeyPacking, TrapdoorKind, KEY_BLOB_HEADER_BYTES,
-        TRIT_OCTET_LIMIT,
+        TRITS_PER_OCTET, TRIT_OCTET_LIMIT,
     };
     use crate::test_utils::{decode_hex, encode_hex, vector_fields};
     use crate::Csprng;
@@ -2760,17 +2760,18 @@ pub(crate) mod test_vectors {
                 // Turn the first zero coefficient into +1: one too many.
                 let mut heavier = blob.to_vec();
                 'search: for position in 0..params.n {
-                    let octet = heavier[start + position / 5];
-                    let place = 3u8.pow((position % 5) as u32);
+                    let octet = heavier[start + position / TRITS_PER_OCTET];
+                    let place = 3u8.pow((position % TRITS_PER_OCTET) as u32);
                     if (octet / place).is_multiple_of(3) {
-                        heavier[start + position / 5] = octet + place;
+                        heavier[start + position / TRITS_PER_OCTET] = octet + place;
                         break 'search;
                     }
                 }
                 cases.push(("an extra +1 coefficient", heavier));
-                if !params.n.is_multiple_of(5) {
+                if !params.n.is_multiple_of(TRITS_PER_OCTET) {
                     let mut beyond = blob.to_vec();
-                    *beyond.last_mut().expect("non-empty") += 3u8.pow((params.n % 5) as u32);
+                    *beyond.last_mut().expect("non-empty") +=
+                        3u8.pow((params.n % TRITS_PER_OCTET) as u32);
                     cases.push(("a nonzero trit past degree N-1", beyond));
                 }
             }
@@ -2938,35 +2939,18 @@ pub(crate) mod tamper {
 
 #[cfg(test)]
 mod tests {
+    use super::test_vectors::{RecordingRng, ReplayRng};
     use super::*;
     use crate::public_key::ntru_ees401ep1::{NtruEes401Ep1, NtruEes401Ep1PublicKey};
 
-    /// Octets of `b` in `ees401ep1`: `db = 112` bits.
-    const EES401EP1_B_LEN: usize = 112 / 8;
+    /// The parameters of `ees401ep1`, the set most of these tests run on.
+    const EES401: EesParams = crate::public_key::ntru_ees401ep1::TEST_PARAMS;
 
-    /// A random source that repeats one byte value.
-    struct RepeatingRng(u8);
+    /// Octets of `b` in `ees401ep1`.
+    const EES401EP1_B_LEN: usize = EES401.b_len();
 
-    impl Csprng for RepeatingRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            out.fill(self.0);
-        }
-    }
-
-    /// A random source that records every byte it hands out.
-    struct RecordingRng {
-        inner: crate::CtrDrbgAes256,
-        log: Vec<u8>,
-    }
-
-    impl Csprng for RecordingRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            self.inner.fill_bytes(out);
-            self.log.extend_from_slice(out);
-        }
-    }
-
-    /// A random source that hands out one fixed byte string, over and over.
+    /// A random source stuck on one byte string: it fills every request with
+    /// that string from its start, repeated as often as the request needs.
     struct StuckRng(Vec<u8>);
 
     impl Csprng for StuckRng {
@@ -2981,19 +2965,58 @@ mod tests {
     /// random components `b` it drew: the first `b_len` octets of each entry
     /// are the attempt step p refused when there is more than one.
     fn ees401ep1_encryption_draws(count: usize) -> (NtruEes401Ep1PublicKey, Vec<Vec<u8>>) {
-        let mut rng = RecordingRng {
-            inner: crate::CtrDrbgAes256::new(&[0x11; 48]),
-            log: Vec::new(),
-        };
+        let mut rng = RecordingRng::new(crate::CtrDrbgAes256::new(&[0x11; 48]));
         let (pk, _) = NtruEes401Ep1::keygen(&mut rng);
         let draws = (0..count)
             .map(|i| {
-                rng.log.clear();
+                let before = rng.recorded().len();
                 NtruEes401Ep1::encrypt(&pk, &[i as u8; 16], &mut rng).expect("encrypt");
-                rng.log.clone()
+                rng.recorded()[before..].to_vec()
             })
             .collect();
         (pk, draws)
+    }
+
+    /// The seed of the fixed-seed refusal measurements (`refusals::attempts`
+    /// seeds its key-and-coin and message generators from it).
+    const FIXED_SEED: u8 = 0x11;
+
+    /// Step p's refusal probability for `ees443ep1` at `dm0 − 1`, `dm0` and
+    /// `dm0 + 1`, from the multinomial of the module documentation ("Step p
+    /// refusals").
+    const EES443EP1_REFUSAL_PROBABILITIES: [f64; 3] = [6.578e-4, 9.742e-4, 1.4267e-3];
+
+    /// Asserts that `refused` refusals in `attempts` attempts fit the table's
+    /// `dm0`, the middle of `probabilities`, better than `dm0 − 1` and
+    /// `dm0 + 1` by binomial log-likelihood, and lie within four standard
+    /// deviations of its expectation. Prints the z-score and the
+    /// log-likelihood ratios.
+    fn assert_refusals_fit_dm0(
+        label: &str,
+        refused: usize,
+        attempts: usize,
+        probabilities: [f64; 3],
+    ) {
+        let (refused, n) = (refused as f64, attempts as f64);
+        let log_likelihood = |p: f64| refused * p.ln() + (n - refused) * (1.0 - p).ln();
+        let [below, table, above] = probabilities.map(log_likelihood);
+        let expected = probabilities[1] * n;
+        let sigma = (expected * (1.0 - probabilities[1])).sqrt();
+        eprintln!(
+            "{label}: {refused} of {attempts} refused; z = {:+.2}; log-likelihood ratios \
+             dm0 against dm0 − 1: {:.1}, against dm0 + 1: {:.1}",
+            (refused - expected) / sigma,
+            table - below,
+            table - above
+        );
+        assert!(
+            table > below && table > above,
+            "{label}: a neighbouring dm0 fits better"
+        );
+        assert!(
+            (refused - expected).abs() <= 4.0 * sigma,
+            "{label}: {refused} refusals against {expected:.1} ± 4·{sigma:.1}"
+        );
     }
 
     /// Step p's refusal rate per set against the exact probabilities of the
@@ -3014,7 +3037,6 @@ mod tests {
             ntru_ees1087ep1, ntru_ees1087ep2, ntru_ees1171ep1, ntru_ees1499ep1, ntru_ees401ep1,
             ntru_ees443ep1, ntru_ees449ep1, ntru_ees541ep1, ntru_ees677ep1,
         };
-        const FIXED_SEED: u8 = 0x11;
         /// (set, attempts over trials, trials, exact refusal probability)
         type Row = (&'static str, fn(usize, u8) -> usize, usize, f64);
         let rows: [Row; 9] = [
@@ -3107,7 +3129,6 @@ mod tests {
     #[ignore = "a million ees443ep1 encryptions; run with `cargo test --release -- --ignored`"]
     fn step_p_refusal_rates_separate_dm0_from_its_neighbours() {
         use crate::public_key::{ntru_ees401ep1, ntru_ees443ep1, ntru_ees449ep1};
-        const FIXED_SEED: u8 = 0x11;
         // (set, attempts over trials, trials, exact probability at dm0 − 1, dm0, dm0 + 1)
         type Row = (&'static str, fn(usize, u8) -> usize, usize, [f64; 3]);
         let rows: [Row; 3] = [
@@ -3121,7 +3142,7 @@ mod tests {
                 "ees443ep1",
                 ntru_ees443ep1::encryption_attempts,
                 1_000_000,
-                [6.578e-4, 9.742e-4, 1.4267e-3],
+                EES443EP1_REFUSAL_PROBABILITIES,
             ),
             (
                 "ees449ep1",
@@ -3132,27 +3153,7 @@ mod tests {
         ];
         for (name, attempts_over, trials, probabilities) in rows {
             let attempts = attempts_over(trials, FIXED_SEED);
-            let refused = (attempts - trials) as f64;
-            let n = attempts as f64;
-            let log_likelihood = |p: f64| refused * p.ln() + (n - refused) * (1.0 - p).ln();
-            let [below, table, above] = probabilities.map(log_likelihood);
-            let expected = probabilities[1] * n;
-            let sigma = (expected * (1.0 - probabilities[1])).sqrt();
-            eprintln!(
-                "{name}: {refused} of {attempts} refused; z = {:+.2}; log-likelihood ratios \
-                 dm0 against dm0 − 1: {:.1}, against dm0 + 1: {:.1}",
-                (refused - expected) / sigma,
-                table - below,
-                table - above
-            );
-            assert!(
-                table > below && table > above,
-                "{name}: a neighbouring dm0 fits better"
-            );
-            assert!(
-                (refused - expected).abs() <= 4.0 * sigma,
-                "{name}: {refused} refusals against {expected:.1} ± 4·{sigma:.1}"
-            );
+            assert_refusals_fit_dm0(name, attempts - trials, attempts, probabilities);
         }
     }
 
@@ -3168,9 +3169,7 @@ mod tests {
     fn step_p_ees443ep1_refusal_rate_under_independent_seeds() {
         use crate::public_key::ntru_ees443ep1;
         const TRIALS: usize = 1_000_000;
-        // Exact refusal probability at dm0 − 1, dm0, dm0 + 1.
-        const PROBABILITIES: [f64; 3] = [6.578e-4, 9.742e-4, 1.4267e-3];
-        // Seeds other than the fixed 0x11 (and its message seed 0x22).
+        // Seeds other than `FIXED_SEED` and its message seed, 0x22.
         const SEEDS: [u8; 10] = [0x41, 0x52, 0x63, 0x74, 0x85, 0x96, 0xa7, 0xb8, 0xc9, 0xda];
         let attempts: Vec<usize> = std::thread::scope(|scope| {
             let handles: Vec<_> = SEEDS
@@ -3182,7 +3181,7 @@ mod tests {
                 .map(|handle| handle.join().expect("seed thread"))
                 .collect()
         });
-        let p = PROBABILITIES[1];
+        let p = EES443EP1_REFUSAL_PROBABILITIES[1];
         for (seed, &n) in SEEDS.iter().zip(&attempts) {
             let refused = (n - TRIALS) as f64;
             let expected = p * n as f64;
@@ -3191,26 +3190,12 @@ mod tests {
                 (refused - expected) / (expected * (1.0 - p)).sqrt()
             );
         }
-        let n = attempts.iter().sum::<usize>() as f64;
-        let refused = n - (TRIALS * SEEDS.len()) as f64;
-        let log_likelihood = |q: f64| refused * q.ln() + (n - refused) * (1.0 - q).ln();
-        let [below, table, above] = PROBABILITIES.map(log_likelihood);
-        let expected = p * n;
-        let sigma = (expected * (1.0 - p)).sqrt();
-        eprintln!(
-            "ees443ep1 pooled: {refused} of {n} refused; z = {:+.2}; log-likelihood ratios \
-             dm0 against dm0 − 1: {:.1}, against dm0 + 1: {:.1}",
-            (refused - expected) / sigma,
-            table - below,
-            table - above
-        );
-        assert!(
-            table > below && table > above,
-            "a neighbouring dm0 fits better"
-        );
-        assert!(
-            (refused - expected).abs() <= 4.0 * sigma,
-            "{refused} refusals against {expected:.1} ± 4·{sigma:.1}"
+        let pooled: usize = attempts.iter().sum();
+        assert_refusals_fit_dm0(
+            "ees443ep1 pooled",
+            pooled - TRIALS * SEEDS.len(),
+            pooled,
+            EES443EP1_REFUSAL_PROBABILITIES,
         );
     }
 
@@ -3247,39 +3232,27 @@ mod tests {
         }
     }
 
-    /// A random source that hands out a fixed sequence of 32-bit draws.
-    struct ScriptedRng {
-        draws: Vec<u32>,
-        next: usize,
-    }
-
-    impl Csprng for ScriptedRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            assert_eq!(out.len(), 4, "scripted draws are 32-bit");
-            let v = *self.draws.get(self.next).expect("script exhausted");
-            self.next += 1;
-            out.copy_from_slice(&v.to_le_bytes());
-        }
-    }
-
-    /// The 32-bit draws that make `random_ternary` over `n` output the
-    /// distinct degrees `targets` in order. Step `i` of its partial
-    /// Fisher–Yates swaps entry `i` with entry `i + u`, `u` being the draw
-    /// reduced modulo `n − i`; the target's current position `pos ≥ i` is
-    /// found and the draw `pos − i`, below the modulus and the rejection
-    /// threshold, swaps it into place.
-    fn draws_for(n: usize, targets: &[u16]) -> Vec<u32> {
+    /// The random octets, one little-endian 32-bit draw per degree, that make
+    /// `random_ternary` over `n` output `target`'s `+1` degrees and then its
+    /// `−1` degrees, in order. Step `i` of its partial Fisher–Yates swaps
+    /// entry `i` with entry `i + u`, `u` being the draw reduced modulo
+    /// `n − i`; the target's current position `pos ≥ i` is found and the draw
+    /// `pos − i`, below the modulus and the rejection threshold, swaps it
+    /// into place.
+    fn draws_for(n: usize, target: &TernaryPoly) -> Vec<u8> {
         let mut order: Vec<u16> = (0..n as u16).collect();
-        targets
+        target
+            .ones
             .iter()
+            .chain(&target.neg_ones)
             .enumerate()
-            .map(|(i, &t)| {
+            .flat_map(|(i, &t)| {
                 let pos = i + order[i..]
                     .iter()
                     .position(|&x| x == t)
                     .expect("distinct target");
                 order.swap(i, pos);
-                (pos - i) as u32
+                ((pos - i) as u32).to_le_bytes()
             })
             .collect()
     }
@@ -3305,8 +3278,8 @@ mod tests {
             if da < dm {
                 break;
             }
-            for k in 0..=dm {
-                r[da - dm + k] ^= m[k];
+            for (dst, &src) in r[da - dm..=da].iter_mut().zip(&m[..=dm]) {
+                *dst ^= src;
             }
         }
         r
@@ -3330,8 +3303,8 @@ mod tests {
         let mut u = vec![0u8; 401];
         u[200..].copy_from_slice(&m);
         let rem = gf2_rem(&u, &p1);
-        for ((c, r), one) in u.iter_mut().zip(rem).zip(std::iter::repeat(1u8)) {
-            *c ^= r ^ one;
+        for (c, r) in u.iter_mut().zip(rem) {
+            *c ^= r ^ 1;
         }
         assert_eq!(gf2_rem(&u, &p1), vec![0u8; 401], "a multiple of P1");
         u
@@ -3374,15 +3347,19 @@ mod tests {
         p
     }
 
+    /// `f = 1 + 3F` mod `q` for `N = 401` (EESS #1 v3.1 §10.2.1 step d).
+    fn one_plus_3f_401(big_f: &TernaryPoly) -> Poly<401> {
+        let mut f = dense_401(big_f);
+        poly_scale(&mut f, 3, EES401.q_mask());
+        f.coeffs[0] = f.coeffs[0].wrapping_add(1) & EES401.q_mask();
+        f
+    }
+
     #[test]
     fn scripted_draws_drive_random_ternary_to_a_chosen_polynomial() {
         let target = non_invertible_f_401();
-        let mut script = target.ones.clone();
-        script.extend_from_slice(&target.neg_ones);
-        let mut rng = ScriptedRng {
-            draws: draws_for(401, &script),
-            next: 0,
-        };
+        let script = draws_for(401, &target);
+        let mut rng = ReplayRng::new(&script);
         let drawn = random_ternary(&mut rng, 401, 113, 113);
         let sorted = |v: &[u16]| {
             let mut v = v.to_vec();
@@ -3395,7 +3372,7 @@ mod tests {
             sorted(&target.neg_ones),
             "−1 degrees"
         );
-        assert_eq!(rng.next, rng.draws.len(), "every draw was used");
+        assert!(rng.is_exhausted(), "every draw was used");
     }
 
     #[test]
@@ -3407,19 +3384,14 @@ mod tests {
             vec![0u8; 401],
             "P1 divides Φ_401"
         );
-        let big_f = non_invertible_f_401();
-        let mut f = dense_401(&big_f);
-        poly_scale(&mut f, 3, EES401.q_mask());
-        f.coeffs[0] = f.coeffs[0].wrapping_add(1) & EES401.q_mask();
+        let f = one_plus_3f_401(&non_invertible_f_401());
         let mut inverse = Poly::<401>::zero();
         assert!(!poly_inverse_mod_q_cyclic(&f, &EES401, &mut inverse));
         assert!(inverse.coeffs.iter().all(|&c| c == 0));
         assert!(!invertible_mod_q(&dense_401(&non_invertible_g_401())));
         // The ordinary case, for contrast.
         let good = random_ternary(&mut crate::CtrDrbgAes256::new(&[0x5au8; 48]), 401, 113, 113);
-        let mut f = dense_401(&good);
-        poly_scale(&mut f, 3, EES401.q_mask());
-        f.coeffs[0] = f.coeffs[0].wrapping_add(1) & EES401.q_mask();
+        let f = one_plus_3f_401(&good);
         assert!(poly_inverse_mod_q_cyclic(&f, &EES401, &mut inverse));
     }
 
@@ -3428,15 +3400,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "consecutive candidates for F")]
     fn key_generation_panics_after_eight_non_invertible_f() {
-        let target = non_invertible_f_401();
-        let mut script = target.ones.clone();
-        script.extend_from_slice(&target.neg_ones);
-        let per_candidate = draws_for(401, &script);
-        let mut rng = ScriptedRng {
-            draws: per_candidate.repeat(KEYGEN_DRAW_LIMIT),
-            next: 0,
-        };
-        let _ = keygen::<401, _>(&EES401, &mut rng);
+        let script = draws_for(401, &non_invertible_f_401()).repeat(KEYGEN_DRAW_LIMIT);
+        let _ = keygen::<401, _>(&EES401, &mut ReplayRng::new(&script));
     }
 
     /// An invertible `F` followed by eight scripted draws of the same
@@ -3445,19 +3410,13 @@ mod tests {
     #[should_panic(expected = "consecutive candidates for g")]
     fn key_generation_panics_after_eight_non_invertible_g() {
         let good = random_ternary(&mut crate::CtrDrbgAes256::new(&[0x5au8; 48]), 401, 113, 113);
-        let mut f = dense_401(&good);
-        poly_scale(&mut f, 3, EES401.q_mask());
-        f.coeffs[0] = f.coeffs[0].wrapping_add(1) & EES401.q_mask();
-        assert!(invertible_mod_q(&f), "the scripted F must pass");
-        let mut script = good.ones.clone();
-        script.extend_from_slice(&good.neg_ones);
-        let mut draws = draws_for(401, &script);
-        let g = non_invertible_g_401();
-        let mut g_script = g.ones.clone();
-        g_script.extend_from_slice(&g.neg_ones);
-        draws.extend(draws_for(401, &g_script).repeat(KEYGEN_DRAW_LIMIT));
-        let mut rng = ScriptedRng { draws, next: 0 };
-        let _ = keygen::<401, _>(&EES401, &mut rng);
+        assert!(
+            invertible_mod_q(&one_plus_3f_401(&good)),
+            "the scripted F must pass"
+        );
+        let mut script = draws_for(401, &good);
+        script.extend(draws_for(401, &non_invertible_g_401()).repeat(KEYGEN_DRAW_LIMIT));
+        let _ = keygen::<401, _>(&EES401, &mut ReplayRng::new(&script));
     }
 
     /// An encryption whose first `b` step p refused, rerun under a source
@@ -3483,7 +3442,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "the random source is broken")]
     fn key_generation_under_a_source_of_all_ones_panics() {
-        let _ = NtruEes401Ep1::keygen(&mut RepeatingRng(0xff));
+        let _ = NtruEes401Ep1::keygen(&mut StuckRng(vec![0xff]));
     }
 
     #[test]
@@ -3583,9 +3542,9 @@ mod tests {
 
     /// The dense sets' `minCallsMask` and `minCallsR` are the precomputation
     /// rule's values, and `ees443ep1` keeps EESS #1 v3.1 Table 5's (5, 8)
-    /// with overrun probabilities far below the rule's bound. The chain gives
-    /// 2^−14.7 for `ees449ep1` at 31 blocks, the figure this module published
-    /// before the rule.
+    /// with overrun probabilities far below the rule's bound. The chain is
+    /// also compared above the bound: 2^−14.7 for IGF-2 of `ees449ep1` at 31
+    /// blocks, five fewer than the rule gives that set.
     #[test]
     fn precomputation_counts_follow_the_rule() {
         use crate::public_key::{
@@ -3618,8 +3577,9 @@ mod tests {
         // EESS #1 v3.1 Table 5: minCallsMask = 5, minCallsR = 8 for ees443ep1.
         const TABLE_5_MIN_CALLS_MASK: usize = 5;
         const TABLE_5_MIN_CALLS_R: usize = 8;
-        // The block count `ees449ep1` used before the rule.
-        const EES449_BLOCKS_BEFORE_RULE: usize = 31;
+        // A block count below the rule's 36 for `ees449ep1`, where the IGF-2
+        // overrun probability is large.
+        const EES449_BLOCKS_BELOW_RULE: usize = 31;
         let table5 = ntru_ees443ep1::TEST_PARAMS;
         assert_eq!(
             (table5.min_calls_mask, table5.min_calls_r),
@@ -3627,12 +3587,12 @@ mod tests {
         );
         // Overrun probabilities (log2) as the separate Python evaluation of the
         // same model gives them: Table 5's counts are far below the bound, and
-        // the earlier `ees449ep1` count far above it.
+        // the short `ees449ep1` count far above it.
         let cases = [
             (mask_overrun(&table5, TABLE_5_MIN_CALLS_MASK), -161.2),
             (index_overrun(&table5, TABLE_5_MIN_CALLS_R), -358.3),
             (
-                index_overrun(&ntru_ees449ep1::TEST_PARAMS, EES449_BLOCKS_BEFORE_RULE),
+                index_overrun(&ntru_ees449ep1::TEST_PARAMS, EES449_BLOCKS_BELOW_RULE),
                 -14.7,
             ),
         ];
@@ -3656,8 +3616,7 @@ mod tests {
                 assert_eq!(stream.next_octet(), one.next_octet(), "min_calls {k}");
             }
         }
-        use crate::public_key::ntru_ees401ep1;
-        let rule = ntru_ees401ep1::TEST_PARAMS;
+        let rule = EES401;
         let mut minimal = rule;
         minimal.min_calls_r = 1;
         minimal.min_calls_mask = 1;
@@ -3691,20 +3650,7 @@ mod tests {
 
     #[test]
     fn igf2_reads_candidates_most_significant_bit_first() {
-        let params = EesParams {
-            n: 401,
-            logq: 11,
-            trapdoor: TrapdoorKind::Dense { df: 113 },
-            dg: 133,
-            dm0: 113,
-            db_bits: 112,
-            c_bits: 11,
-            min_calls_r: 2,
-            min_calls_mask: 1,
-            pklen_bits: 112,
-            oid: [0, 2, 4],
-            hash: HashKind::Sha1,
-        };
+        let params = EES401;
         let seed = b"seed";
         let mut stream = HashStream::new(params.hash, seed, 2);
         let octets: Vec<u8> = (0..40).map(|_| stream.next_octet()).collect();
@@ -3778,6 +3724,10 @@ mod tests {
         bad[2] = 2;
         bad[3] = 2;
         assert_eq!(trits_to_octets(&bad, &mut back), 0);
+        // (−1, −1) sets the failure flag and writes 111 (§10.2.3 step h).
+        let mut bits = [0u8; 1];
+        assert_eq!(trits_to_octets(&[2, 2], &mut bits), 0);
+        assert_eq!(bits[0], 0b1110_0000);
     }
 
     #[test]
@@ -3803,24 +3753,7 @@ mod tests {
 
     #[test]
     fn index_generator_ternary_takes_plus_then_minus() {
-        let params = EesParams {
-            n: 443,
-            logq: 11,
-            trapdoor: TrapdoorKind::ProductForm {
-                df1: 9,
-                df2: 8,
-                df3: 5,
-            },
-            dg: 148,
-            dm0: 115,
-            db_bits: 256,
-            c_bits: 9,
-            min_calls_r: 8,
-            min_calls_mask: 5,
-            pklen_bits: 128,
-            oid: [0, 3, 17],
-            hash: HashKind::Sha256,
-        };
+        let params = crate::public_key::ntru_ees443ep1::TEST_PARAMS;
         let mut raw = IndexGenerator::new(b"x", &params);
         let mut distinct = Vec::new();
         while distinct.len() < 18 {
@@ -3830,28 +3763,9 @@ mod tests {
             }
         }
         let t = IndexGenerator::new(b"x", &params).ternary(9, 9);
-        // (−1, −1) sets the failure flag and writes 111 (§10.2.3 step h).
-        let mut bits = [0u8; 1];
-        assert_eq!(trits_to_octets(&[2, 2], &mut bits), 0);
-        assert_eq!(bits[0], 0b1110_0000);
         assert_eq!(t.ones, distinct[..9]);
         assert_eq!(t.neg_ones, distinct[9..]);
     }
-
-    const EES401: EesParams = EesParams {
-        n: 401,
-        logq: 11,
-        trapdoor: TrapdoorKind::Dense { df: 113 },
-        dg: 133,
-        dm0: 113,
-        db_bits: 112,
-        c_bits: 11,
-        min_calls_r: 32,
-        min_calls_mask: 9,
-        pklen_bits: 112,
-        oid: [0x00, 0x02, 0x04],
-        hash: HashKind::Sha1,
-    };
 
     /// Build a ciphertext the way `encrypt` does, but from an explicit padded
     /// block, explicit `sData` inputs and an adjustable representative.
@@ -3901,9 +3815,9 @@ mod tests {
 
     /// The first ciphertext, over salts `[s; bLen]`, whose representative
     /// meets `dm0`.
-    fn with_weight(make: impl Fn([u8; 14]) -> (Vec<u8>, u32)) -> Vec<u8> {
+    fn with_weight(make: impl Fn([u8; EES401EP1_B_LEN]) -> (Vec<u8>, u32)) -> Vec<u8> {
         (0..=255u8)
-            .map(|s| make([s; 14]))
+            .map(|s| make([s; EES401EP1_B_LEN]))
             .find(|(_, weight)| *weight == 1)
             .map(|(ct, _)| ct)
             .expect("some salt meets dm0")
@@ -3920,7 +3834,7 @@ mod tests {
         // The message starts with 0xff, so trit pair 40 (bits 120–122, the
         // first three bits of the message) is (−1, 1).
         let msg = [0xffu8, 0x12, 0x34, 0x56, 0x78];
-        let honest = |b: [u8; 14]| {
+        let honest = |b: [u8; EES401EP1_B_LEN]| {
             let block = padded_block(&params, &b, msg.len() as u8, &msg);
             craft(&params, &packed_h, &block, &msg, &b, |_| {})
         };

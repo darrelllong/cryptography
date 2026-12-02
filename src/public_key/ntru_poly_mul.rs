@@ -193,6 +193,7 @@ pub(crate) fn poly_mul_cyclic(r: &mut [u16], a: &[u16], b: &[u16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::Xorshift64Star;
 
     /// The cyclic convolution straight from its definition: coefficient k of
     /// a·b modulo x^N − 1 collects every product a_i·b_j with
@@ -208,16 +209,14 @@ mod tests {
             .collect()
     }
 
-    fn check(n: usize, seed: u32) {
-        // Linear-feedback PRNG so the test is deterministic without pulling
-        // in the crate's CSPRNG.
-        let mut s: u32 = seed.wrapping_add(0x9E3779B9);
-        let mut next = || {
-            s = s.wrapping_mul(1664525).wrapping_add(1013904223);
-            (s >> 16) as u16
-        };
-        let a: Vec<u16> = (0..n).map(|_| next()).collect();
-        let b: Vec<u16> = (0..n).map(|_| next()).collect();
+    /// `poly_mul_cyclic` against the definition for two operands of length
+    /// `n`, drawn from the test generator seeded with `n`.
+    fn check(n: usize) {
+        let mut rng = Xorshift64Star::new(n as u64);
+        let mut operand =
+            || -> Vec<u16> { (0..n).map(|_| (rng.next_u64() >> 48) as u16).collect() };
+        let a = operand();
+        let b = operand();
         let mut got = vec![0u16; n];
         poly_mul_cyclic(&mut got, &a, &b);
         assert_eq!(
@@ -235,7 +234,7 @@ mod tests {
             2, 7, 32, 47, 48, 49, 64, 96, 97, 100, 401, 443, 449, 509, 541, 677, 701, 821, 1087,
             1171, 1499,
         ] {
-            check(n, n as u32);
+            check(n);
         }
     }
 
