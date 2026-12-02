@@ -491,6 +491,27 @@ fn decap(enc: &[u8], recipient: &X25519PrivateKey) -> Option<Vec<u8>> {
     shared
 }
 
+/// `dh = DH(sk1, pk1) ‖ DH(sk2, pk2)`, the concatenation `AuthEncap` and
+/// `AuthDecap` extract from (§4.1). Each agreement is wiped once copied, and
+/// what was copied is wiped when the second agreement fails, as it does on a
+/// low-order public key.
+fn concatenated_agreements(
+    first: (&X25519PrivateKey, &X25519PublicKey),
+    second: (&X25519PrivateKey, &X25519PublicKey),
+) -> Option<Vec<u8>> {
+    let mut dh = Vec::with_capacity(2 * X25519_LEN);
+    let mut first_dh = first.0.agree(first.1)?;
+    dh.extend_from_slice(&first_dh);
+    zeroize_slice(first_dh.as_mut_slice());
+    let Some(mut second_dh) = second.0.agree(second.1) else {
+        zeroize_slice(dh.as_mut_slice());
+        return None;
+    };
+    dh.extend_from_slice(&second_dh);
+    zeroize_slice(second_dh.as_mut_slice());
+    Some(dh)
+}
+
 /// `AuthEncap(pkR, skS)` (§4.1): the ephemeral agreement followed by the
 /// sender's own, with both public keys bound into the context.
 fn auth_encap_with_ephemeral(
@@ -499,13 +520,7 @@ fn auth_encap_with_ephemeral(
     ephemeral: &X25519PrivateKey,
     ephemeral_public: &X25519PublicKey,
 ) -> Option<(Vec<u8>, [u8; X25519_LEN])> {
-    let mut dh = Vec::with_capacity(2 * X25519_LEN);
-    let mut ephemeral_dh = ephemeral.agree(recipient)?;
-    let mut sender_dh = sender.agree(recipient)?;
-    dh.extend_from_slice(&ephemeral_dh);
-    dh.extend_from_slice(&sender_dh);
-    zeroize_slice(ephemeral_dh.as_mut_slice());
-    zeroize_slice(sender_dh.as_mut_slice());
+    let mut dh = concatenated_agreements((ephemeral, recipient), (sender, recipient))?;
 
     let enc = ephemeral_public.to_raw_bytes();
     let mut kem_context = Vec::with_capacity(3 * X25519_LEN);
@@ -524,13 +539,7 @@ fn auth_decap(
     sender: &X25519PublicKey,
 ) -> Option<Vec<u8>> {
     let peer = X25519PublicKey::from_raw_bytes(enc.try_into().ok()?);
-    let mut dh = Vec::with_capacity(2 * X25519_LEN);
-    let mut ephemeral_dh = recipient.agree(&peer)?;
-    let mut sender_dh = recipient.agree(sender)?;
-    dh.extend_from_slice(&ephemeral_dh);
-    dh.extend_from_slice(&sender_dh);
-    zeroize_slice(ephemeral_dh.as_mut_slice());
-    zeroize_slice(sender_dh.as_mut_slice());
+    let mut dh = concatenated_agreements((recipient, &peer), (recipient, sender))?;
 
     let mut kem_context = Vec::with_capacity(3 * X25519_LEN);
     kem_context.extend_from_slice(enc);
