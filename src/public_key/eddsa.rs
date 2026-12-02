@@ -47,6 +47,7 @@ use core::fmt;
 use crate::hash::Digest;
 use crate::public_key::ec_edwards::{EdwardsMulTable, EdwardsPoint, TwistedEdwardsCurve};
 use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::primes::MAX_NONCE_DRAWS;
 use crate::Csprng;
 use rump::BigUint;
 
@@ -264,18 +265,22 @@ impl EdDsaPrivateKey {
     }
 
     /// Sign using a fresh random nonce.
+    ///
+    /// A nonce is refused only when `k·G` is the neutral element, which no
+    /// `k` in `[1, n)` gives on a curve whose base point has order `n`. On a
+    /// curve built with a base point of another order every nonce may be
+    /// refused, so at most [`MAX_NONCE_DRAWS`] are tried and the result is
+    /// then `None`.
     #[must_use]
     pub fn sign_message<H: Digest, R: Csprng>(
         &self,
         message: &[u8],
         rng: &mut R,
     ) -> Option<EdDsaSignature> {
-        loop {
+        (0..MAX_NONCE_DRAWS).find_map(|_| {
             let nonce = self.curve.random_scalar(rng);
-            if let Some(signature) = self.sign_message_with_nonce::<H>(message, &nonce) {
-                return Some(signature);
-            }
-        }
+            self.sign_message_with_nonce::<H>(message, &nonce)
+        })
     }
 
     /// Sign and serialize in one step.
@@ -406,12 +411,10 @@ impl EdDsa {
 }
 
 /// `true` if `r` can be the nonce point of a signature: a canonical point of
-/// the curve other than the neutral element `(0, 1)`, whether flagged as
-/// neutral or spelled out as coordinates. Its order is left to the
+/// the curve other than the neutral element. Its order is left to the
 /// verification equation (see the module documentation).
 fn is_usable_nonce_point(curve: &TwistedEdwardsCurve, r: &EdwardsPoint) -> bool {
-    let spelled_neutral = r.x.is_zero() && r.y.is_one();
-    !r.is_neutral() && !spelled_neutral && curve.is_canonical_point(r)
+    !r.is_neutral() && curve.is_canonical_point(r)
 }
 
 /// Compute the EdDSA-style challenge scalar `e = H(encode(R) || encode(A) || M) mod n`.
@@ -607,6 +610,20 @@ mod tests {
                 "XML decode accepted field {index} + p"
             );
         }
+    }
+
+    /// The neutral element spelled as the coordinates `(0, 1)` is no public
+    /// key. Under `A = (0, 1)`, `S·G = R + e·A` reduces to `S·G = R`, which
+    /// `(S·G, S)` satisfies for every message and any `S`.
+    #[test]
+    fn public_key_import_refuses_the_neutral_element_spelled_as_coordinates() {
+        let curve = ed25519();
+        let (public, _) = EdDsa::generate(curve.clone(), &mut rng());
+        let mut fields = public.serial_fields();
+        fields[6] = BigUint::zero();
+        fields[7] = BigUint::one();
+        assert!(EdDsaPublicKey::from_key_blob(&public_blob(&fields)).is_none());
+        assert!(EdDsaPublicKey::from_xml(&public_xml(&fields)).is_none());
     }
 
     #[test]

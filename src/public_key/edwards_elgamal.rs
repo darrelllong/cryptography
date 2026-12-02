@@ -619,6 +619,28 @@ mod tests {
         xml_wrap("EdwardsElGamalCiphertext", &pairs)
     }
 
+    /// The neutral element spelled as the coordinates `(0, 1)` is neither a
+    /// public key (`C2 = M + k·Q` would be `M`) nor a ciphertext component.
+    #[test]
+    fn imports_refuse_the_neutral_element_spelled_as_coordinates() {
+        let curve = ed25519();
+        let (public, _) = EdwardsElGamal::generate(curve.clone(), &mut rng(0x67));
+        let mut fields = public.serial_fields();
+        fields[6] = BigUint::zero();
+        fields[7] = BigUint::one();
+        assert!(EdwardsElGamalPublicKey::from_key_blob(&blob_of(&fields)).is_none());
+        assert!(EdwardsElGamalPublicKey::from_xml(&public_xml(&fields)).is_none());
+
+        let ct = public.encrypt_int(5, &mut rng(0x68));
+        for neutral_at in [0, 2] {
+            let mut coords = ciphertext_coordinates(&ct, &curve.p, None);
+            coords[neutral_at] = BigUint::zero();
+            coords[neutral_at + 1] = BigUint::one();
+            assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &blob_of(&coords)).is_none());
+            assert!(EdwardsElGamalCiphertext::from_xml(&curve, &ciphertext_xml(&coords)).is_none());
+        }
+    }
+
     #[test]
     fn public_blob_rejects_non_canonical_coordinates() {
         let (public, _) = EdwardsElGamal::generate(ed25519(), &mut rng(0x61));

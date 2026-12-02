@@ -281,6 +281,19 @@ mod tests {
         xml_wrap("EdwardsDhPublicKey", &pairs)
     }
 
+    /// The neutral element spelled as the coordinates `(0, 1)` is no public
+    /// key: agreement with it would return the neutral element's encoding
+    /// whatever the private scalar.
+    #[test]
+    fn public_key_import_refuses_the_neutral_element_spelled_as_coordinates() {
+        let (public, _) = EdwardsDh::generate(ed25519(), &mut rng(0x77));
+        let mut fields = public.serial_fields();
+        fields[6] = BigUint::zero();
+        fields[7] = BigUint::one();
+        assert!(EdwardsDhPublicKey::from_key_blob(&public_blob(&fields)).is_none());
+        assert!(EdwardsDhPublicKey::from_xml(&public_xml(&fields)).is_none());
+    }
+
     #[test]
     fn public_blob_rejects_non_canonical_coordinates() {
         let (public, _) = EdwardsDh::generate(ed25519(), &mut rng(0x55));

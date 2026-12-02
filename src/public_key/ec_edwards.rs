@@ -249,23 +249,22 @@ impl EdwardsPoint {
         }
     }
 
-    /// A finite affine point `(x, y)`.
+    /// The affine point `(x, y)`. The coordinates `(0, 1)` are the neutral
+    /// element's, and give [`Self::neutral`].
     ///
     /// The caller is responsible for ensuring that `(x, y)` actually lies on
     /// the curve; use [`TwistedEdwardsCurve::is_on_curve`] to verify.
     #[must_use]
     pub fn new(x: BigUint, y: BigUint) -> Self {
-        Self {
-            x,
-            y,
-            neutral: false,
-        }
+        let neutral = x.is_zero() && y.is_one();
+        Self { x, y, neutral }
     }
 
-    /// Return `true` if this is the neutral element.
+    /// Return `true` if this is the neutral element: by its flag, or by the
+    /// coordinates `(0, 1)` in a value assembled field by field.
     #[must_use]
     pub fn is_neutral(&self) -> bool {
-        self.neutral
+        self.neutral || (self.x.is_zero() && self.y.is_one())
     }
 }
 
