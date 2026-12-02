@@ -248,8 +248,19 @@ impl Drop for Poly1305 {
 #[cfg(test)]
 mod tests {
     use super::{poly1305_mac, Poly1305, TagState};
-    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
+    use crate::test_utils::{
+        decode_hex_array, nonzero_bytes_before_and_after_drop, Xorshift64Star,
+    };
     use rump::BigUint;
+
+    /// p = 2^130 − 5 (RFC 8439 §2.5): seventeen big-endian bytes, 0x03, then
+    /// fifteen of 0xff, then 0xfb.
+    fn p() -> BigUint {
+        let mut p_bytes = [0xffu8; 17];
+        p_bytes[0] = 0x03;
+        p_bytes[16] = 0xfb;
+        BigUint::from_be_bytes(&p_bytes)
+    }
 
     /// The multiplier `r` and the accumulator are wiped when a computation in
     /// progress is dropped, mid-message included.
@@ -271,14 +282,12 @@ mod tests {
 
     #[test]
     fn rfc8439_poly1305_vector() {
-        let key = <[u8; 32]>::try_from(decode_hex(
+        let key = decode_hex_array::<32>(
             "85d6be7857556d337f4452fe42d506a8\
              0103808afb0db2fd4abff6af4149f51b",
-        ))
-        .expect("key");
+        );
         let msg = b"Cryptographic Forum Research Group";
-        let expected =
-            <[u8; 16]>::try_from(decode_hex("a8061dc1305136c6c22b8baf0c0127a9")).expect("tag");
+        let expected = decode_hex_array::<16>("a8061dc1305136c6c22b8baf0c0127a9");
         assert_eq!(poly1305_mac(msg, &key), expected);
     }
 
@@ -313,10 +322,7 @@ mod tests {
         }
         let r = from_le(&r_bytes);
         let s = from_le(&key[16..]);
-        let mut p_bytes = [0xffu8; 17];
-        p_bytes[0] = 0x03;
-        p_bytes[16] = 0xfb;
-        let p = BigUint::from_be_bytes(&p_bytes);
+        let p = p();
 
         let mut acc = BigUint::zero();
         for chunk in msg.chunks(16) {
@@ -332,18 +338,12 @@ mod tests {
 
     #[test]
     fn matches_rfc8439_pseudocode() {
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next_byte = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed.to_le_bytes()[3]
-        };
+        let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         for case in 0..240usize {
             let mut key = [0u8; 32];
-            key.iter_mut().for_each(|b| *b = next_byte());
+            rng.fill(&mut key);
             let mut msg = vec![0u8; case % 83];
-            msg.iter_mut().for_each(|b| *b = next_byte());
+            rng.fill(&mut msg);
             // Every third case pushes the carry bounds: the largest clamped
             // r, all-ones blocks, and an s whose addition wraps 2^128.
             if case % 3 == 0 {
@@ -372,10 +372,7 @@ mod tests {
         let word = |value: u64| BigUint::from_be_bytes(&value.to_be_bytes());
         let two64 = word(1u64 << 63).add(&word(1u64 << 63));
         let two128 = two64.mul(&two64);
-        let mut p_bytes = [0xffu8; 17];
-        p_bytes[0] = 0x03;
-        p_bytes[16] = 0xfb;
-        let p = BigUint::from_be_bytes(&p_bytes);
+        let p = p();
         let r = BigUint::from_be_bytes(&super::R_CLAMP.to_be_bytes());
         let max_word = word(u64::MAX);
         let start = max_word

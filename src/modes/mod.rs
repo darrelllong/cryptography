@@ -1732,221 +1732,169 @@ mod tests {
     use crate::test_utils::{decode_hex, decode_hex_array};
     use crate::{Aes128, Aes192, Aes256};
 
+    /// SP 800-38A Appendix F: the keys, the IV, the initial counter block and
+    /// the four-block plaintext its examples share, and the eighteen one-byte
+    /// segments of that plaintext the CFB8 examples print.
+    const SP800_38A_AES128_KEY: &str = "2b7e151628aed2a6abf7158809cf4f3c";
+    const SP800_38A_AES192_KEY: &str = "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b";
+    const SP800_38A_AES256_KEY: &str =
+        "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4";
+    const SP800_38A_IV: &str = "000102030405060708090a0b0c0d0e0f";
+    const SP800_38A_COUNTER: &str = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+    const SP800_38A_PLAINTEXT: &str = "6bc1bee22e409f96e93d7e117393172a\
+                                       ae2d8a571e03ac9c9eb76fac45af8e51\
+                                       30c81c46a35ce411e5fbc1191a0a52ef\
+                                       f69f2445df4f9b17ad2b417be66c3710";
+    const SP800_38A_CFB8_PLAINTEXT: &str = "6bc1bee22e409f96e93d7e117393172aae2d";
+
+    /// One Appendix F example: `encrypt` turns `plaintext` into `ciphertext`
+    /// in place, and `decrypt` turns it back.
+    fn check_sp800_38a_example(
+        plaintext: &str,
+        ciphertext: &str,
+        encrypt: impl Fn(&mut [u8]),
+        decrypt: impl Fn(&mut [u8]),
+    ) {
+        let plaintext = decode_hex(plaintext);
+        let mut data = plaintext.clone();
+        encrypt(&mut data);
+        assert_eq!(data, decode_hex(ciphertext));
+        decrypt(&mut data);
+        assert_eq!(data, plaintext);
+    }
+
+    /// NIST SP 800-38A, F.1.1 ECB-AES128.Encrypt and F.1.2 ECB-AES128.Decrypt.
     #[test]
     fn ecb_aes128_sp800_38a() {
-        // NIST SP 800-38A, F.1.1 ECB-AES128.Encrypt and F.1.2 ECB-AES128.Decrypt.
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("3ad77bb40d7a3660a89ecaf32466ef97"),
-            decode_hex_array::<16>("f5d3d58503b9699de785895a96fdbaaf"),
-            decode_hex_array::<16>("43b1cd7f598ece23881b00e3ed030688"),
-            decode_hex_array::<16>("7b0c785e27e8ad3f8223207104725dd4"),
-        ]
-        .concat();
-
-        Ecb::new(Aes128::new(&key)).encrypt_nopad(&mut data);
-        assert_eq!(data, expected);
-        Ecb::new(Aes128::new(&key)).decrypt_nopad(&mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let mode = Ecb::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "3ad77bb40d7a3660a89ecaf32466ef97\
+             f5d3d58503b9699de785895a96fdbaaf\
+             43b1cd7f598ece23881b00e3ed030688\
+             7b0c785e27e8ad3f8223207104725dd4",
+            |data| mode.encrypt_nopad(data),
+            |data| mode.decrypt_nopad(data),
         );
     }
 
+    /// NIST SP 800-38A, F.1.3 ECB-AES192.Encrypt and F.1.4 ECB-AES192.Decrypt.
+    #[test]
+    fn ecb_aes192_sp800_38a() {
+        let mode = Ecb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "bd334f1d6e45f25ff712a214571fa5cc\
+             974104846d0ad3ad7734ecb3ecee4eef\
+             ef7afd2270e2e60adce0ba2face6444e\
+             9a4b41ba738d6c72fb16691603c18e0e",
+            |data| mode.encrypt_nopad(data),
+            |data| mode.decrypt_nopad(data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.1.5 ECB-AES256.Encrypt and F.1.6 ECB-AES256.Decrypt.
     #[test]
     fn ecb_aes256_sp800_38a() {
-        // NIST SP 800-38A, F.1.5 ECB-AES256.Encrypt and F.1.6 ECB-AES256.Decrypt.
-        let key = decode_hex_array::<32>(
-            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
-        );
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("f3eed1bdb5d2a03c064b5a7e3db181f8"),
-            decode_hex_array::<16>("591ccb10d410ed26dc5ba74a31362870"),
-            decode_hex_array::<16>("b6ed21b99ca6f4f9f153e7b1beafed1d"),
-            decode_hex_array::<16>("23304b7a39f9f3ff067d8d8f9e24ecc7"),
-        ]
-        .concat();
-
-        Ecb::new(Aes256::new(&key)).encrypt_nopad(&mut data);
-        assert_eq!(data, expected);
-        Ecb::new(Aes256::new(&key)).decrypt_nopad(&mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let mode = Ecb::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "f3eed1bdb5d2a03c064b5a7e3db181f8\
+             591ccb10d410ed26dc5ba74a31362870\
+             b6ed21b99ca6f4f9f153e7b1beafed1d\
+             23304b7a39f9f3ff067d8d8f9e24ecc7",
+            |data| mode.encrypt_nopad(data),
+            |data| mode.decrypt_nopad(data),
         );
     }
 
+    /// NIST SP 800-38A, F.2.1 CBC-AES128.Encrypt and F.2.2 CBC-AES128.Decrypt.
     #[test]
     fn cbc_aes128_sp800_38a() {
-        // NIST SP 800-38A, F.2.1 CBC-AES128.Encrypt and F.2.2 CBC-AES128.Decrypt.
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("7649abac8119b246cee98e9b12e9197d"),
-            decode_hex_array::<16>("5086cb9b507219ee95db113a917678b2"),
-            decode_hex_array::<16>("73bed6b8e3c1743b7116e69e22229516"),
-            decode_hex_array::<16>("3ff1caa1681fac09120eca307586e1a7"),
-        ]
-        .concat();
-
-        let mode = Cbc::new(Aes128::new(&key));
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cbc::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "7649abac8119b246cee98e9b12e9197d\
+             5086cb9b507219ee95db113a917678b2\
+             73bed6b8e3c1743b7116e69e22229516\
+             3ff1caa1681fac09120eca307586e1a7",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
         );
     }
 
+    /// NIST SP 800-38A, F.2.3 CBC-AES192.Encrypt and F.2.4 CBC-AES192.Decrypt.
+    #[test]
+    fn cbc_aes192_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cbc::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "4f021db243bc633d7178183a9fa071e8\
+             b4d9ada9ad7dedf4e5e738763f69145a\
+             571b242012fb7ae07fa9baac3df102e0\
+             08b0e27988598881d920a9e64f5615cd",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.2.5 CBC-AES256.Encrypt and F.2.6 CBC-AES256.Decrypt.
     #[test]
     fn cbc_aes256_sp800_38a() {
-        // NIST SP 800-38A, F.2.5 CBC-AES256.Encrypt and F.2.6 CBC-AES256.Decrypt.
-        let key = decode_hex_array::<32>(
-            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
-        );
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("f58c4c04d6e5f1ba779eabfb5f7bfbd6"),
-            decode_hex_array::<16>("9cfc4e967edb808d679f777bc6702c7d"),
-            decode_hex_array::<16>("39f23369a9d9bacfa530e26304231461"),
-            decode_hex_array::<16>("b2eb05e2c39be9fcda6c19078c6a9d1b"),
-        ]
-        .concat();
-
-        let mode = Cbc::new(Aes256::new(&key));
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cbc::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "f58c4c04d6e5f1ba779eabfb5f7bfbd6\
+             9cfc4e967edb808d679f777bc6702c7d\
+             39f23369a9d9bacfa530e26304231461\
+             b2eb05e2c39be9fcda6c19078c6a9d1b",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
         );
     }
 
+    /// NIST SP 800-38A, F.3.7 CFB8-AES128.Encrypt and F.3.8
+    /// CFB8-AES128.Decrypt (the standard prints 18 segments).
     #[test]
-    fn cfb_aes128_sp800_38a() {
-        // NIST SP 800-38A, F.3.13 CFB128-AES128.Encrypt and F.3.14 CFB128-AES128.Decrypt.
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("3b3fd92eb72dad20333449f8e83cfb4a"),
-            decode_hex_array::<16>("c8a64537a0b3a93fcde3cdad9f1ce58b"),
-            decode_hex_array::<16>("26751f67a3cbb140b1808cf187a4f4df"),
-            decode_hex_array::<16>("c04b05357c5d1c0eeac4c66f9ff7f2e6"),
-        ]
-        .concat();
-
-        let mode = Cfb::new(Aes128::new(&key));
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+    fn cfb8_aes128_sp800_38a_prefix_vector() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb8::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_CFB8_PLAINTEXT,
+            "3b79424c9c0dd436bace9e0ed4586a4f32b9",
+            |data| mode.encrypt(&iv, data),
+            |data| mode.decrypt(&iv, data),
         );
     }
 
+    /// NIST SP 800-38A, F.3.9 CFB8-AES192.Encrypt and F.3.10
+    /// CFB8-AES192.Decrypt (the standard prints 18 segments).
     #[test]
-    fn cfb_aes256_sp800_38a() {
-        // NIST SP 800-38A, F.3.17 CFB128-AES256.Encrypt and F.3.18 CFB128-AES256.Decrypt.
-        let key = decode_hex_array::<32>(
-            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+    fn cfb8_aes192_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb8::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_CFB8_PLAINTEXT,
+            "cda2521ef0a905ca44cd057cbf0d47a0678a",
+            |data| mode.encrypt(&iv, data),
+            |data| mode.decrypt(&iv, data),
         );
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("dc7e84bfda79164b7ecd8486985d3860"),
-            decode_hex_array::<16>("39ffed143b28b1c832113c6331e5407b"),
-            decode_hex_array::<16>("df10132415e54b92a13ed0a8267ae2f9"),
-            decode_hex_array::<16>("75a385741ab9cef82031623d55b1e471"),
-        ]
-        .concat();
+    }
 
-        let mode = Cfb::new(Aes256::new(&key));
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+    /// NIST SP 800-38A, F.3.11 CFB8-AES256.Encrypt and F.3.12
+    /// CFB8-AES256.Decrypt (the standard prints 18 segments).
+    #[test]
+    fn cfb8_aes256_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb8::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_CFB8_PLAINTEXT,
+            "dc1f1a8520a64db55fcc8ac554844e889700",
+            |data| mode.encrypt(&iv, data),
+            |data| mode.decrypt(&iv, data),
         );
     }
 
@@ -1964,167 +1912,147 @@ mod tests {
         assert_eq!(data, plaintext);
     }
 
+    /// NIST SP 800-38A, F.3.13 CFB128-AES128.Encrypt and F.3.14 CFB128-AES128.Decrypt.
     #[test]
-    fn cfb8_aes128_sp800_38a_prefix_vector() {
-        // NIST SP 800-38A, F.3.7 CFB8-AES128.Encrypt and F.3.8 CFB8-AES128.Decrypt
-        // (the standard prints 18 segments).
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = decode_hex("6bc1bee22e409f96e93d7e117393172aae2d");
-        let expected = decode_hex("3b79424c9c0dd436bace9e0ed4586a4f32b9");
-
-        let mode = Cfb8::new(Aes128::new(&key));
-        mode.encrypt(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt(&iv, &mut data);
-        assert_eq!(data, decode_hex("6bc1bee22e409f96e93d7e117393172aae2d"));
+    fn cfb_aes128_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "3b3fd92eb72dad20333449f8e83cfb4a\
+             c8a64537a0b3a93fcde3cdad9f1ce58b\
+             26751f67a3cbb140b1808cf187a4f4df\
+             c04b05357c5d1c0eeac4c66f9ff7f2e6",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
+        );
     }
 
+    /// NIST SP 800-38A, F.3.15 CFB128-AES192.Encrypt and F.3.16 CFB128-AES192.Decrypt.
+    #[test]
+    fn cfb_aes192_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "cdc80d6fddf18cab34c25909c99a4174\
+             67ce7f7f81173621961a2b70171d3d7a\
+             2e1e8a1dd59b88b1c8e60fed1efac4c9\
+             c05f9f9ca9834fa042ae8fba584b09ff",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.3.17 CFB128-AES256.Encrypt and F.3.18 CFB128-AES256.Decrypt.
+    #[test]
+    fn cfb_aes256_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Cfb::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "dc7e84bfda79164b7ecd8486985d3860\
+             39ffed143b28b1c832113c6331e5407b\
+             df10132415e54b92a13ed0a8267ae2f9\
+             75a385741ab9cef82031623d55b1e471",
+            |data| mode.encrypt_nopad(&iv, data),
+            |data| mode.decrypt_nopad(&iv, data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.4.1 OFB-AES128.Encrypt and F.4.2 OFB-AES128.Decrypt.
     #[test]
     fn ofb_aes128_sp800_38a() {
-        // NIST SP 800-38A, F.4.1 OFB-AES128.Encrypt and F.4.2 OFB-AES128.Decrypt.
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("3b3fd92eb72dad20333449f8e83cfb4a"),
-            decode_hex_array::<16>("7789508d16918f03f53c52dac54ed825"),
-            decode_hex_array::<16>("9740051e9c5fecf64344f7a82260edcc"),
-            decode_hex_array::<16>("304c6528f659c77866a510d9c1d6ae5e"),
-        ]
-        .concat();
-
-        let mode = Ofb::new(Aes128::new(&key));
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Ofb::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "3b3fd92eb72dad20333449f8e83cfb4a\
+             7789508d16918f03f53c52dac54ed825\
+             9740051e9c5fecf64344f7a82260edcc\
+             304c6528f659c77866a510d9c1d6ae5e",
+            |data| mode.apply_keystream(&iv, data),
+            |data| mode.apply_keystream(&iv, data),
         );
     }
 
+    /// NIST SP 800-38A, F.4.3 OFB-AES192.Encrypt and F.4.4 OFB-AES192.Decrypt.
+    #[test]
+    fn ofb_aes192_sp800_38a() {
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Ofb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "cdc80d6fddf18cab34c25909c99a4174\
+             fcc28b8d4c63837c09e81700c1100401\
+             8d9a9aeac0f6596f559c6d4daf59a5f2\
+             6d9f200857ca6c3e9cac524bd9acc92a",
+            |data| mode.apply_keystream(&iv, data),
+            |data| mode.apply_keystream(&iv, data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.4.5 OFB-AES256.Encrypt and F.4.6 OFB-AES256.Decrypt.
     #[test]
     fn ofb_aes256_sp800_38a() {
-        // NIST SP 800-38A, F.4.5 OFB-AES256.Encrypt and F.4.6 OFB-AES256.Decrypt.
-        let key = decode_hex_array::<32>(
-            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
-        );
-        let iv = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("dc7e84bfda79164b7ecd8486985d3860"),
-            decode_hex_array::<16>("4febdc6740d20b3ac88f6ad82a4fb08d"),
-            decode_hex_array::<16>("71ab47a086e86eedf39d1c5bba97c408"),
-            decode_hex_array::<16>("0126141d67f37be8538f5a8be740e484"),
-        ]
-        .concat();
-
-        let mode = Ofb::new(Aes256::new(&key));
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let iv = decode_hex_array::<16>(SP800_38A_IV);
+        let mode = Ofb::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "dc7e84bfda79164b7ecd8486985d3860\
+             4febdc6740d20b3ac88f6ad82a4fb08d\
+             71ab47a086e86eedf39d1c5bba97c408\
+             0126141d67f37be8538f5a8be740e484",
+            |data| mode.apply_keystream(&iv, data),
+            |data| mode.apply_keystream(&iv, data),
         );
     }
 
+    /// NIST SP 800-38A, F.5.1 CTR-AES128.Encrypt and F.5.2 CTR-AES128.Decrypt.
     #[test]
     fn ctr_aes128_sp800_38a() {
-        // NIST SP 800-38A, F.5.1 CTR-AES128.Encrypt and F.5.2 CTR-AES128.Decrypt.
-        let key = decode_hex_array::<16>("2b7e151628aed2a6abf7158809cf4f3c");
-        let ctr = decode_hex_array::<16>("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("874d6191b620e3261bef6864990db6ce"),
-            decode_hex_array::<16>("9806f66b7970fdff8617187bb9fffdff"),
-            decode_hex_array::<16>("5ae4df3edbd5d35e5b4f09020db03eab"),
-            decode_hex_array::<16>("1e031dda2fbe03d1792170a0f3009cee"),
-        ]
-        .concat();
-
-        let mode = Ctr::new(Aes128::new(&key));
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let counter = decode_hex_array::<16>(SP800_38A_COUNTER);
+        let mode = Ctr::new(Aes128::new(&decode_hex_array::<16>(SP800_38A_AES128_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "874d6191b620e3261bef6864990db6ce\
+             9806f66b7970fdff8617187bb9fffdff\
+             5ae4df3edbd5d35e5b4f09020db03eab\
+             1e031dda2fbe03d1792170a0f3009cee",
+            |data| mode.apply_keystream(&counter, data),
+            |data| mode.apply_keystream(&counter, data),
         );
     }
 
+    /// NIST SP 800-38A, F.5.3 CTR-AES192.Encrypt and F.5.4 CTR-AES192.Decrypt.
+    #[test]
+    fn ctr_aes192_sp800_38a() {
+        let counter = decode_hex_array::<16>(SP800_38A_COUNTER);
+        let mode = Ctr::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "1abc932417521ca24f2b0459fe7e6e0b\
+             090339ec0aa6faefd5ccc2c6f4ce8e94\
+             1e36b26bd1ebc670d1bd1d665620abf7\
+             4f78a7f6d29809585a97daec58c6b050",
+            |data| mode.apply_keystream(&counter, data),
+            |data| mode.apply_keystream(&counter, data),
+        );
+    }
+
+    /// NIST SP 800-38A, F.5.5 CTR-AES256.Encrypt and F.5.6 CTR-AES256.Decrypt.
     #[test]
     fn ctr_aes256_sp800_38a() {
-        // NIST SP 800-38A, F.5.5 CTR-AES256.Encrypt and F.5.6 CTR-AES256.Decrypt.
-        let key = decode_hex_array::<32>(
-            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
-        );
-        let ctr = decode_hex_array::<16>("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
-        let mut data = [
-            decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-            decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-            decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-            decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-        ]
-        .concat();
-        let expected = [
-            decode_hex_array::<16>("601ec313775789a5b7a7f504bbf3d228"),
-            decode_hex_array::<16>("f443e3ca4d62b59aca84e990cacaf5c5"),
-            decode_hex_array::<16>("2b0930daa23de94ce87017ba2d84988d"),
-            decode_hex_array::<16>("dfc9c58db67aada613c2dd08457941a6"),
-        ]
-        .concat();
-
-        let mode = Ctr::new(Aes256::new(&key));
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(
-            data,
-            [
-                decode_hex_array::<16>("6bc1bee22e409f96e93d7e117393172a"),
-                decode_hex_array::<16>("ae2d8a571e03ac9c9eb76fac45af8e51"),
-                decode_hex_array::<16>("30c81c46a35ce411e5fbc1191a0a52ef"),
-                decode_hex_array::<16>("f69f2445df4f9b17ad2b417be66c3710"),
-            ]
-            .concat()
+        let counter = decode_hex_array::<16>(SP800_38A_COUNTER);
+        let mode = Ctr::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
+        check_sp800_38a_example(
+            SP800_38A_PLAINTEXT,
+            "601ec313775789a5b7a7f504bbf3d228\
+             f443e3ca4d62b59aca84e990cacaf5c5\
+             2b0930daa23de94ce87017ba2d84988d\
+             dfc9c58db67aada613c2dd08457941a6",
+            |data| mode.apply_keystream(&counter, data),
+            |data| mode.apply_keystream(&counter, data),
         );
     }
 
@@ -2164,9 +2092,10 @@ mod tests {
         let key1 = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
         let key2 = decode_hex_array::<16>("101112131415161718191a1b1c1d1e1f");
         let tweak = [0u8; 16];
-        let mut data = decode_hex_array::<32>(
+        let plaintext = decode_hex_array::<32>(
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
         );
+        let mut data = plaintext;
         let expected = decode_hex_array::<32>(
             "74a109aabf1937c022d19da4b96cbc40b8ddc9c0653a7fb0dc8425c7ef276dea",
         );
@@ -2175,12 +2104,7 @@ mod tests {
         mode.encrypt_sector(&tweak, &mut data);
         assert_eq!(data, expected);
         mode.decrypt_sector(&tweak, &mut data);
-        assert_eq!(
-            data,
-            decode_hex_array::<32>(
-                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-            )
-        );
+        assert_eq!(data, plaintext);
     }
 
     #[test]
@@ -2188,9 +2112,10 @@ mod tests {
         let key1 = decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f");
         let key2 = decode_hex_array::<16>("101112131415161718191a1b1c1d1e1f");
         let tweak = [0u8; 16];
-        let mut data = decode_hex_array::<31>(
+        let plaintext = decode_hex_array::<31>(
             "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e",
         );
+        let mut data = plaintext;
         let expected = decode_hex_array::<31>(
             "03ab02ee0037b6327b1110429d562a8674a109aabf1937c022d19da4b96cbc",
         );
@@ -2199,12 +2124,7 @@ mod tests {
         mode.encrypt_sector(&tweak, &mut data);
         assert_eq!(data, expected);
         mode.decrypt_sector(&tweak, &mut data);
-        assert_eq!(
-            data,
-            decode_hex_array::<31>(
-                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e"
-            )
-        );
+        assert_eq!(data, plaintext);
     }
 
     #[test]
@@ -2246,17 +2166,15 @@ mod tests {
         let key1 = decode_hex_array::<16>("a1b90cba3f06ac353b2c343876081762");
         let key2 = decode_hex_array::<16>("090923026e91771815f29dab01932f2f");
         let tweak = decode_hex_array::<16>("4faef7117cda59c66e4b92013e768ad5");
-        let mut data = decode_hex_array::<16>("ebabce95b14d3c8d6fb350390790311c");
+        let plaintext = decode_hex_array::<16>("ebabce95b14d3c8d6fb350390790311c");
+        let mut data = plaintext;
         let expected = decode_hex_array::<16>("778ae8b43cb98d5a825081d5be471c63");
 
         let mode = Xts::new(Aes128::new(&key1), Aes128::new(&key2));
         mode.encrypt_sector(&tweak, &mut data);
         assert_eq!(data, expected);
         mode.decrypt_sector(&tweak, &mut data);
-        assert_eq!(
-            data,
-            decode_hex_array::<16>("ebabce95b14d3c8d6fb350390790311c")
-        );
+        assert_eq!(data, plaintext);
     }
 
     /// XTS-AES-128 known answers from IEEE P1619/D16 (May 2007, unapproved
@@ -2453,7 +2371,8 @@ mod tests {
             "31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b8f22",
         );
         let iv = decode_hex_array::<12>("0d18e06c7c725ac9e362e1ce");
-        let mut data = decode_hex_array::<16>("2db5168e932556f8089a0622981d017d");
+        let plaintext = decode_hex_array::<16>("2db5168e932556f8089a0622981d017d");
+        let mut data = plaintext;
         let expected_ct = decode_hex_array::<16>("fa4362189661d163fcd6a56d8bf0405a");
         let expected_tag = decode_hex_array::<16>("d636ac1bbedd5cc3ee727dc2ab4a9489");
 
@@ -2462,10 +2381,7 @@ mod tests {
         assert_eq!(data, expected_ct);
         assert_eq!(tag, expected_tag);
         assert!(mode.decrypt(&iv, &[], &mut data, &tag));
-        assert_eq!(
-            data,
-            decode_hex_array::<16>("2db5168e932556f8089a0622981d017d")
-        );
+        assert_eq!(data, plaintext);
     }
 
     #[test]
@@ -2586,7 +2502,8 @@ mod tests {
         let key = decode_hex_array::<16>("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf");
         let nonce = decode_hex_array::<13>("00000003020100a0a1a2a3a4a5");
         let aad = decode_hex_array::<8>("0001020304050607");
-        let mut msg = decode_hex_array::<23>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e");
+        let plaintext = decode_hex_array::<23>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e");
+        let mut msg = plaintext;
         let expected_ct = decode_hex_array::<23>("588c979a61c663d2f066d0c2c0f989806d5f6b61dac384");
         let expected_tag = decode_hex_array::<8>("17e8d12cfdf926e0");
 
@@ -2596,10 +2513,7 @@ mod tests {
         assert_eq!(tag, expected_tag);
 
         assert!(mode.decrypt(&nonce, &aad, &mut msg, &tag));
-        assert_eq!(
-            msg,
-            decode_hex_array::<23>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e")
-        );
+        assert_eq!(msg, plaintext);
     }
 
     #[test]
@@ -2608,7 +2522,8 @@ mod tests {
         let key = decode_hex_array::<16>("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf");
         let nonce = decode_hex_array::<13>("00000004030201a0a1a2a3a4a5");
         let aad = decode_hex_array::<8>("0001020304050607");
-        let mut msg = decode_hex_array::<24>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let plaintext = decode_hex_array::<24>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let mut msg = plaintext;
         let expected_ct =
             decode_hex_array::<24>("72c91a36e135f8cf291ca894085c87e3cc15c439c9e43a3b");
         let expected_tag = decode_hex_array::<8>("a091d56e10400916");
@@ -2619,10 +2534,7 @@ mod tests {
         assert_eq!(tag, expected_tag);
 
         assert!(mode.decrypt(&nonce, &aad, &mut msg, &tag));
-        assert_eq!(
-            msg,
-            decode_hex_array::<24>("08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-        );
+        assert_eq!(msg, plaintext);
     }
 
     #[test]
@@ -2652,7 +2564,8 @@ mod tests {
         let aad = decode_hex_array::<32>(
             "2084f3861c9ad0ccee7c63a7e05aece5db8b34bd8724cc06b4ca99a7f9c4914f",
         );
-        let mut msg = decode_hex_array::<24>("a2b381c7d1545c408fe29817a21dc435a154c87256346b05");
+        let plaintext = decode_hex_array::<24>("a2b381c7d1545c408fe29817a21dc435a154c87256346b05");
+        let mut msg = plaintext;
         let expected_ct =
             decode_hex_array::<24>("cc69ed76985e0ed4c8365a72775e5a19bfccc71aeb116c85");
         let expected_tag = decode_hex_array::<4>("a8c74677");
@@ -2662,10 +2575,7 @@ mod tests {
         assert_eq!(msg, expected_ct);
         assert_eq!(tag, expected_tag);
         assert!(mode.decrypt(&nonce, &aad, &mut msg, &tag));
-        assert_eq!(
-            msg,
-            decode_hex_array::<24>("a2b381c7d1545c408fe29817a21dc435a154c87256346b05")
-        );
+        assert_eq!(msg, plaintext);
     }
 
     #[test]
@@ -2676,7 +2586,8 @@ mod tests {
         let aad = decode_hex_array::<32>(
             "40a27c1d1e23ea3dbe8056b2774861a4a201cce49f19997d19206d8c8a343951",
         );
-        let mut msg = decode_hex_array::<24>("4535d12b4377928a7c0a61c9f825a48671ea05910748c8ef");
+        let plaintext = decode_hex_array::<24>("4535d12b4377928a7c0a61c9f825a48671ea05910748c8ef");
+        let mut msg = plaintext;
         let expected_ct =
             decode_hex_array::<24>("26c56961c035a7e452cce61bc6ee220d77b3f94d18fd10b6");
         let expected_tag = decode_hex_array::<16>("d80e8bf80f4a46cab06d4313f0db9be9");
@@ -2686,10 +2597,7 @@ mod tests {
         assert_eq!(msg, expected_ct);
         assert_eq!(tag, expected_tag);
         assert!(mode.decrypt(&nonce, &aad, &mut msg, &tag));
-        assert_eq!(
-            msg,
-            decode_hex_array::<24>("4535d12b4377928a7c0a61c9f825a48671ea05910748c8ef")
-        );
+        assert_eq!(msg, plaintext);
     }
 
     #[test]
@@ -2809,149 +2717,6 @@ mod tests {
 
         assert!(kw.unwrap_into(&good, &AES_KEY_WRAP_DEFAULT_IV, &mut out));
         assert_eq!(out, key_data);
-    }
-
-    /// SP 800-38A Appendix F: the four-block plaintext shared by every
-    /// example, and the AES-192 key of F.1.3, F.2.3, F.3.9, F.3.15, F.4.3 and
-    /// F.5.3.
-    const SP800_38A_PLAINTEXT: [&str; 4] = [
-        "6bc1bee22e409f96e93d7e117393172a",
-        "ae2d8a571e03ac9c9eb76fac45af8e51",
-        "30c81c46a35ce411e5fbc1191a0a52ef",
-        "f69f2445df4f9b17ad2b417be66c3710",
-    ];
-    const SP800_38A_AES192_KEY: &str = "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b";
-    const SP800_38A_AES256_KEY: &str =
-        "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4";
-    const SP800_38A_IV: &str = "000102030405060708090a0b0c0d0e0f";
-
-    fn sp800_38a_blocks(blocks: &[&str]) -> Vec<u8> {
-        blocks.iter().flat_map(|b| decode_hex(b)).collect()
-    }
-
-    /// NIST SP 800-38A, F.1.3 ECB-AES192.Encrypt and F.1.4 ECB-AES192.Decrypt.
-    #[test]
-    fn ecb_aes192_sp800_38a() {
-        let plaintext = sp800_38a_blocks(&SP800_38A_PLAINTEXT);
-        let expected = sp800_38a_blocks(&[
-            "bd334f1d6e45f25ff712a214571fa5cc",
-            "974104846d0ad3ad7734ecb3ecee4eef",
-            "ef7afd2270e2e60adce0ba2face6444e",
-            "9a4b41ba738d6c72fb16691603c18e0e",
-        ]);
-        let mode = Ecb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.encrypt_nopad(&mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.2.3 CBC-AES192.Encrypt and F.2.4 CBC-AES192.Decrypt.
-    #[test]
-    fn cbc_aes192_sp800_38a() {
-        let plaintext = sp800_38a_blocks(&SP800_38A_PLAINTEXT);
-        let expected = sp800_38a_blocks(&[
-            "4f021db243bc633d7178183a9fa071e8",
-            "b4d9ada9ad7dedf4e5e738763f69145a",
-            "571b242012fb7ae07fa9baac3df102e0",
-            "08b0e27988598881d920a9e64f5615cd",
-        ]);
-        let iv = decode_hex_array::<16>(SP800_38A_IV);
-        let mode = Cbc::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.3.15 CFB128-AES192.Encrypt and F.3.16
-    /// CFB128-AES192.Decrypt.
-    #[test]
-    fn cfb_aes192_sp800_38a() {
-        let plaintext = sp800_38a_blocks(&SP800_38A_PLAINTEXT);
-        let expected = sp800_38a_blocks(&[
-            "cdc80d6fddf18cab34c25909c99a4174",
-            "67ce7f7f81173621961a2b70171d3d7a",
-            "2e1e8a1dd59b88b1c8e60fed1efac4c9",
-            "c05f9f9ca9834fa042ae8fba584b09ff",
-        ]);
-        let iv = decode_hex_array::<16>(SP800_38A_IV);
-        let mode = Cfb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.encrypt_nopad(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt_nopad(&iv, &mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.4.3 OFB-AES192.Encrypt and F.4.4 OFB-AES192.Decrypt.
-    #[test]
-    fn ofb_aes192_sp800_38a() {
-        let plaintext = sp800_38a_blocks(&SP800_38A_PLAINTEXT);
-        let expected = sp800_38a_blocks(&[
-            "cdc80d6fddf18cab34c25909c99a4174",
-            "fcc28b8d4c63837c09e81700c1100401",
-            "8d9a9aeac0f6596f559c6d4daf59a5f2",
-            "6d9f200857ca6c3e9cac524bd9acc92a",
-        ]);
-        let iv = decode_hex_array::<16>(SP800_38A_IV);
-        let mode = Ofb::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&iv, &mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.5.3 CTR-AES192.Encrypt and F.5.4 CTR-AES192.Decrypt.
-    #[test]
-    fn ctr_aes192_sp800_38a() {
-        let plaintext = sp800_38a_blocks(&SP800_38A_PLAINTEXT);
-        let expected = sp800_38a_blocks(&[
-            "1abc932417521ca24f2b0459fe7e6e0b",
-            "090339ec0aa6faefd5ccc2c6f4ce8e94",
-            "1e36b26bd1ebc670d1bd1d665620abf7",
-            "4f78a7f6d29809585a97daec58c6b050",
-        ]);
-        let ctr = decode_hex_array::<16>("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
-        let mode = Ctr::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(data, expected);
-        mode.apply_keystream(&ctr, &mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.3.9 CFB8-AES192.Encrypt and F.3.10 CFB8-AES192.Decrypt
-    /// (the standard prints 18 segments).
-    #[test]
-    fn cfb8_aes192_sp800_38a() {
-        let plaintext = decode_hex("6bc1bee22e409f96e93d7e117393172aae2d");
-        let expected = decode_hex("cda2521ef0a905ca44cd057cbf0d47a0678a");
-        let iv = decode_hex_array::<16>(SP800_38A_IV);
-        let mode = Cfb8::new(Aes192::new(&decode_hex_array::<24>(SP800_38A_AES192_KEY)));
-        let mut data = plaintext.clone();
-        mode.encrypt(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt(&iv, &mut data);
-        assert_eq!(data, plaintext);
-    }
-
-    /// NIST SP 800-38A, F.3.11 CFB8-AES256.Encrypt and F.3.12 CFB8-AES256.Decrypt
-    /// (the standard prints 18 segments).
-    #[test]
-    fn cfb8_aes256_sp800_38a() {
-        let plaintext = decode_hex("6bc1bee22e409f96e93d7e117393172aae2d");
-        let expected = decode_hex("dc1f1a8520a64db55fcc8ac554844e889700");
-        let iv = decode_hex_array::<16>(SP800_38A_IV);
-        let mode = Cfb8::new(Aes256::new(&decode_hex_array::<32>(SP800_38A_AES256_KEY)));
-        let mut data = plaintext.clone();
-        mode.encrypt(&iv, &mut data);
-        assert_eq!(data, expected);
-        mode.decrypt(&iv, &mut data);
-        assert_eq!(data, plaintext);
     }
 
     /// SP 800-38E §4: a data unit is at most 2^20 blocks.

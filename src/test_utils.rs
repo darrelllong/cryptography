@@ -11,16 +11,16 @@
 //! native implementation. Every call ends in one of the [`OpenSslOutcome`]
 //! states, and a cross-check test must react to each of them explicitly:
 //!
-//! - no `openssl` found — the test skips (nothing to compare against);
+//! - no `openssl` found: the test skips (nothing to compare against);
 //! - the installed tool says it lacks the algorithm (OpenSSL 3 `enc` and
 //!   `dgst` name the cipher or digest they do not know; a cipher living in an
 //!   unloaded provider fetches as `unsupported`; `enc` refuses XTS with "not
-//!   supported") — the test skips, and says so on stderr naming the test and
+//!   supported"): the test skips, and says so on stderr naming the test and
 //!   the reason, so `cargo test -- --nocapture` shows what was not exercised;
-//! - the tool ran — the caller compares the bytes and a mismatch **fails**.
+//! - the tool ran: the caller compares the bytes and a mismatch **fails**.
 //!
-//! A diagnostic about the invocation rather than the algorithm — usage text,
-//! an unknown or unrecognized option, an invalid command — is an error in the
+//! A diagnostic about the invocation rather than the algorithm (usage text,
+//! an unknown or unrecognized option, an invalid command) is an error in the
 //! test itself and panics, as does any other non-zero exit (a bad key length,
 //! say): neither may turn into a silent pass. LibreSSL answers an algorithm
 //! it lacks with the same usage text it prints for a mistyped flag, so under
@@ -375,11 +375,11 @@ pub(crate) fn openssl(args: &[&str], stdin: &[u8]) -> OpenSslOutcome {
 
 /// [`openssl`] for cross-checks that compare against what OpenSSL 3 writes.
 ///
-/// Older tools write other key containers for the same command — LibreSSL
-/// and OpenSSL 1.1 answer `pkey -outform DER` with a key type's traditional
+/// Older tools write other key containers for the same command: LibreSSL and
+/// OpenSSL 1.1 answer `pkey -outform DER` with a key type's traditional
 /// structure rather than PKCS #8, and LibreSSL has no X9.42 Diffie-Hellman
-/// keys — so under any other tool the check reports itself unsupported and
-/// skips loudly instead of failing on a difference in the tool.
+/// keys. Under any other tool the check therefore reports itself unsupported
+/// and skips loudly instead of failing on a difference in the tool.
 pub(crate) fn openssl3(args: &[&str], stdin: &[u8]) -> OpenSslOutcome {
     match flavor() {
         None => OpenSslOutcome::Absent,
@@ -518,27 +518,41 @@ impl Drop for ScratchFile {
     }
 }
 
+/// Bit 6 of an identifier octet: set for a constructed encoding (X.690
+/// §8.1.2.5).
+const CONSTRUCTED: u8 = 0x20;
+
+/// Bit 8 of the first length octet: clear for the short form, set for the
+/// long form, whose low seven bits count the length octets that follow
+/// (X.690 §8.1.3.4 and §8.1.3.5). Alone, with those seven bits zero, it is the
+/// indefinite form (§8.1.3.6).
+const LONG_FORM: u8 = 0x80;
+
+/// The end-of-contents octets that close an indefinite-length encoding
+/// (X.690 §8.1.5).
+const END_OF_CONTENTS: [u8; 2] = [0x00, 0x00];
+
 /// Re-encode one constructed DER value with BER's indefinite length (X.690
-/// §8.1.3.6): still valid BER, no longer DER. For testing BER receivers.
+/// §8.1.3.6): still valid BER, not DER. For testing BER receivers.
 pub(crate) fn der_to_indefinite_length(der: &[u8]) -> Vec<u8> {
     assert!(
-        der.len() >= 2 && der[0] & 0x20 != 0,
+        der.len() >= 2 && der[0] & CONSTRUCTED != 0,
         "one constructed DER value"
     );
-    let (length, header) = if der[1] < 0x80 {
+    let (length, header) = if der[1] & LONG_FORM == 0 {
         (usize::from(der[1]), 2)
     } else {
-        let octets = usize::from(der[1] & 0x7f);
+        let octets = usize::from(der[1] & !LONG_FORM);
         let length = der[2..2 + octets]
             .iter()
             .fold(0usize, |acc, &octet| (acc << 8) | usize::from(octet));
         (length, 2 + octets)
     };
     assert_eq!(header + length, der.len(), "exactly one DER value");
-    let mut ber = Vec::with_capacity(der.len() + 2);
-    ber.extend_from_slice(&[der[0], 0x80]);
+    let mut ber = Vec::with_capacity(der.len() + END_OF_CONTENTS.len());
+    ber.extend_from_slice(&[der[0], LONG_FORM]);
     ber.extend_from_slice(&der[header..]);
-    ber.extend_from_slice(&[0x00, 0x00]);
+    ber.extend_from_slice(&END_OF_CONTENTS);
     ber
 }
 

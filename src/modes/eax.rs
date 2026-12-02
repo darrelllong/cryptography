@@ -143,7 +143,7 @@ impl<C: BlockCipher> Eax<C> {
 #[cfg(test)]
 mod tests {
     use super::Eax;
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, decode_hex_array};
     use crate::Aes128;
 
     #[test]
@@ -239,12 +239,12 @@ mod tests {
         for (idx, (key_hex, nonce_hex, aad_hex, pt_hex, ct_hex, tag_hex)) in
             vectors.iter().enumerate()
         {
-            let key = <[u8; 16]>::try_from(decode_hex(key_hex)).expect("16-byte key");
+            let key = decode_hex_array::<16>(key_hex);
             let nonce = decode_hex(nonce_hex);
             let aad = decode_hex(aad_hex);
             let mut plaintext = decode_hex(pt_hex);
             let expected_ciphertext = decode_hex(ct_hex);
-            let expected_tag = <[u8; 16]>::try_from(decode_hex(tag_hex)).expect("16-byte tag");
+            let expected_tag = decode_hex_array::<16>(tag_hex);
 
             let eax = Eax::new(Aes128::new(&key));
             let tag = eax.encrypt(&nonce, &aad, &mut plaintext);

@@ -21,8 +21,8 @@ const INITIAL_V_BYTE: u8 = 0x01;
 /// and 4: `V ‖ 0x00 ‖ provided_data`, then `V ‖ 0x01 ‖ provided_data`).
 const UPDATE_SEPARATORS: [u8; 2] = [0x00, 0x01];
 /// The parts one `HMAC_DRBG_Update` hashes: `V`, the round separator, and the
-/// provided data, which is at most the three inputs §10.1.2.3 concatenates —
-/// entropy input, nonce and personalization string.
+/// provided data, which is at most the three inputs §10.1.2.3 concatenates
+/// (entropy input, nonce and personalization string).
 const MAX_UPDATE_PARTS: usize = 2 + 3;
 
 /// `HMAC_DRBG` instantiated with HMAC-SHA-256.

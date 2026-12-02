@@ -277,24 +277,22 @@ impl<C: BlockCipher> Siv<C> {
 #[cfg(test)]
 mod tests {
     use super::{plaintext_len_allowed, Siv, MAX_AD_COMPONENTS, MAX_PLAINTEXT_BYTES};
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, decode_hex_array};
     use crate::Aes128;
 
     #[test]
     fn rfc5297_a1_deterministic_vector() {
         // RFC 5297 Appendix A.1.
-        let key = <[u8; 32]>::try_from(decode_hex(
+        let key = decode_hex_array::<32>(
             "fffefdfc fbfaf9f8 f7f6f5f4 f3f2f1f0
              f0f1f2f3 f4f5f6f7 f8f9fafb fcfdfeff",
-        ))
-        .expect("key");
+        );
         let k1: [u8; 16] = key[..16].try_into().expect("k1");
         let k2: [u8; 16] = key[16..].try_into().expect("k2");
         let aad = decode_hex("10111213 14151617 18191a1b 1c1d1e1f 20212223 24252627");
         let nonce: [u8; 0] = [];
         let plaintext = decode_hex("11223344 55667788 99aabbcc ddee");
-        let expected_tag =
-            <[u8; 16]>::try_from(decode_hex("85632d07 c6e8f37f 950acd32 0a2ecc93")).expect("tag");
+        let expected_tag = decode_hex_array::<16>("85632d07 c6e8f37f 950acd32 0a2ecc93");
         let expected_ct = decode_hex("40c02b96 90c4dc04 daef7f6a fe5c");
 
         let siv = Siv::new(Aes128::new(&k1), Aes128::new(&k2));
@@ -310,11 +308,10 @@ mod tests {
     #[test]
     fn rfc5297_a2_nonce_based_vector() {
         // RFC 5297 Appendix A.2.
-        let key = <[u8; 32]>::try_from(decode_hex(
+        let key = decode_hex_array::<32>(
             "7f7e7d7c 7b7a7978 77767574 73727170
              40414243 44454647 48494a4b 4c4d4e4f",
-        ))
-        .expect("key");
+        );
         let k1: [u8; 16] = key[..16].try_into().expect("k1");
         let k2: [u8; 16] = key[16..].try_into().expect("k2");
         let ad1 = decode_hex(
@@ -329,8 +326,7 @@ mod tests {
              696e7465 78742074 6f20656e 63727970
              74207573 696e6720 5349562d 414553",
         );
-        let expected_tag =
-            <[u8; 16]>::try_from(decode_hex("7bdb6e3b 432667eb 06f4d14b ff2fbd0f")).expect("tag");
+        let expected_tag = decode_hex_array::<16>("7bdb6e3b 432667eb 06f4d14b ff2fbd0f");
         let expected_ct = decode_hex(
             "cb900f2f ddbe4043 26601965 c889bf17
              dba77ceb 094fa663 b7a3f748 ba8af829

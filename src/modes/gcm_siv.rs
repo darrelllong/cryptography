@@ -352,28 +352,27 @@ mod tests {
         derive_key_bytes, polyval, Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv, Aes256GcmSivCt,
         NonceKeys,
     };
-    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
+    use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
     use crate::Aes128;
 
     #[test]
     fn polyval_worked_example_rfc8452_appendix_a() {
-        let h = <[u8; 16]>::try_from(decode_hex("25629347589242761d31f826ba4b757b")).expect("h");
-        let x1 = <[u8; 16]>::try_from(decode_hex("4f4f95668c83dfb6401762bb2d01a262")).expect("x1");
-        let x2 = <[u8; 16]>::try_from(decode_hex("d1a24ddd2721d006bbe45f20d3c9f362")).expect("x2");
+        let h = decode_hex_array::<16>("25629347589242761d31f826ba4b757b");
+        let x1 = decode_hex_array::<16>("4f4f95668c83dfb6401762bb2d01a262");
+        let x2 = decode_hex_array::<16>("d1a24ddd2721d006bbe45f20d3c9f362");
         let mut input = Vec::new();
         input.extend_from_slice(&x1);
         input.extend_from_slice(&x2);
         assert_eq!(
             polyval(&h, &input),
-            <[u8; 16]>::try_from(decode_hex("f7a3b47b846119fae5b7866cf5e5b77e")).expect("out")
+            decode_hex_array::<16>("f7a3b47b846119fae5b7866cf5e5b77e")
         );
     }
 
     #[test]
     fn derive_keys_match_first_rfc8452_vector() {
-        let key =
-            <[u8; 16]>::try_from(decode_hex("01000000000000000000000000000000")).expect("key");
-        let nonce = <[u8; 12]>::try_from(decode_hex("030000000000000000000000")).expect("nonce");
+        let key = decode_hex_array::<16>("01000000000000000000000000000000");
+        let nonce = decode_hex_array::<12>("030000000000000000000000");
         let keygen = Aes128::new(&key);
 
         // The derivation writes into caller-owned fixed buffers, so the test
@@ -383,7 +382,7 @@ mod tests {
         derive_key_bytes(&keygen, &nonce, &mut auth_key, &mut enc_key);
         assert_eq!(
             auth_key,
-            <[u8; 16]>::try_from(decode_hex("d9b360279694941ac5dbc6987ada7377")).expect("ak")
+            decode_hex_array::<16>("d9b360279694941ac5dbc6987ada7377")
         );
         assert_eq!(
             enc_key.as_slice(),
@@ -399,9 +398,8 @@ mod tests {
 
     #[test]
     fn rfc8452_c1_first_three_vectors_encrypt_and_decrypt() {
-        let key =
-            <[u8; 16]>::try_from(decode_hex("01000000000000000000000000000000")).expect("key");
-        let nonce = <[u8; 12]>::try_from(decode_hex("030000000000000000000000")).expect("nonce");
+        let key = decode_hex_array::<16>("01000000000000000000000000000000");
+        let nonce = decode_hex_array::<12>("030000000000000000000000");
         let aead = Aes128GcmSiv::new(&key);
         let aead_ct = Aes128GcmSivCt::new(&key);
 
@@ -457,11 +455,10 @@ mod tests {
     /// vectors cannot reach, on both AES implementations.
     #[test]
     fn rfc8452_c2_first_three_vectors_encrypt_and_decrypt() {
-        let key = <[u8; 32]>::try_from(decode_hex(
+        let key = decode_hex_array::<32>(
             "0100000000000000000000000000000000000000000000000000000000000000",
-        ))
-        .expect("key");
-        let nonce = <[u8; 12]>::try_from(decode_hex("030000000000000000000000")).expect("nonce");
+        );
+        let nonce = decode_hex_array::<12>("030000000000000000000000");
         let aead = Aes256GcmSiv::new(&key);
         let aead_ct = Aes256GcmSivCt::new(&key);
 

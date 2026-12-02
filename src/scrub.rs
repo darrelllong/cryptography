@@ -428,13 +428,13 @@ mod tests {
         // Source-level ct implementation checks.
         //
         // Verifies that each Ct-required module's source contains at least one
-        // ct S-box indicator — a function or primitive specific to the constant-
-        // time path.  This is stronger than the export-name check above: it
+        // ct S-box indicator, a function or primitive specific to the
+        // constant-time path.  This is stronger than the export-name check above: it
         // would catch a module that exports a `*Ct` name but contains no ct
         // S-box implementation at all.
         //
         // Limitation: this does not prove that the Ct struct *dispatches* to
-        // the ct path — it only proves a ct implementation exists in the file.
+        // the ct path. It only proves a ct implementation exists in the file.
         // The per-cipher `ct_sboxes_match_tables` and `fast_and_ct_match` tests
         // provide the behavioral contract; this check catches gross structural
         // omissions (e.g. a new cipher added with an empty Ct stub).
@@ -475,7 +475,7 @@ mod tests {
             assert!(
                 has_ct_impl,
                 "Ct-required module `{name}` contains no ct S-box indicator \
-                 ({}) — Ct struct may be an empty stub",
+                 ({}): the Ct struct may be an empty stub",
                 ct_indicators.join(", ")
             );
         }

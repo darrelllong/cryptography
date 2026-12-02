@@ -470,7 +470,7 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
 #[cfg(test)]
 mod tests {
     use super::{nonce_block_from_bytes, offset_from_stretch, Ocb, OcbOffsets};
-    use crate::test_utils::{decode_hex, nonzero_bytes_before_and_after_drop};
+    use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
     use crate::Aes128;
 
     /// `L_*`, `L_$` and every `L_i` that was derived are wiped on drop; the
@@ -518,8 +518,7 @@ mod tests {
 
     #[test]
     fn rfc7253_sample_vector_1_empty() {
-        let key =
-            <[u8; 16]>::try_from(decode_hex("000102030405060708090A0B0C0D0E0F")).expect("key");
+        let key = decode_hex_array::<16>("000102030405060708090A0B0C0D0E0F");
         let nonce = decode_hex("BBAA99887766554433221100");
         let aad = [];
         let mut pt = vec![];
@@ -533,11 +532,11 @@ mod tests {
 
     #[test]
     fn rfc7253_sample_vector_2_short_aad_and_pt() {
-        let key =
-            <[u8; 16]>::try_from(decode_hex("000102030405060708090A0B0C0D0E0F")).expect("key");
+        let key = decode_hex_array::<16>("000102030405060708090A0B0C0D0E0F");
         let nonce = decode_hex("BBAA99887766554433221101");
         let aad = decode_hex("0001020304050607");
-        let mut pt = decode_hex("0001020304050607");
+        let plaintext = decode_hex("0001020304050607");
+        let mut pt = plaintext.clone();
         let expected = decode_hex("6820B3657B6F615A5725BDA0D3B4EB3A257C9AF1F8F03009");
 
         let ocb = Ocb::<_, 16>::new(Aes128::new(&key));
@@ -547,13 +546,12 @@ mod tests {
         assert_eq!(out, expected);
 
         assert!(ocb.decrypt(&nonce, &aad, &mut pt, &tag));
-        assert_eq!(pt, decode_hex("0001020304050607"));
+        assert_eq!(pt, plaintext);
     }
 
     #[test]
     fn rfc7253_sample_vector_4_short_pt_no_aad() {
-        let key =
-            <[u8; 16]>::try_from(decode_hex("000102030405060708090A0B0C0D0E0F")).expect("key");
+        let key = decode_hex_array::<16>("000102030405060708090A0B0C0D0E0F");
         let nonce = decode_hex("BBAA99887766554433221103");
         let aad = [];
         let mut pt = decode_hex("0001020304050607");

@@ -361,10 +361,10 @@ mod tests {
         assert_eq!(out_a, out_b);
     }
 
-    #[test]
     /// § 10.2.1.3.1 step 2 pads on the right: `temp = temp || 0^(seedlen −
     /// len(temp))`, so a 20-byte string reaches bytes 0..20 of the entropy
     /// input and bytes 20..48 are XORed with zero.
+    #[test]
     fn instantiate_xors_the_zero_padded_personalization_string() {
         let entropy = seed(0x20);
         let personalization = [0xA5u8; 20];

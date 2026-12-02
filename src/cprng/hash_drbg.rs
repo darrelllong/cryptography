@@ -243,6 +243,7 @@ impl Drop for HashDrbg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_utils::decode_hex;
     use rump::BigUint;
 
     /// `acc = (acc + Σ addends) mod 2^seedlen` through rump's big integers:
@@ -415,15 +416,11 @@ mod tests {
         assert!(d.reseed(&[0; 31], &[]).is_err());
     }
 
-    fn hex(text: &str) -> Vec<u8> {
-        crate::test_utils::decode_hex(text)
-    }
-
     /// Two 128-byte requests with and without additional input, from entropy
-    /// input 00 01 ... 36 and nonce 40 41 ... 4f: the values the `rng-entropy`
-    /// crate's `HashDrbg` produced before this mechanism moved here, from an
-    /// independent replica of the §10.1.1 pseudocode, so the adapter over this
-    /// type keeps its output.
+    /// input 00 01 ... 36 and nonce 40 41 ... 4f. The expected values are the
+    /// ones the `rng-entropy` crate pins for its `HashDrbg`, computed by an
+    /// independent replica of the §10.1.1 pseudocode; its adapter over this
+    /// type has to reproduce them.
     #[test]
     fn generate_matches_the_values_entropy_relies_on() {
         let mut d = drbg();
@@ -432,7 +429,7 @@ mod tests {
         d.generate(&mut out, &[]).expect("second");
         assert_eq!(
             out.to_vec(),
-            hex(
+            decode_hex(
                 "55338e1e62a2de3b061dd4c932ee89d2d1b9db8192cf88db37b50106080c10e1\
                  56a147c3a0d0ba4045e2d21e39fad4e5aa155c4a19effdda2426531733b1ba59\
                  e45e3e2aef109fe85482169f3ce7182131763c05395074d127c8ee8603ff0713\
@@ -447,7 +444,7 @@ mod tests {
         d.generate(&mut out, &a2).expect("second");
         assert_eq!(
             out.to_vec(),
-            hex(
+            decode_hex(
                 "7c23e42fbae910f79d028ad1a146c8f2fd20f13b0fe4e4f36a343aec343c1922\
                  a0e4b759736a94fa132ef5a5f0c2e0bb48915028d064c87f925462dbd2d84018\
                  6666941fc85130bea189d5afdea3be87c0c8800990b99a5966dc3ee4f1dbcac7\
@@ -469,7 +466,7 @@ mod tests {
         }
         assert_eq!(
             sha256(&[&stream]).to_vec(),
-            hex("258cfe0eaacdb03eac051981f14a3bec4612925213adc1de394a4ab55129c9aa")
+            decode_hex("258cfe0eaacdb03eac051981f14a3bec4612925213adc1de394a4ab55129c9aa")
         );
         let first_word = u32::from_le_bytes(stream[..4].try_into().expect("4"));
         assert_eq!(first_word, 0x83f2_33a1);
