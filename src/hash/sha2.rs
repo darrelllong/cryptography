@@ -24,14 +24,14 @@ use super::Digest;
 #[allow(non_snake_case)]
 mod sha256 {
     /// FIPS 180-4 §1: SHA-256 works on 512-bit blocks of 32-bit words, keeps
-    /// eight of them as the hash value, and runs sixty-four rounds — one per
+    /// eight of them as the hash value, and runs sixty-four rounds, one per
     /// constant `K_t`.
     pub(super) const BLOCK_BYTES: usize = 64;
-    pub(super) const WORD_BYTES: usize = 4;
+    const WORD_BYTES: usize = 4;
     pub(super) const STATE_WORDS: usize = 8;
-    pub(super) const ROUNDS: usize = 64;
+    const ROUNDS: usize = 64;
     /// The first sixteen schedule words are the block itself (§6.2.2 step 1).
-    pub(super) const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
+    const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
 
     // The Standard writes ∧ for bitwise AND, ⊕ for XOR, ¬ for the complement,
     // ROTR^n(x) for rotation right by n bits (`x.rotate_right(n)`), and
@@ -161,10 +161,10 @@ mod sha512 {
     /// FIPS 180-4 §1: SHA-512 works on 1024-bit blocks of 64-bit words, keeps
     /// eight of them as the hash value, and runs eighty rounds.
     pub(super) const BLOCK_BYTES: usize = 128;
-    pub(super) const WORD_BYTES: usize = 8;
+    const WORD_BYTES: usize = 8;
     pub(super) const STATE_WORDS: usize = 8;
-    pub(super) const ROUNDS: usize = 80;
-    pub(super) const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
+    const ROUNDS: usize = 80;
+    const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
 
     // The Standard writes ∧ for bitwise AND, ⊕ for XOR, ¬ for the complement,
     // ROTR^n(x) for rotation right by n bits (`x.rotate_right(n)`), and
@@ -299,208 +299,103 @@ mod sha512 {
     }
 }
 
-#[derive(Clone)]
-struct Sha2_32Core {
-    state: [u32; sha256::STATE_WORDS],
-    block: [u8; sha256::BLOCK_BYTES],
-    pos: usize,
-    bit_len: u64,
-}
-
-impl Sha2_32Core {
-    fn new(iv: [u32; sha256::STATE_WORDS]) -> Self {
-        Self {
-            state: iv,
-            block: [0u8; sha256::BLOCK_BYTES],
-            pos: 0,
-            bit_len: 0,
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
-            sha256::compress(&mut self.state, block);
-            self.bit_len = self.bit_len.wrapping_add(8 * sha256::BLOCK_BYTES as u64);
-        });
-    }
-
-    fn finalize<const OUT: usize>(mut self) -> [u8; OUT] {
-        let mut out = [0u8; OUT];
-        self.finalize_in_place(&mut out);
-        // `self` drops here, and `Drop` wipes the final chaining state.
-        out
-    }
-
-    /// FIPS 180-4 §5.1.1 padding and the final §6.2.2 compression(s), then
-    /// the leading `OUT` bytes of the big-endian final hash value into
-    /// `out`. The state is left holding the final chaining value; the
-    /// callers decide whether it is dropped (`finalize`) or replaced
-    /// (`finalize_reset`).
-    fn finalize_in_place<const OUT: usize>(&mut self, out: &mut [u8; OUT]) {
-        self.bit_len = self.bit_len.wrapping_add((self.pos as u64) * 8);
-        super::block_buffer::pad(
-            &mut self.block,
-            &mut self.pos,
-            &self.bit_len.to_be_bytes(),
-            |block| sha256::compress(&mut self.state, block),
-        );
-
-        let mut full = [0u8; sha256::STATE_WORDS * sha256::WORD_BYTES];
-        for (chunk, word) in full
-            .chunks_exact_mut(sha256::WORD_BYTES)
-            .zip(self.state.iter())
-        {
-            chunk.copy_from_slice(&word.to_be_bytes());
-        }
-        out.copy_from_slice(&full[..OUT]);
-        // SHA-224 truncates: the untransmitted state bytes stay secret.
-        crate::ct::zeroize_slice(full.as_mut_slice());
-    }
-
-    fn zeroize(&mut self) {
-        super::block_buffer::zeroize(
-            &mut self.state,
-            &mut self.block,
-            &mut self.pos,
-            &mut self.bit_len,
-        );
+super::block_buffer::merkle_damgard_core! {
+    /// The streaming core of SHA-224 and SHA-256: the FIPS 180-4 §5.1.1
+    /// padding (a 1 bit, zeros, and the 64-bit big-endian length) and the
+    /// §6.2.2 computation on each block. A digest is the leading bytes of
+    /// the big-endian final hash value.
+    struct Sha2_32Core {
+        word: u32,
+        state_words: sha256::STATE_WORDS,
+        block_bytes: sha256::BLOCK_BYTES,
+        length: u64,
+        to_bytes: to_be_bytes,
+        compress: sha256::compress,
     }
 }
 
-impl Drop for Sha2_32Core {
-    fn drop(&mut self) {
-        // Under HMAC the chaining state and buffered block are key material.
-        self.zeroize();
+super::block_buffer::merkle_damgard_core! {
+    /// The streaming core of SHA-384, SHA-512, SHA-512/224 and SHA-512/256:
+    /// the FIPS 180-4 §5.1.2 padding (a 1 bit, zeros, and the 128-bit
+    /// big-endian length) and the §6.4.2 computation on each block. A digest
+    /// is the leading bytes of the big-endian final hash value.
+    struct Sha2_64Core {
+        word: u64,
+        state_words: sha512::STATE_WORDS,
+        block_bytes: sha512::BLOCK_BYTES,
+        length: u128,
+        to_bytes: to_be_bytes,
+        compress: sha512::compress,
     }
 }
 
-#[derive(Clone)]
-struct Sha2_64Core {
-    state: [u64; sha512::STATE_WORDS],
-    block: [u8; sha512::BLOCK_BYTES],
-    pos: usize,
-    bit_len: u128,
-}
-
-impl Sha2_64Core {
-    fn new(iv: [u64; sha512::STATE_WORDS]) -> Self {
-        Self {
-            state: iv,
-            block: [0u8; sha512::BLOCK_BYTES],
-            pos: 0,
-            bit_len: 0,
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
-            sha512::compress(&mut self.state, block);
-            self.bit_len = self.bit_len.wrapping_add(8 * sha512::BLOCK_BYTES as u128);
-        });
-    }
-
-    fn finalize<const OUT: usize>(mut self) -> [u8; OUT] {
-        let mut out = [0u8; OUT];
-        self.finalize_in_place(&mut out);
-        // `self` drops here, and `Drop` wipes the final chaining state.
-        out
-    }
-
-    /// FIPS 180-4 §5.1.2 padding and the final §6.4.2 compression(s), then
-    /// the leading `OUT` bytes of the big-endian final hash value into
-    /// `out`. The state is left holding the final chaining value; the
-    /// callers decide whether it is dropped (`finalize`) or replaced
-    /// (`finalize_reset`).
-    fn finalize_in_place<const OUT: usize>(&mut self, out: &mut [u8; OUT]) {
-        self.bit_len = self.bit_len.wrapping_add((self.pos as u128) * 8);
-        super::block_buffer::pad(
-            &mut self.block,
-            &mut self.pos,
-            &self.bit_len.to_be_bytes(),
-            |block| sha512::compress(&mut self.state, block),
-        );
-
-        let mut full = [0u8; sha512::STATE_WORDS * sha512::WORD_BYTES];
-        for (chunk, word) in full
-            .chunks_exact_mut(sha512::WORD_BYTES)
-            .zip(self.state.iter())
-        {
-            chunk.copy_from_slice(&word.to_be_bytes());
-        }
-        out.copy_from_slice(&full[..OUT]);
-        // The truncated variants' untransmitted state bytes stay secret.
-        crate::ct::zeroize_slice(full.as_mut_slice());
-    }
-
-    fn zeroize(&mut self) {
-        super::block_buffer::zeroize(
-            &mut self.state,
-            &mut self.block,
-            &mut self.pos,
-            &mut self.bit_len,
-        );
-    }
-}
-
-impl Drop for Sha2_64Core {
-    fn drop(&mut self) {
-        // Under HMAC the chaining state and buffered block are key material.
-        self.zeroize();
-    }
-}
-
-macro_rules! define_sha2_32 {
-    ($name:ident, $out_len:expr, $iv:expr) => {
-        /// Streaming SHA-2 hasher from FIPS 180-4, built on the 32-bit
-        /// (eight-`u32`-word, 64-round) compression function over 64-byte
-        /// blocks.
+/// Define the public hashers of one SHA-2 line. Each is `$Core` started from
+/// its own initial hash value, with the final hash value truncated to
+/// `$out_len` bytes (FIPS 180-4 §6.3 and §6.5 to §6.7).
+macro_rules! define_sha2 {
+    (
+        core: $Core:ident,
+        word_bits: $word_bits:literal,
+        rounds: $rounds:literal,
+        block_bytes: $block_bytes:literal,
+        padding: $padding:literal,
+        length_bits: $length_bits:literal;
+        $($name:ident, $out_len:literal, $iv:expr;)+
+    ) => {$(
+        #[doc = concat!(
+            "Streaming SHA-2 hasher from FIPS 180-4, built on the ", $word_bits,
+            "-bit (eight-`u", $word_bits, "`-word, ", $rounds,
+            "-round) compression function over ", $block_bytes, "-byte blocks."
+        )]
         ///
-        #[doc = concat!("`", stringify!($name), "` starts from its own FIPS 180-4")]
-        /// §5.3 initial hash value and returns the leading
-        #[doc = concat!(stringify!($out_len), " bytes of the big-endian-serialized")]
-        /// 256-bit final state.
+        #[doc = concat!(
+            "`", stringify!($name), "` starts from its own FIPS 180-4 §5.3 initial hash ",
+            "value and returns the leading ", $out_len, " bytes of the big-endian final ",
+            "hash value; the distinct initial values keep the variants of one line ",
+            "domain-separated."
+        )]
         #[derive(Clone)]
         pub struct $name {
-            inner: Sha2_32Core,
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
-            }
+            inner: $Core,
         }
 
         impl $name {
-            /// Message block size in bytes: this 32-bit SHA-2 line compresses
-            /// 512-bit (64-byte) blocks, and FIPS 180-4 §5.1.1 padding fills
-            /// the final block to that boundary.
-            pub const BLOCK_LEN: usize = 64;
-            /// Digest length in bytes: the digest keeps the leading
-            #[doc = concat!(stringify!($out_len), " bytes of the 32-byte final state.")]
+            #[doc = concat!(
+                "Message block size in bytes: FIPS 180-4 ", $padding,
+                " padding fills the final ", $block_bytes, "-byte block to that boundary."
+            )]
+            pub const BLOCK_LEN: usize = $block_bytes;
+            #[doc = concat!(
+                "Digest length in bytes: the leading ", $out_len,
+                " bytes of the final hash value."
+            )]
             pub const OUTPUT_LEN: usize = $out_len;
 
             /// Begin hashing from this variant's FIPS 180-4 §5.3 initial hash
             /// value, with an empty block buffer and a zero message length.
             #[must_use]
             pub fn new() -> Self {
-                Self {
-                    inner: Sha2_32Core::new($iv),
-                }
+                <Self as Digest>::new()
             }
 
-            /// Absorb `data` into the running hash, buffering any partial
-            /// 64-byte block; splitting a message across calls produces the
-            /// same digest as hashing it in one call.
+            #[doc = concat!(
+                "Absorb `data` into the running hash, buffering any partial ", $block_bytes,
+                "-byte block; splitting a message across calls produces the same digest ",
+                "as hashing it in one call."
+            )]
             pub fn update(&mut self, data: &[u8]) {
-                self.inner.update(data);
+                Digest::update(self, data);
             }
 
-            /// Consume the hasher: apply FIPS 180-4 §5.1.1 padding (a `0x80`
-            /// byte, zeros, and the 64-bit big-endian message bit length),
-            /// compress the final block, and return the digest.
+            #[doc = concat!(
+                "Consume the hasher: apply FIPS 180-4 ", $padding,
+                " padding (a `0x80` byte, zeros, and the ", $length_bits,
+                "-bit big-endian message bit length), compress the final block, and ",
+                "return the digest."
+            )]
             #[must_use]
             pub fn finalize(self) -> [u8; $out_len] {
-                self.inner.finalize::<$out_len>()
+                self.inner.finalize()
             }
 
             /// One-shot hash of `data`, equivalent to `new` + `update` +
@@ -514,231 +409,69 @@ macro_rules! define_sha2_32 {
             }
         }
 
-        impl Digest for $name {
-            const BLOCK_LEN: usize = 64;
-            const OUTPUT_LEN: usize = $out_len;
-
-            fn new() -> Self {
-                Self::new()
-            }
-
-            fn update(&mut self, data: &[u8]) {
-                self.inner.update(data);
-            }
-
-            fn finalize_into(mut self, out: &mut [u8]) {
-                let out: &mut [u8; $out_len] = out.try_into().expect("wrong digest length");
-                self.inner.finalize_in_place::<$out_len>(out);
-            }
-
-            fn finalize_reset(&mut self, out: &mut [u8]) {
-                let out: &mut [u8; $out_len] = out.try_into().expect("wrong digest length");
-                self.inner.finalize_in_place::<$out_len>(out);
-                // Assigning a fresh core drops the consumed one, and `Drop`
-                // wipes its chaining state and block buffer.
-                self.inner = Sha2_32Core::new($iv);
-            }
-
-            fn zeroize(&mut self) {
-                self.inner.zeroize();
-            }
-        }
-    };
+        super::block_buffer::impl_digest_over_core!(
+            $name,
+            $Core,
+            block_len: $block_bytes,
+            output_len: $out_len,
+            iv: $iv
+        );
+    )+};
 }
 
-macro_rules! define_sha2_64 {
-    ($name:ident, $out_len:expr, $iv:expr) => {
-        /// Streaming SHA-2 hasher from FIPS 180-4, built on the 64-bit
-        /// (eight-`u64`-word, 80-round) compression function over 128-byte
-        /// blocks.
-        ///
-        #[doc = concat!("`", stringify!($name), "` starts from its own FIPS 180-4")]
-        /// §5.3 initial hash value and returns the leading
-        #[doc = concat!(stringify!($out_len), " bytes of the big-endian-serialized")]
-        /// 512-bit final state; the distinct initial values keep the
-        /// truncated variants domain-separated from SHA-512.
-        #[derive(Clone)]
-        pub struct $name {
-            inner: Sha2_64Core,
-        }
+define_sha2! {
+    core: Sha2_32Core,
+    word_bits: 32,
+    rounds: 64,
+    block_bytes: 64,
+    padding: "§5.1.1",
+    length_bits: 64;
 
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
+    // FIPS 180-4 §5.3.2 initial hash value H(0) for SHA-224.
+    Sha224, 28, [
+        0xc105_9ed8, 0x367c_d507, 0x3070_dd17, 0xf70e_5939,
+        0xffc0_0b31, 0x6858_1511, 0x64f9_8fa7, 0xbefa_4fa4,
+    ];
 
-        impl $name {
-            /// Message block size in bytes: this 64-bit SHA-2 line compresses
-            /// 1024-bit (128-byte) blocks, and FIPS 180-4 §5.1.2 padding fills
-            /// the final block to that boundary.
-            pub const BLOCK_LEN: usize = 128;
-            /// Digest length in bytes: the digest keeps the leading
-            #[doc = concat!(stringify!($out_len), " bytes of the 64-byte final state.")]
-            pub const OUTPUT_LEN: usize = $out_len;
-
-            /// Begin hashing from this variant's FIPS 180-4 §5.3 initial hash
-            /// value, with an empty block buffer and a zero message length.
-            #[must_use]
-            pub fn new() -> Self {
-                Self {
-                    inner: Sha2_64Core::new($iv),
-                }
-            }
-
-            /// Absorb `data` into the running hash, buffering any partial
-            /// 128-byte block; splitting a message across calls produces the
-            /// same digest as hashing it in one call.
-            pub fn update(&mut self, data: &[u8]) {
-                self.inner.update(data);
-            }
-
-            /// Consume the hasher: apply FIPS 180-4 §5.1.2 padding (a `0x80`
-            /// byte, zeros, and the 128-bit big-endian message bit length),
-            /// compress the final block, and return the digest.
-            #[must_use]
-            pub fn finalize(self) -> [u8; $out_len] {
-                self.inner.finalize::<$out_len>()
-            }
-
-            /// One-shot hash of `data`, equivalent to `new` + `update` +
-            /// `finalize`; returns a fixed-size array rather than the `Vec`
-            /// of the `Digest::digest` trait helper.
-            #[must_use]
-            pub fn digest(data: &[u8]) -> [u8; $out_len] {
-                let mut h = Self::new();
-                h.update(data);
-                h.finalize()
-            }
-        }
-
-        impl Digest for $name {
-            const BLOCK_LEN: usize = 128;
-            const OUTPUT_LEN: usize = $out_len;
-
-            fn new() -> Self {
-                Self::new()
-            }
-
-            fn update(&mut self, data: &[u8]) {
-                self.inner.update(data);
-            }
-
-            fn finalize_into(mut self, out: &mut [u8]) {
-                let out: &mut [u8; $out_len] = out.try_into().expect("wrong digest length");
-                self.inner.finalize_in_place::<$out_len>(out);
-            }
-
-            fn finalize_reset(&mut self, out: &mut [u8]) {
-                let out: &mut [u8; $out_len] = out.try_into().expect("wrong digest length");
-                self.inner.finalize_in_place::<$out_len>(out);
-                // Assigning a fresh core drops the consumed one, and `Drop`
-                // wipes its chaining state and block buffer.
-                self.inner = Sha2_64Core::new($iv);
-            }
-
-            fn zeroize(&mut self) {
-                self.inner.zeroize();
-            }
-        }
-    };
+    // FIPS 180-4 §5.3.3 initial hash value H(0) for SHA-256.
+    Sha256, 32, [
+        0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a,
+        0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19,
+    ];
 }
 
-// FIPS 180-4 §5.3.2 initial hash value H(0) for SHA-224.
-define_sha2_32!(
-    Sha224,
-    28,
-    [
-        0xc105_9ed8,
-        0x367c_d507,
-        0x3070_dd17,
-        0xf70e_5939,
-        0xffc0_0b31,
-        0x6858_1511,
-        0x64f9_8fa7,
-        0xbefa_4fa4,
-    ]
-);
+define_sha2! {
+    core: Sha2_64Core,
+    word_bits: 64,
+    rounds: 80,
+    block_bytes: 128,
+    padding: "§5.1.2",
+    length_bits: 128;
 
-// FIPS 180-4 §5.3.3 initial hash value H(0) for SHA-256.
-define_sha2_32!(
-    Sha256,
-    32,
-    [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ]
-);
+    // FIPS 180-4 §5.3.4 initial hash value H(0) for SHA-384.
+    Sha384, 48, [
+        0xcbbb_9d5d_c105_9ed8, 0x629a_292a_367c_d507, 0x9159_015a_3070_dd17, 0x152f_ecd8_f70e_5939,
+        0x6733_2667_ffc0_0b31, 0x8eb4_4a87_6858_1511, 0xdb0c_2e0d_64f9_8fa7, 0x47b5_481d_befa_4fa4,
+    ];
 
-// FIPS 180-4 §5.3.4 initial hash value H(0) for SHA-384.
-define_sha2_64!(
-    Sha384,
-    48,
-    [
-        0xcbbb_9d5d_c105_9ed8,
-        0x629a_292a_367c_d507,
-        0x9159_015a_3070_dd17,
-        0x152f_ecd8_f70e_5939,
-        0x6733_2667_ffc0_0b31,
-        0x8eb4_4a87_6858_1511,
-        0xdb0c_2e0d_64f9_8fa7,
-        0x47b5_481d_befa_4fa4,
-    ]
-);
+    // FIPS 180-4 §5.3.5 initial hash value H(0) for SHA-512.
+    Sha512, 64, [
+        0x6a09_e667_f3bc_c908, 0xbb67_ae85_84ca_a73b, 0x3c6e_f372_fe94_f82b, 0xa54f_f53a_5f1d_36f1,
+        0x510e_527f_ade6_82d1, 0x9b05_688c_2b3e_6c1f, 0x1f83_d9ab_fb41_bd6b, 0x5be0_cd19_137e_2179,
+    ];
 
-// FIPS 180-4 §5.3.5 initial hash value H(0) for SHA-512.
-define_sha2_64!(
-    Sha512,
-    64,
-    [
-        0x6a09_e667_f3bc_c908,
-        0xbb67_ae85_84ca_a73b,
-        0x3c6e_f372_fe94_f82b,
-        0xa54f_f53a_5f1d_36f1,
-        0x510e_527f_ade6_82d1,
-        0x9b05_688c_2b3e_6c1f,
-        0x1f83_d9ab_fb41_bd6b,
-        0x5be0_cd19_137e_2179,
-    ]
-);
+    // FIPS 180-4 §5.3.6.1 initial hash value H(0) for SHA-512/224.
+    Sha512_224, 28, [
+        0x8c3d_37c8_1954_4da2, 0x73e1_9966_89dc_d4d6, 0x1dfa_b7ae_32ff_9c82, 0x679d_d514_582f_9fcf,
+        0x0f6d_2b69_7bd4_4da8, 0x77e3_6f73_04c4_8942, 0x3f9d_85a8_6a1d_36c8, 0x1112_e6ad_91d6_92a1,
+    ];
 
-// FIPS 180-4 §5.3.6.1 initial hash value H(0) for SHA-512/224.
-define_sha2_64!(
-    Sha512_224,
-    28,
-    [
-        0x8c3d_37c8_1954_4da2,
-        0x73e1_9966_89dc_d4d6,
-        0x1dfa_b7ae_32ff_9c82,
-        0x679d_d514_582f_9fcf,
-        0x0f6d_2b69_7bd4_4da8,
-        0x77e3_6f73_04c4_8942,
-        0x3f9d_85a8_6a1d_36c8,
-        0x1112_e6ad_91d6_92a1,
-    ]
-);
-
-// FIPS 180-4 §5.3.6.2 initial hash value H(0) for SHA-512/256.
-define_sha2_64!(
-    Sha512_256,
-    32,
-    [
-        0x2231_2194_fc2b_f72c,
-        0x9f55_5fa3_c84c_64c2,
-        0x2393_b86b_6f53_b151,
-        0x9638_7719_5940_eabd,
-        0x9628_3ee2_a88e_ffe3,
-        0xbe5e_1e25_5386_3992,
-        0x2b01_99fc_2c85_b8aa,
-        0x0eb7_2ddc_81c5_2ca2,
-    ]
-);
+    // FIPS 180-4 §5.3.6.2 initial hash value H(0) for SHA-512/256.
+    Sha512_256, 32, [
+        0x2231_2194_fc2b_f72c, 0x9f55_5fa3_c84c_64c2, 0x2393_b86b_6f53_b151, 0x9638_7719_5940_eabd,
+        0x9628_3ee2_a88e_ffe3, 0xbe5e_1e25_5386_3992, 0x2b01_99fc_2c85_b8aa, 0x0eb7_2ddc_81c5_2ca2,
+    ];
+}
 
 #[cfg(test)]
 mod tests {
@@ -813,7 +546,10 @@ mod tests {
     fn sha256_empty() {
         assert_eq!(
             encode_hex(&Sha256::digest(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb924".to_owned() + "27ae41e4649b934ca495991b7852b855"
+            concat!(
+                "e3b0c44298fc1c149afbf4c8996fb924",
+                "27ae41e4649b934ca495991b7852b855"
+            )
         );
     }
 
@@ -825,7 +561,10 @@ mod tests {
         h.update(b"c");
         assert_eq!(
             encode_hex(&h.finalize()),
-            "ba7816bf8f01cfea414140de5dae2223".to_owned() + "b00361a396177a9cb410ff61f20015ad"
+            concat!(
+                "ba7816bf8f01cfea414140de5dae2223",
+                "b00361a396177a9cb410ff61f20015ad"
+            )
         );
     }
 
@@ -833,9 +572,11 @@ mod tests {
     fn sha384_empty() {
         assert_eq!(
             encode_hex(&Sha384::digest(b"")),
-            "38b060a751ac96384cd9327eb1b1e36a".to_owned()
-                + "21fdb71114be07434c0cc7bf63f6e1da"
-                + "274edebfe76f65fbd51ad2f14898b95b"
+            concat!(
+                "38b060a751ac96384cd9327eb1b1e36a",
+                "21fdb71114be07434c0cc7bf63f6e1da",
+                "274edebfe76f65fbd51ad2f14898b95b"
+            )
         );
     }
 
@@ -847,9 +588,11 @@ mod tests {
         h.update(b"c");
         assert_eq!(
             encode_hex(&h.finalize()),
-            "cb00753f45a35e8bb5a03d699ac65007".to_owned()
-                + "272c32ab0eded1631a8b605a43ff5bed"
-                + "8086072ba1e7cc2358baeca134c825a7"
+            concat!(
+                "cb00753f45a35e8bb5a03d699ac65007",
+                "272c32ab0eded1631a8b605a43ff5bed",
+                "8086072ba1e7cc2358baeca134c825a7"
+            )
         );
     }
 
@@ -857,10 +600,12 @@ mod tests {
     fn sha512_empty() {
         assert_eq!(
             encode_hex(&Sha512::digest(b"")),
-            "cf83e1357eefb8bdf1542850d66d8007".to_owned()
-                + "d620e4050b5715dc83f4a921d36ce9ce"
-                + "47d0d13c5d85f2b0ff8318d2877eec2f"
-                + "63b931bd47417a81a538327af927da3e"
+            concat!(
+                "cf83e1357eefb8bdf1542850d66d8007",
+                "d620e4050b5715dc83f4a921d36ce9ce",
+                "47d0d13c5d85f2b0ff8318d2877eec2f",
+                "63b931bd47417a81a538327af927da3e"
+            )
         );
     }
 
@@ -872,10 +617,12 @@ mod tests {
         h.update(b"c");
         assert_eq!(
             encode_hex(&h.finalize()),
-            "ddaf35a193617abacc417349ae204131".to_owned()
-                + "12e6fa4e89a97ea20a9eeee64b55d39a"
-                + "2192992a274fc1a836ba3c23a3feebbd"
-                + "454d4423643ce80e2a9ac94fa54ca49f"
+            concat!(
+                "ddaf35a193617abacc417349ae204131",
+                "12e6fa4e89a97ea20a9eeee64b55d39a",
+                "2192992a274fc1a836ba3c23a3feebbd",
+                "454d4423643ce80e2a9ac94fa54ca49f"
+            )
         );
     }
 
@@ -903,7 +650,10 @@ mod tests {
     fn sha512_256_empty() {
         assert_eq!(
             encode_hex(&Sha512_256::digest(b"")),
-            "c672b8d1ef56ed28ab87c3622c511406".to_owned() + "9bdd3ad7b8f9737498d0c01ecef0967a"
+            concat!(
+                "c672b8d1ef56ed28ab87c3622c511406",
+                "9bdd3ad7b8f9737498d0c01ecef0967a"
+            )
         );
     }
 
@@ -915,74 +665,11 @@ mod tests {
         h.update(b"c");
         assert_eq!(
             encode_hex(&h.finalize()),
-            "53048e2681941ef99b2e29b76b4c7dab".to_owned() + "e4c2d0c634fc6d46e0e2f13107e7af23"
+            concat!(
+                "53048e2681941ef99b2e29b76b4c7dab",
+                "e4c2d0c634fc6d46e0e2f13107e7af23"
+            )
         );
-    }
-
-    #[test]
-    fn sha256_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha256", "-binary"], msg)
-            .or_skip("sha256_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha256::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha224_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha224", "-binary"], msg)
-            .or_skip("sha224_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha224::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha384_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha384", "-binary"], msg)
-            .or_skip("sha384_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha384::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha512_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha512", "-binary"], msg)
-            .or_skip("sha512_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha512::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha512_224_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha512-224", "-binary"], msg)
-            .or_skip("sha512_224_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha512_224::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha512_256_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha512-256", "-binary"], msg)
-            .or_skip("sha512_256_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha512_256::digest(msg).as_slice(), expected.as_slice());
     }
 
     /// The first `count` primes, by trial division.

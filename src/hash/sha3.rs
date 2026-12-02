@@ -27,8 +27,8 @@ const STATE_BYTES: usize = LANES * LANE_BYTES;
 const ROUNDS: usize = 24;
 
 /// FIPS 202 §6: the rate is what the capacity leaves of the state, and the
-/// capacity is twice the security strength — for the fixed-output functions,
-/// twice the digest length.
+/// capacity is twice the security strength, which for the fixed-output
+/// functions is twice the digest length.
 const fn rate_bytes(capacity_bits: usize) -> usize {
     STATE_BYTES - capacity_bits / 8
 }
@@ -96,7 +96,7 @@ fn keccak_f1600(state: &mut [u64; LANES]) {
     keccak_f1600_soft(state);
 }
 
-// Pure-Rust fallback — 24 rounds of theta → rho → pi → chi → iota.
+// The portable path: 24 rounds of theta → rho → pi → chi → iota.
 fn keccak_f1600_soft(state: &mut [u64; LANES]) {
     // Round scratch lives outside the loop so one wipe clears the last round:
     // `b` is the state just before chi, which determines the output state,
@@ -232,10 +232,7 @@ unsafe fn keccak_f1600_sha3(state: &mut [u64; LANES]) {
             }
         }
 
-        // === Rho + Pi (scalar) ===
-        // Each of the 24 non-zero-rotation lanes has a unique RHO value, so
-        // XAR (which applies the same rotation to both elements of a pair)
-        // gives no advantage.  Keep the existing scalar loop.
+        // === Rho + Pi (scalar, as the function's header explains) ===
         for i in 0..LANES {
             b[PI[i]] = state[i].rotate_left(RHO[i]);
         }
@@ -246,7 +243,7 @@ unsafe fn keccak_f1600_sha3(state: &mut [u64; LANES]) {
         // vbcaxq_u64(a, b, c) = a ^ (b & !c), elementwise.
         // Process each row of 5 lanes as two SIMD pairs + one scalar.
         for y in 0..ROW {
-            let r = y * 5;
+            let r = y * ROW;
             // x=0: BCAX(b[0], b[2], b[1])    x=1: BCAX(b[1], b[3], b[2])
             let chi01 = vbcaxq_u64(
                 u64x2(b[r], b[r + 1]),
@@ -278,11 +275,14 @@ unsafe fn keccak_f1600_sha3(state: &mut [u64; LANES]) {
 #[inline]
 fn absorb_block<const RATE: usize>(state: &mut [u64; LANES], block: &[u8; RATE]) {
     debug_assert_eq!(RATE % LANE_BYTES, 0, "Keccak rate must be lane-aligned");
-    let lanes = RATE / 8;
+    let lanes = RATE / LANE_BYTES;
     let mut i = 0usize;
     while i < lanes {
-        let lane = u64::from_le_bytes(block[i * 8..i * 8 + 8].try_into().unwrap());
-        state[i] ^= lane;
+        let at = i * LANE_BYTES;
+        let lane = block[at..at + LANE_BYTES]
+            .try_into()
+            .expect("a lane-sized slice");
+        state[i] ^= u64::from_le_bytes(lane);
         i += 1;
     }
     keccak_f1600(state);
@@ -292,10 +292,11 @@ fn absorb_block<const RATE: usize>(state: &mut [u64; LANES], block: &[u8; RATE])
 /// place so no temporary copy of the output block is left behind.
 #[inline]
 fn load_rate_bytes<const RATE: usize>(state: &[u64; LANES], out: &mut [u8; RATE]) {
-    let lanes = RATE / 8;
+    let lanes = RATE / LANE_BYTES;
     let mut i = 0usize;
     while i < lanes {
-        out[i * 8..i * 8 + 8].copy_from_slice(&state[i].to_le_bytes());
+        let at = i * LANE_BYTES;
+        out[at..at + LANE_BYTES].copy_from_slice(&state[i].to_le_bytes());
         i += 1;
     }
 }
@@ -311,7 +312,7 @@ fn load_rate_bytes<const RATE: usize>(state: &[u64; LANES], out: &mut [u8; RATE]
 /// have been emitted. Every value wipes itself on drop.
 #[derive(Clone)]
 struct Keccak<const RATE: usize> {
-    state: [u64; 25],
+    state: [u64; LANES],
     block: [u8; RATE],
     pos: usize,
     squeezing: bool,
@@ -328,7 +329,7 @@ impl<const RATE: usize> Keccak<RATE> {
     /// (Algorithm 8, step 5).
     fn new() -> Self {
         Self {
-            state: [0u64; 25],
+            state: [0u64; LANES],
             block: [0u8; RATE],
             pos: 0,
             squeezing: false,
@@ -351,20 +352,11 @@ impl<const RATE: usize> Keccak<RATE> {
     ///
     /// Panics once the sponge is squeezing: a sponge cannot absorb more
     /// input after its output has begun.
-    fn update(&mut self, mut data: &[u8]) {
+    fn update(&mut self, data: &[u8]) {
         assert!(!self.squeezing, "cannot absorb after squeezing");
-        while !data.is_empty() {
-            let take = (RATE - self.pos).min(data.len());
-            self.block[self.pos..self.pos + take].copy_from_slice(&data[..take]);
-            self.pos += take;
-            data = &data[take..];
-
-            if self.pos == RATE {
-                absorb_block(&mut self.state, &self.block);
-                self.block = [0u8; RATE];
-                self.pos = 0;
-            }
-        }
+        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
+            absorb_block(&mut self.state, block);
+        });
     }
 
     /// Finish absorbing in place and enter the squeezing phase.
@@ -637,7 +629,10 @@ mod tests {
     fn sha3_224_empty() {
         assert_eq!(
             encode_hex(&Sha3_224::digest(b"")),
-            "6b4e03423667dbb73b6e15454f0eb1ab".to_owned() + "d4597f9a1b078e3f5b5a6bc7"
+            concat!(
+                "6b4e03423667dbb73b6e15454f0eb1ab",
+                "d4597f9a1b078e3f5b5a6bc7"
+            )
         );
     }
 
@@ -645,7 +640,10 @@ mod tests {
     fn sha3_256_empty() {
         assert_eq!(
             encode_hex(&Sha3_256::digest(b"")),
-            "a7ffc6f8bf1ed76651c14756a061d662".to_owned() + "f580ff4de43b49fa82d80a4b80f8434a"
+            concat!(
+                "a7ffc6f8bf1ed76651c14756a061d662",
+                "f580ff4de43b49fa82d80a4b80f8434a"
+            )
         );
     }
 
@@ -657,7 +655,10 @@ mod tests {
         h.update(b"c");
         assert_eq!(
             encode_hex(&h.finalize()),
-            "3a985da74fe225b2045c172d6bd390bd".to_owned() + "855f086e3e9d525b46bfe24511431532"
+            concat!(
+                "3a985da74fe225b2045c172d6bd390bd",
+                "855f086e3e9d525b46bfe24511431532"
+            )
         );
     }
 
@@ -665,9 +666,11 @@ mod tests {
     fn sha3_384_empty() {
         assert_eq!(
             encode_hex(&Sha3_384::digest(b"")),
-            "0c63a75b845e4f7d01107d852e4c2485".to_owned()
-                + "c51a50aaaa94fc61995e71bbee983a2a"
-                + "c3713831264adb47fb6bd1e058d5f004"
+            concat!(
+                "0c63a75b845e4f7d01107d852e4c2485",
+                "c51a50aaaa94fc61995e71bbee983a2a",
+                "c3713831264adb47fb6bd1e058d5f004"
+            )
         );
     }
 
@@ -675,10 +678,12 @@ mod tests {
     fn sha3_512_empty() {
         assert_eq!(
             encode_hex(&Sha3_512::digest(b"")),
-            "a69f73cca23a9ac5c8b567dc185a756e".to_owned()
-                + "97c982164fe25859e0d1dcc1475c80a6"
-                + "15b2123af1f5f94c11e3e9402c3ac558"
-                + "f500199d95b6d3e301758586281dcd26"
+            concat!(
+                "a69f73cca23a9ac5c8b567dc185a756e",
+                "97c982164fe25859e0d1dcc1475c80a6",
+                "15b2123af1f5f94c11e3e9402c3ac558",
+                "f500199d95b6d3e301758586281dcd26"
+            )
         );
     }
 
@@ -688,7 +693,10 @@ mod tests {
         Shake128::digest(b"", &mut out);
         assert_eq!(
             encode_hex(&out),
-            "7f9c2ba4e88f827d616045507605853e".to_owned() + "d73b8093f6efbc88eb1a6eacfa66ef26"
+            concat!(
+                "7f9c2ba4e88f827d616045507605853e",
+                "d73b8093f6efbc88eb1a6eacfa66ef26"
+            )
         );
     }
 
@@ -702,7 +710,10 @@ mod tests {
         xof.squeeze(&mut out);
         assert_eq!(
             encode_hex(&out),
-            "5881092dd818bf5cf8a3ddb793fbcba7".to_owned() + "4097d5c526a6d35f97b83351940f2cc8"
+            concat!(
+                "5881092dd818bf5cf8a3ddb793fbcba7",
+                "4097d5c526a6d35f97b83351940f2cc8"
+            )
         );
     }
 
@@ -729,55 +740,13 @@ mod tests {
         Shake256::digest(b"", &mut out);
         assert_eq!(
             encode_hex(&out),
-            "46b9dd2b0ba88d13233b3feb743eeb24".to_owned()
-                + "3fcd52ea62b81b82b50c27646ed5762f"
-                + "d75dc4ddd8c0f200cb05019d67b592f6"
-                + "fc821c49479ab48640292eacb3b7c4be"
+            concat!(
+                "46b9dd2b0ba88d13233b3feb743eeb24",
+                "3fcd52ea62b81b82b50c27646ed5762f",
+                "d75dc4ddd8c0f200cb05019d67b592f6",
+                "fc821c49479ab48640292eacb3b7c4be"
+            )
         );
-    }
-
-    #[test]
-    fn sha3_224_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha3-224", "-binary"], msg)
-            .or_skip("sha3_224_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha3_224::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha3_256_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha3-256", "-binary"], msg)
-            .or_skip("sha3_256_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha3_256::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha3_384_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha3-384", "-binary"], msg)
-            .or_skip("sha3_384_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha3_384::digest(msg).as_slice(), expected.as_slice());
-    }
-
-    #[test]
-    fn sha3_512_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha3-512", "-binary"], msg)
-            .or_skip("sha3_512_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha3_512::digest(msg).as_slice(), expected.as_slice());
     }
 
     /// `Xof::update` after the first squeeze panics: the sponge is in output

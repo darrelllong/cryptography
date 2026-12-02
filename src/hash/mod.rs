@@ -240,6 +240,41 @@ mod tests {
         );
     }
 
+    /// Cross-check `H` against `openssl dgst <flag>` on one short message,
+    /// through the one-shot trait method.
+    fn matches_openssl<H: Digest>(flag: &str, test: &str) {
+        let msg = b"The quick brown fox jumps over the lazy dog";
+        let Some(expected) = openssl(&["dgst", flag, "-binary"], msg).or_skip(test) else {
+            return;
+        };
+        assert_eq!(H::digest(msg), expected, "{test}");
+    }
+
+    macro_rules! matches_openssl_tests {
+        ($($test:ident: $hash:ty, $flag:literal;)*) => {$(
+            #[test]
+            fn $test() {
+                matches_openssl::<$hash>($flag, stringify!($test));
+            }
+        )*};
+    }
+
+    matches_openssl_tests! {
+        md5_matches_openssl: Md5, "-md5";
+        ripemd160_matches_openssl: Ripemd160, "-ripemd160";
+        sha1_matches_openssl: Sha1, "-sha1";
+        sha224_matches_openssl: Sha224, "-sha224";
+        sha256_matches_openssl: Sha256, "-sha256";
+        sha384_matches_openssl: Sha384, "-sha384";
+        sha512_matches_openssl: Sha512, "-sha512";
+        sha512_224_matches_openssl: Sha512_224, "-sha512-224";
+        sha512_256_matches_openssl: Sha512_256, "-sha512-256";
+        sha3_224_matches_openssl: Sha3_224, "-sha3-224";
+        sha3_256_matches_openssl: Sha3_256, "-sha3-256";
+        sha3_384_matches_openssl: Sha3_384, "-sha3-384";
+        sha3_512_matches_openssl: Sha3_512, "-sha3-512";
+    }
+
     /// `finalize_reset` leaves every digest type a fresh instance: a second
     /// message hashed through the same value equals a fresh one-shot digest,
     /// and the value equals `new()` in every observable way (`Clone` of a

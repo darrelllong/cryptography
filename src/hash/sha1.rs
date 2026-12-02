@@ -6,7 +6,6 @@
 
 use super::Digest;
 
-// FIPS 180-4 §5.3.1 initial hash value H(0) for SHA-1.
 /// FIPS 180-4 §1: SHA-1 works on 512-bit blocks of 32-bit words, keeps five of
 /// them as the hash value, runs eighty rounds, and produces 160 bits.
 const BLOCK_BYTES: usize = 64;
@@ -17,6 +16,7 @@ const DIGEST_BYTES: usize = STATE_WORDS * WORD_BYTES;
 /// The first sixteen schedule words are the block itself (§6.1.2 step 1).
 const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
 
+/// FIPS 180-4 §5.3.1: the initial hash value H(0) of SHA-1.
 const IV: [u32; STATE_WORDS] = [
     0x6745_2301,
     0xEFCD_AB89,
@@ -128,6 +128,21 @@ fn compress(H: &mut [u32; STATE_WORDS], block: &[u8; BLOCK_BYTES]) {
     crate::ct::zeroize_slice(W.as_mut_slice());
 }
 
+super::block_buffer::merkle_damgard_core! {
+    /// FIPS 180-4 over a message of any length: the §5.1.1 padding (a 1 bit,
+    /// zeros, and the 64-bit big-endian length), the §6.1.2 computation on
+    /// each block, and as the digest the big-endian final hash value H_0 to
+    /// H_4.
+    struct Sha1Core {
+        word: u32,
+        state_words: STATE_WORDS,
+        block_bytes: BLOCK_BYTES,
+        length: u64,
+        to_bytes: to_be_bytes,
+        compress: compress,
+    }
+}
+
 /// Streaming SHA-1 state (FIPS 180-4).
 ///
 /// Absorbs input in 64-byte blocks via [`Sha1::update`] and produces a 20-byte
@@ -138,16 +153,7 @@ fn compress(H: &mut [u32; STATE_WORDS], block: &[u8; BLOCK_BYTES]) {
 /// interoperability or HMAC, per the module warning.
 #[derive(Clone)]
 pub struct Sha1 {
-    state: [u32; STATE_WORDS],
-    block: [u8; BLOCK_BYTES],
-    pos: usize,
-    bit_len: u64,
-}
-
-impl Default for Sha1 {
-    fn default() -> Self {
-        Self::new()
-    }
+    inner: Sha1Core,
 }
 
 impl Sha1 {
@@ -177,11 +183,8 @@ impl Sha1 {
     /// return the 20-byte digest (state words serialized big-endian). Keep a
     /// [`Clone`] beforehand if the stream must continue past this point.
     #[must_use]
-    pub fn finalize(mut self) -> [u8; 20] {
-        let mut out = [0u8; 20];
-        self.finalize_in_place(&mut out);
-        // `self` drops here, and `Drop` wipes the final chaining state.
-        out
+    pub fn finalize(self) -> [u8; 20] {
+        self.inner.finalize()
     }
 
     /// One-shot convenience: hash `data` in a single call. Equivalent to
@@ -192,111 +195,22 @@ impl Sha1 {
         h.update(data);
         h.finalize()
     }
-
-    /// FIPS 180-4 §5.1.1 padding and the final §6.1.2 compression(s), then
-    /// the big-endian chaining value into `out` (§6.1.2, the final step). The
-    /// state is left holding the final chaining value; the callers decide
-    /// whether it is dropped (`finalize`) or replaced (`finalize_reset`).
-    fn finalize_in_place(&mut self, out: &mut [u8; 20]) {
-        self.bit_len = self.bit_len.wrapping_add((self.pos as u64) * 8);
-
-        super::block_buffer::pad(
-            &mut self.block,
-            &mut self.pos,
-            &self.bit_len.to_be_bytes(),
-            |block| compress(&mut self.state, block),
-        );
-
-        for (chunk, word) in out.chunks_exact_mut(WORD_BYTES).zip(self.state.iter()) {
-            chunk.copy_from_slice(&word.to_be_bytes());
-        }
-    }
 }
 
-// The bodies of `new` and `update` live here; the same-named inherent
-// methods delegate through the trait path, so neither pair can turn into
-// silent recursion if one half is removed.
-impl Digest for Sha1 {
-    const BLOCK_LEN: usize = BLOCK_BYTES;
-    const OUTPUT_LEN: usize = DIGEST_BYTES;
-
-    /// The FIPS 180-4 §5.3.1 initial hash value and an empty message.
-    fn new() -> Self {
-        Self {
-            state: IV,
-            block: [0u8; BLOCK_BYTES],
-            pos: 0,
-            bit_len: 0,
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
-            compress(&mut self.state, block);
-            self.bit_len = self.bit_len.wrapping_add(8 * BLOCK_BYTES as u64);
-        });
-    }
-
-    fn finalize_into(mut self, out: &mut [u8]) {
-        let out: &mut [u8; 20] = out.try_into().expect("wrong digest length");
-        self.finalize_in_place(out);
-    }
-
-    fn finalize_reset(&mut self, out: &mut [u8]) {
-        let out: &mut [u8; 20] = out.try_into().expect("wrong digest length");
-        self.finalize_in_place(out);
-        // Assigning a fresh value drops the consumed one, and `Drop` wipes
-        // its chaining state and block buffer.
-        *self = <Self as Digest>::new();
-    }
-
-    fn zeroize(&mut self) {
-        super::block_buffer::zeroize(
-            &mut self.state,
-            &mut self.block,
-            &mut self.pos,
-            &mut self.bit_len,
-        );
-    }
-}
-
-impl Drop for Sha1 {
-    fn drop(&mut self) {
-        // Under HMAC the chaining state and buffered block are key material.
-        Digest::zeroize(self);
-    }
-}
+super::block_buffer::impl_digest_over_core!(
+    Sha1,
+    Sha1Core,
+    block_len: BLOCK_BYTES,
+    output_len: DIGEST_BYTES,
+    iv: IV
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_utils::encode_hex;
 
-    /// `finalize_reset` leaves a fresh instance, `zeroize` scrubs the whole
-    /// state, and the type wipes itself on drop.
-    #[test]
-    fn finalize_reset_and_zeroize_scrub_the_state() {
-        let msg = b"HMAC feeds key material through this state";
-        let mut h = Sha1::new();
-        h.update(msg);
-        let mut out = [0u8; 20];
-        crate::hash::Digest::finalize_reset(&mut h, &mut out);
-        assert_eq!(out, Sha1::digest(msg));
-        assert_eq!(
-            (h.state, h.block, h.pos, h.bit_len),
-            (IV, [0u8; 64], 0, 0),
-            "finalize_reset leaves a fresh instance"
-        );
-
-        let mut h = Sha1::new();
-        h.update(b"a partial block");
-        crate::hash::Digest::zeroize(&mut h);
-        assert_eq!(
-            (h.state, h.block, h.pos, h.bit_len),
-            ([0u32; 5], [0u8; 64], 0, 0)
-        );
-        assert!(core::mem::needs_drop::<Sha1>());
-    }
+    crate::hash::block_buffer::finalize_reset_and_zeroize_test!(Sha1, IV);
 
     #[test]
     fn sha1_empty() {
@@ -316,16 +230,5 @@ mod tests {
             encode_hex(&h.finalize()),
             "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
-    }
-
-    #[test]
-    fn sha1_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-sha1", "-binary"], msg)
-            .or_skip("sha1_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Sha1::digest(msg).as_slice(), expected.as_slice());
     }
 }

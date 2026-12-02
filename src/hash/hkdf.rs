@@ -136,16 +136,21 @@ mod tests {
         let hkdf = Hkdf::<Sha256>::extract(Some(&salt), &ikm);
         assert_eq!(
             encode_hex(hkdf.prk()),
-            "077709362c2e32df0ddc3f0dc47bba63".to_owned() + "90b6c73bb50f9c3122ec844ad7c2b3e5"
+            concat!(
+                "077709362c2e32df0ddc3f0dc47bba63",
+                "90b6c73bb50f9c3122ec844ad7c2b3e5"
+            )
         );
 
         let mut okm = vec![0u8; 42];
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "3cb25f25faacd57a90434f64d0362f2a".to_owned()
-                + "2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
-                + "34007208d5b887185865"
+            concat!(
+                "3cb25f25faacd57a90434f64d0362f2a",
+                "2d2d0a90cf1a5a4c5db02d56ecc4c5bf",
+                "34007208d5b887185865"
+            )
         );
     }
 
@@ -176,19 +181,24 @@ mod tests {
         let hkdf = Hkdf::<Sha256>::extract(Some(&salt), &ikm);
         assert_eq!(
             encode_hex(hkdf.prk()),
-            "06a6b88c5853361a06104c9ceb35b45c".to_owned() + "ef760014904671014a193f40c15fc244"
+            concat!(
+                "06a6b88c5853361a06104c9ceb35b45c",
+                "ef760014904671014a193f40c15fc244"
+            )
         );
 
         let mut okm = vec![0u8; 82];
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "b11e398dc80327a1c8e7f78c596a4934".to_owned()
-                + "4f012eda2d4efad8a050cc4c19afa97c"
-                + "59045a99cac7827271cb41c65e590e09"
-                + "da3275600c2f09b8367793a9aca3db71"
-                + "cc30c58179ec3e87c14c01d5c1f3434f"
-                + "1d87"
+            concat!(
+                "b11e398dc80327a1c8e7f78c596a4934",
+                "4f012eda2d4efad8a050cc4c19afa97c",
+                "59045a99cac7827271cb41c65e590e09",
+                "da3275600c2f09b8367793a9aca3db71",
+                "cc30c58179ec3e87c14c01d5c1f3434f",
+                "1d87"
+            )
         );
     }
 
@@ -201,9 +211,11 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "8da4e775a563c18f715f802a063c5a31".to_owned()
-                + "b8a11f5c5ee1879ec3454e5f3c738d2d"
-                + "9d201395faa4b61a96c8"
+            concat!(
+                "8da4e775a563c18f715f802a063c5a31",
+                "b8a11f5c5ee1879ec3454e5f3c738d2d",
+                "9d201395faa4b61a96c8"
+            )
         );
     }
 
@@ -223,9 +235,11 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "085a01ea1b10f36933068b56efa5ad81".to_owned()
-                + "a4f14b822f5b091568a9cdd4f155fda2"
-                + "c22e422478d305f3f896"
+            concat!(
+                "085a01ea1b10f36933068b56efa5ad81",
+                "a4f14b822f5b091568a9cdd4f155fda2",
+                "c22e422478d305f3f896"
+            )
         );
     }
 
@@ -263,12 +277,14 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "0bd770a74d1160f7c9f12cd5912a06eb".to_owned()
-                + "ff6adcae899d92191fe4305673ba2ffe"
-                + "8fa3f1a4e5ad79f3f334b3b202b2173c"
-                + "486ea37ce3d397ed034c7f9dfeb15c5e"
-                + "927336d0441f4c4300e2cff0d0900b52"
-                + "d3b4"
+            concat!(
+                "0bd770a74d1160f7c9f12cd5912a06eb",
+                "ff6adcae899d92191fe4305673ba2ffe",
+                "8fa3f1a4e5ad79f3f334b3b202b2173c",
+                "486ea37ce3d397ed034c7f9dfeb15c5e",
+                "927336d0441f4c4300e2cff0d0900b52",
+                "d3b4"
+            )
         );
     }
 
@@ -287,9 +303,11 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "0ac1af7002b3d761d1e55298da9d0506".to_owned()
-                + "b9ae52057220a306e07b6b87e8df21d0"
-                + "ea00033de03984d34918"
+            concat!(
+                "0ac1af7002b3d761d1e55298da9d0506",
+                "b9ae52057220a306e07b6b87e8df21d0",
+                "ea00033de03984d34918"
+            )
         );
     }
 
@@ -308,9 +326,11 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm),
-            "2c91117204d745f3500d636a62f64f0a".to_owned()
-                + "b3bae548aa53d423b0d1f27ebba6f5e5"
-                + "673a081d70cce7acfc48"
+            concat!(
+                "2c91117204d745f3500d636a62f64f0a",
+                "b3bae548aa53d423b0d1f27ebba6f5e5",
+                "673a081d70cce7acfc48"
+            )
         );
     }
 
@@ -340,9 +360,11 @@ mod tests {
         assert!(hkdf.expand(&info, &mut okm));
         assert_eq!(
             encode_hex(&okm[..42]),
-            "3cb25f25faacd57a90434f64d0362f2a".to_owned()
-                + "2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
-                + "34007208d5b887185865"
+            concat!(
+                "3cb25f25faacd57a90434f64d0362f2a",
+                "2d2d0a90cf1a5a4c5db02d56ecc4c5bf",
+                "34007208d5b887185865"
+            )
         );
         assert_eq!(
             Hkdf::<Sha256>::derive(Some(&salt), &ikm, &info, 255 * 32).as_deref(),
@@ -413,9 +435,11 @@ mod tests {
         assert_eq!(from_imported, from_extracted);
         assert_eq!(
             encode_hex(&from_imported),
-            "3cb25f25faacd57a90434f64d0362f2a".to_owned()
-                + "2d2d0a90cf1a5a4c5db02d56ecc4c5bf"
-                + "34007208d5b887185865"
+            concat!(
+                "3cb25f25faacd57a90434f64d0362f2a",
+                "2d2d0a90cf1a5a4c5db02d56ecc4c5bf",
+                "34007208d5b887185865"
+            )
         );
     }
 

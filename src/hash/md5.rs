@@ -7,7 +7,6 @@
 
 use super::Digest;
 
-// RFC 1321 §3.3 initial state words (A, B, C, D).
 /// RFC 1321 §3: MD5 works on 512-bit blocks of little-endian 32-bit words,
 /// keeps four of them as the state, and runs four rounds of sixteen steps.
 const BLOCK_BYTES: usize = 64;
@@ -16,6 +15,7 @@ const STATE_WORDS: usize = 4;
 const DIGEST_BYTES: usize = STATE_WORDS * WORD_BYTES;
 const BLOCK_WORDS: usize = BLOCK_BYTES / WORD_BYTES;
 
+/// RFC 1321 §3.3: the initial values of the registers A, B, C, D.
 const IV: [u32; STATE_WORDS] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
 
 // RFC 1321 §3.4: four auxiliary functions, each taking three 32-bit words to
@@ -86,7 +86,7 @@ const T: [u32; 4 * BLOCK_WORDS] = [
 fn compress(state: &mut [u32; STATE_WORDS], block: &[u8; BLOCK_BYTES]) {
     // Copy block i into X. The RFC reads each four bytes as a word "with the
     // low-order (least significant) byte given first" (§2).
-    let mut X = [0u32; 16];
+    let mut X = [0u32; BLOCK_WORDS];
     for (j, bytes) in block.chunks_exact(WORD_BYTES).enumerate() {
         X[j] = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     }
@@ -169,6 +169,21 @@ fn compress(state: &mut [u32; STATE_WORDS], block: &[u8; BLOCK_BYTES]) {
     crate::ct::zeroize_slice(X.as_mut_slice());
 }
 
+super::block_buffer::merkle_damgard_core! {
+    /// RFC 1321 over a message of any length: the padding of §3.1 and §3.2 (a
+    /// 1 bit, zeros, and the 64-bit length with its low-order byte first),
+    /// the §3.4 compression of each block, and as the digest the registers
+    /// A, B, C, D, each with its low-order byte first (§3.5).
+    struct Md5Core {
+        word: u32,
+        state_words: STATE_WORDS,
+        block_bytes: BLOCK_BYTES,
+        length: u64,
+        to_bytes: to_le_bytes,
+        compress: compress,
+    }
+}
+
 /// Streaming MD5 state (RFC 1321).
 ///
 /// Absorbs input in 64-byte blocks via [`Md5::update`] and produces a
@@ -179,16 +194,7 @@ fn compress(state: &mut [u32; STATE_WORDS], block: &[u8; BLOCK_BYTES]) {
 /// for legacy interoperability, per the module warning.
 #[derive(Clone)]
 pub struct Md5 {
-    state: [u32; STATE_WORDS],
-    block: [u8; BLOCK_BYTES],
-    pos: usize,
-    bit_len: u64,
-}
-
-impl Default for Md5 {
-    fn default() -> Self {
-        Self::new()
-    }
+    inner: Md5Core,
 }
 
 impl Md5 {
@@ -219,11 +225,8 @@ impl Md5 {
     /// little-endian). Keep a [`Clone`] beforehand if the stream must
     /// continue past this point.
     #[must_use]
-    pub fn finalize(mut self) -> [u8; 16] {
-        let mut out = [0u8; 16];
-        self.finalize_in_place(&mut out);
-        // `self` drops here, and `Drop` wipes the final chaining state.
-        out
+    pub fn finalize(self) -> [u8; 16] {
+        self.inner.finalize()
     }
 
     /// One-shot convenience: hash `data` in a single call. Equivalent to
@@ -234,111 +237,22 @@ impl Md5 {
         h.update(data);
         h.finalize()
     }
-
-    /// RFC 1321 §3.1 and §3.2 padding and the final §3.4 compression(s), then
-    /// the little-endian registers A, B, C, D into `out` (§3.5). The
-    /// state is left holding the final chaining value; the callers decide
-    /// whether it is dropped (`finalize`) or replaced (`finalize_reset`).
-    fn finalize_in_place(&mut self, out: &mut [u8; 16]) {
-        self.bit_len = self.bit_len.wrapping_add((self.pos as u64) * 8);
-
-        super::block_buffer::pad(
-            &mut self.block,
-            &mut self.pos,
-            &self.bit_len.to_le_bytes(),
-            |block| compress(&mut self.state, block),
-        );
-
-        for (chunk, word) in out.chunks_exact_mut(WORD_BYTES).zip(self.state.iter()) {
-            chunk.copy_from_slice(&word.to_le_bytes());
-        }
-    }
 }
 
-// The bodies of `new` and `update` live here; the same-named inherent
-// methods delegate through the trait path, so neither pair can turn into
-// silent recursion if one half is removed.
-impl Digest for Md5 {
-    const BLOCK_LEN: usize = BLOCK_BYTES;
-    const OUTPUT_LEN: usize = DIGEST_BYTES;
-
-    /// The RFC 1321 §3.3 initial state (A, B, C, D) and an empty message.
-    fn new() -> Self {
-        Self {
-            state: IV,
-            block: [0u8; BLOCK_BYTES],
-            pos: 0,
-            bit_len: 0,
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        super::block_buffer::update(&mut self.block, &mut self.pos, data, |block| {
-            compress(&mut self.state, block);
-            self.bit_len = self.bit_len.wrapping_add(8 * BLOCK_BYTES as u64);
-        });
-    }
-
-    fn finalize_into(mut self, out: &mut [u8]) {
-        let out: &mut [u8; 16] = out.try_into().expect("wrong digest length");
-        self.finalize_in_place(out);
-    }
-
-    fn finalize_reset(&mut self, out: &mut [u8]) {
-        let out: &mut [u8; 16] = out.try_into().expect("wrong digest length");
-        self.finalize_in_place(out);
-        // Assigning a fresh value drops the consumed one, and `Drop` wipes
-        // its chaining state and block buffer.
-        *self = <Self as Digest>::new();
-    }
-
-    fn zeroize(&mut self) {
-        super::block_buffer::zeroize(
-            &mut self.state,
-            &mut self.block,
-            &mut self.pos,
-            &mut self.bit_len,
-        );
-    }
-}
-
-impl Drop for Md5 {
-    fn drop(&mut self) {
-        // Under HMAC the chaining state and buffered block are key material.
-        Digest::zeroize(self);
-    }
-}
+super::block_buffer::impl_digest_over_core!(
+    Md5,
+    Md5Core,
+    block_len: BLOCK_BYTES,
+    output_len: DIGEST_BYTES,
+    iv: IV
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_utils::encode_hex;
 
-    /// `finalize_reset` leaves a fresh instance, `zeroize` scrubs the whole
-    /// state, and the type wipes itself on drop.
-    #[test]
-    fn finalize_reset_and_zeroize_scrub_the_state() {
-        let msg = b"HMAC feeds key material through this state";
-        let mut h = Md5::new();
-        h.update(msg);
-        let mut out = [0u8; 16];
-        crate::hash::Digest::finalize_reset(&mut h, &mut out);
-        assert_eq!(out, Md5::digest(msg));
-        assert_eq!(
-            (h.state, h.block, h.pos, h.bit_len),
-            (IV, [0u8; 64], 0, 0),
-            "finalize_reset leaves a fresh instance"
-        );
-
-        let mut h = Md5::new();
-        h.update(b"a partial block");
-        crate::hash::Digest::zeroize(&mut h);
-        assert_eq!(
-            (h.state, h.block, h.pos, h.bit_len),
-            ([0u32; 4], [0u8; 64], 0, 0)
-        );
-        assert!(core::mem::needs_drop::<Md5>());
-    }
+    crate::hash::block_buffer::finalize_reset_and_zeroize_test!(Md5, IV);
 
     #[test]
     fn md5_empty() {
@@ -366,17 +280,6 @@ mod tests {
             encode_hex(&Md5::digest(b"message digest")),
             "f96b697d7cb7938d525a2f31aaf161d0"
         );
-    }
-
-    #[test]
-    fn md5_matches_openssl() {
-        let msg = b"The quick brown fox jumps over the lazy dog";
-        let Some(expected) = crate::test_utils::openssl(&["dgst", "-md5", "-binary"], msg)
-            .or_skip("md5_matches_openssl")
-        else {
-            return;
-        };
-        assert_eq!(Md5::digest(msg).as_slice(), expected.as_slice());
     }
 
     /// RFC 1321 §3.4 defines T[i] as the integer part of 4294967296 times

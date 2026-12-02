@@ -72,8 +72,8 @@ impl<H: Digest> Hmac<H> {
         self.inner.update(data);
     }
 
-    #[must_use]
     /// Finalize the MAC and return the authentication tag.
+    #[must_use]
     pub fn finalize(self) -> Vec<u8> {
         let mut out = vec![0u8; H::OUTPUT_LEN];
         self.finalize_into(&mut out);
@@ -98,16 +98,16 @@ impl<H: Digest> Hmac<H> {
         crate::ct::zeroize_slice(inner_digest.as_mut_slice());
     }
 
-    #[must_use]
     /// Compute an HMAC tag in one shot.
+    #[must_use]
     pub fn compute(key: &[u8], data: &[u8]) -> Vec<u8> {
         let mut mac = Self::new(key);
         mac.update(data);
         mac.finalize()
     }
 
-    #[must_use]
     /// Compute and compare the tag in constant time.
+    #[must_use]
     pub fn verify(key: &[u8], data: &[u8], tag: &[u8]) -> bool {
         // Compute the genuine tag into a local so it can be wiped: otherwise the
         // valid tag for an attacker-chosen message would be freed unscrubbed.
@@ -141,7 +141,10 @@ mod tests {
         let tag = Hmac::<Sha3_256>::compute(b"key", b"The quick brown fox jumps over the lazy dog");
         assert_eq!(
             encode_hex(&tag),
-            "8c6e0683409427f8931711b10ca92a50".to_owned() + "6eb1fafa48fadd66d76126f47ac2c333"
+            concat!(
+                "8c6e0683409427f8931711b10ca92a50",
+                "6eb1fafa48fadd66d76126f47ac2c333"
+            )
         );
     }
 
@@ -153,10 +156,12 @@ mod tests {
         let tag = Hmac::<Sha3_512>::compute(b"key", b"The quick brown fox jumps over the lazy dog");
         assert_eq!(
             encode_hex(&tag),
-            "237a35049c40b3ef5ddd960b3dc893d8".to_owned()
-                + "284953b9a4756611b1b61bffcf53edd9"
-                + "79f93547db714b06ef0a692062c609b7"
-                + "0208ab8d4a280ceee40ed8100f293063"
+            concat!(
+                "237a35049c40b3ef5ddd960b3dc893d8",
+                "284953b9a4756611b1b61bffcf53edd9",
+                "79f93547db714b06ef0a692062c609b7",
+                "0208ab8d4a280ceee40ed8100f293063"
+            )
         );
     }
 
@@ -174,7 +179,10 @@ mod tests {
         assert_eq!(got, expected);
         assert_eq!(
             encode_hex(&got),
-            "632f618ac17ba24355d9ee1fd187cf75".to_owned() + "bb5b68e6948804bf6674bf5ee7f1c345"
+            concat!(
+                "632f618ac17ba24355d9ee1fd187cf75",
+                "bb5b68e6948804bf6674bf5ee7f1c345"
+            )
         );
         assert!(Hmac::<Sha3_256>::verify(&key, b"abc", &got));
     }
@@ -209,7 +217,10 @@ mod tests {
         let tag = Hmac::<Sha256>::compute(&key, b"Hi There");
         assert_eq!(
             encode_hex(&tag),
-            "b0344c61d8db38535ca8afceaf0bf12b".to_owned() + "881dc200c9833da726e9376c2e32cff7"
+            concat!(
+                "b0344c61d8db38535ca8afceaf0bf12b",
+                "881dc200c9833da726e9376c2e32cff7"
+            )
         );
     }
 
@@ -218,7 +229,10 @@ mod tests {
         let tag = Hmac::<Sha256>::compute(b"Jefe", b"what do ya want for nothing?");
         assert_eq!(
             encode_hex(&tag),
-            "5bdcc146bf60754e6a042426089575c7".to_owned() + "5a003f089d2739839dec58b964ec3843"
+            concat!(
+                "5bdcc146bf60754e6a042426089575c7",
+                "5a003f089d2739839dec58b964ec3843"
+            )
         );
     }
 
@@ -229,7 +243,10 @@ mod tests {
         let tag = Hmac::<Sha256>::compute(&key, &data);
         assert_eq!(
             encode_hex(&tag),
-            "773ea91e36800e46854db8ebd09181a7".to_owned() + "2959098b3ef8c122d9635514ced565fe"
+            concat!(
+                "773ea91e36800e46854db8ebd09181a7",
+                "2959098b3ef8c122d9635514ced565fe"
+            )
         );
     }
 
@@ -243,7 +260,10 @@ mod tests {
         let tag = Hmac::<Sha256>::compute(&key, &data);
         assert_eq!(
             encode_hex(&tag),
-            "82558a389a443c0ea4cc819899f2083a".to_owned() + "85f0faa3e578f8077a2e3ff46729665b"
+            concat!(
+                "82558a389a443c0ea4cc819899f2083a",
+                "85f0faa3e578f8077a2e3ff46729665b"
+            )
         );
     }
 
@@ -338,7 +358,10 @@ mod tests {
         );
         assert_eq!(
             encode_hex(&tag),
-            "60e431591ee0b67f0d8a26aacbf5b77f".to_owned() + "8e0bc6213728c5140546040f0ee37f54"
+            concat!(
+                "60e431591ee0b67f0d8a26aacbf5b77f",
+                "8e0bc6213728c5140546040f0ee37f54"
+            )
         );
     }
 
@@ -349,7 +372,10 @@ mod tests {
         let tag = Hmac::<Sha256>::compute(&key, data);
         assert_eq!(
             encode_hex(&tag),
-            "9b09ffa71b942fcb27635fbcd5b0e944".to_owned() + "bfdc63644f0713938a7f51535c3a35e2"
+            concat!(
+                "9b09ffa71b942fcb27635fbcd5b0e944",
+                "bfdc63644f0713938a7f51535c3a35e2"
+            )
         );
     }
 
