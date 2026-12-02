@@ -125,15 +125,18 @@ fn increment_le32(block: &mut [u8; 16]) {
 /// `u64`, since 2^36 does not fit a 32-bit `usize`.
 const MAX_INPUT_BYTES: u64 = 1 << 36;
 
-/// The RFC 8452 length limits, checked before any plaintext is produced so a
-/// panic never unwinds past an unwiped buffer.
+/// Whether a plaintext, ciphertext or additional data of `len` bytes is
+/// within [`MAX_INPUT_BYTES`].
+fn input_len_allowed(len: usize) -> bool {
+    len as u64 <= MAX_INPUT_BYTES
+}
+
+/// The RFC 8452 length limits on the sender's side, checked before any
+/// plaintext is produced so a panic never unwinds past an unwiped buffer.
 fn assert_gcm_siv_lengths(aad_len: usize, text_len: usize) {
+    assert!(input_len_allowed(aad_len), "AAD exceeds RFC 8452 limit");
     assert!(
-        aad_len as u64 <= MAX_INPUT_BYTES,
-        "AAD exceeds RFC 8452 limit"
-    );
-    assert!(
-        text_len as u64 <= MAX_INPUT_BYTES,
+        input_len_allowed(text_len),
         "plaintext exceeds RFC 8452 limit"
     );
 }
@@ -321,14 +324,13 @@ impl<C: GcmSivBlockCipher> AesGcmSiv<C> {
     ///
     /// Decrypts into a heap copy, recomputes the tag over it, and commits to
     /// `data` only on a match. Returns `false` and leaves `data` unchanged
-    /// when the tag does not verify.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `aad` or `data` is longer than the RFC 8452 §6 bound of 2^36
-    /// bytes.
+    /// when the tag does not verify, and when `aad` or `data` is longer than
+    /// 2^36 bytes: RFC 8452 §5 has decryption fail on such input, and the
+    /// lengths on this path are the sender's.
     pub fn decrypt(&self, nonce: &[u8; 12], aad: &[u8], data: &mut [u8], tag: &[u8; 16]) -> bool {
-        assert_gcm_siv_lengths(aad.len(), data.len());
+        if !input_len_allowed(aad.len()) || !input_len_allowed(data.len()) {
+            return false;
+        }
         let keys = NonceKeys::derive(&self.keygen, nonce);
         let mut plaintext = data.to_vec();
         aes_ctr_le32_apply(&keys.enc, tag, &mut plaintext);
@@ -349,11 +351,23 @@ impl<C: GcmSivBlockCipher> AesGcmSiv<C> {
 #[cfg(test)]
 mod tests {
     use super::{
-        derive_key_bytes, polyval, Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv, Aes256GcmSivCt,
-        NonceKeys,
+        derive_key_bytes, input_len_allowed, polyval, Aes128GcmSiv, Aes128GcmSivCt, Aes256GcmSiv,
+        Aes256GcmSivCt, NonceKeys, MAX_INPUT_BYTES,
     };
     use crate::test_utils::{decode_hex, decode_hex_array, nonzero_bytes_before_and_after_drop};
     use crate::Aes128;
+
+    /// RFC 8452 §4 and §5 fail above 2^36 bytes of plaintext or additional
+    /// data, and at 2^36 they do not. A 32-bit `usize` cannot reach the bound.
+    #[test]
+    fn input_bound_is_two_to_the_thirty_six_bytes_inclusive() {
+        assert_eq!(MAX_INPUT_BYTES, 68_719_476_736);
+        assert!(input_len_allowed(0));
+        if let Ok(max) = usize::try_from(MAX_INPUT_BYTES) {
+            assert!(input_len_allowed(max));
+            assert!(!input_len_allowed(max + 1));
+        }
+    }
 
     #[test]
     fn polyval_worked_example_rfc8452_appendix_a() {

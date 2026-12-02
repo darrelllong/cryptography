@@ -267,18 +267,19 @@ impl<C: CtrDrbgCipher> CtrDrbg<C> {
 
         // Steps 3-5: V = (V + 1) mod 2^outlen (step 4.1), Block_Encrypt, take
         // the leftmost requested bytes.
-        let mut offset = 0usize;
-        while offset < out.len() {
+        let mut block = [0u8; BLOCK_LEN];
+        for chunk in out.chunks_mut(BLOCK_LEN) {
             increment_be(&mut self.v);
-            let block = C::encrypt(&self.key, &self.v);
-            let take = (out.len() - offset).min(BLOCK_LEN);
-            out[offset..offset + take].copy_from_slice(&block[..take]);
-            offset += take;
+            block = C::encrypt(&self.key, &self.v);
+            chunk.copy_from_slice(&block[..chunk.len()]);
         }
 
         // Steps 6-7.
         self.update(&padded);
         self.reseed_counter += 1;
+        // The last block's unreturned tail is generator output nobody was
+        // given.
+        zeroize_slice(block.as_mut_slice());
         zeroize_slice(padded.as_mut_slice());
     }
 

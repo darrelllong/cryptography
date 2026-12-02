@@ -49,9 +49,9 @@
 use crate::ct::zeroize_slice;
 
 /// Operand length at or below which [`poly_mul_kara`] multiplies by
-/// schoolbook. Measured on Apple silicon in June 2026 at the round-3 ring
-/// degrees: 32 is slower (deeper recursion), and 48, 64 and 96 are
-/// indistinguishable within benchmark noise.
+/// schoolbook. Measured on Apple silicon at the round-3 ring degrees, 32 is
+/// slower (deeper recursion), and 48, 64 and 96 are indistinguishable within
+/// benchmark noise.
 const KARA_THRESHOLD: usize = 48;
 
 /// Schoolbook polynomial multiply: `c = a * b` with `|c| = |a| + |b| - 1`.
