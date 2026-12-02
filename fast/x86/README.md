@@ -22,6 +22,11 @@ Implemented in:
 - `fast/x86/x86-alt/src/aes256_x86.rs`
 - `fast/x86/x86-alt/src/ghash_x86.rs`
 
+The portable code the kernels are built on and checked against (the AES key
+expansion, the two reference GHASH multipliers, the deterministic test
+inputs, and the driver of the comparison binaries) is in `fast/shared/`,
+which this crate and `fast/Apple-Silicon/aarch64-alt` both compile by path.
+
 Run parity + microbench:
 
 ```bash

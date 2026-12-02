@@ -25,10 +25,18 @@ Implemented in:
 
 - `fast/Apple-Silicon/aarch64-alt/src/aes128_armv8.rs`
 - `fast/Apple-Silicon/aarch64-alt/src/aes256_armv8.rs`
+- `fast/Apple-Silicon/aarch64-alt/src/sha256_armv8.rs`
+- `fast/Apple-Silicon/aarch64-alt/src/ghash_armv8.rs`
+- `fast/Apple-Silicon/aarch64-alt/src/sha3_armv8.rs`
 
-It provides opt-in AES-128, AES-256, SHA-256, and GHASH acceleration using ARM
-intrinsics on Apple-Silicon machines and includes parity checks against
-baseline/reference outputs.
+It provides opt-in AES-128, AES-256, SHA-256, GHASH, and Keccak-f[1600]
+acceleration using ARM intrinsics on Apple-Silicon machines and includes
+parity checks against baseline/reference outputs.
+
+The portable code the kernels are built on and checked against (the AES key
+expansion, the two reference GHASH multipliers, the deterministic test
+inputs, and the driver of the comparison binaries) is in `fast/shared/`,
+which this crate and `fast/x86/x86-alt` both compile by path.
 
 Run parity + microbench:
 

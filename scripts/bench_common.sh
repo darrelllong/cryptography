@@ -7,6 +7,11 @@ PILOT_PRESET="${PILOT_PRESET:-quick}"
 PILOT_CONFIDENCE_LEVEL="${PILOT_CONFIDENCE_LEVEL:-}"
 # Preserve partial results when a noisy case reaches Pilot's time limit.
 PILOT_SESSION_LIMIT="${PILOT_SESSION_LIMIT:-600}"
+# Pilot keeps each session's raw readings in a directory it names by the
+# second it started, so two cases that start within one second share a
+# directory and the second replaces the first. With PILOT_OUTPUT_ROOT set,
+# each case's readings go to a directory of its own under it, by case name.
+PILOT_OUTPUT_ROOT="${PILOT_OUTPUT_ROOT:-}"
 # pilot-bench's exit status for a case stopped by --session-limit
 # (ERR_STOPPED_BY_DURATION_LIMIT in its libpilot.h).
 PILOT_STATUS_SESSION_LIMIT=13
@@ -27,6 +32,9 @@ pilot_run() {
         extra+=(--confidence-level "${PILOT_CONFIDENCE_LEVEL}")
     fi
     extra+=(--session-limit "${PILOT_SESSION_LIMIT}")
+    if [[ -n "${PILOT_OUTPUT_ROOT}" ]]; then
+        extra+=(--output-dir "${PILOT_OUTPUT_ROOT}/${name}")
+    fi
     out=$("$BENCH" run_program --preset "$PILOT_PRESET" "${extra[@]}" \
           --pi "${name},${spec}" -- "$@" 2>&1) || status=$?
     PILOT_MEAN=$(echo "$out" | awk '/Reading mean/{print $5}')

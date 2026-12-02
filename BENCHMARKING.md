@@ -38,6 +38,7 @@ Tune run behavior without editing scripts via:
 - `PILOT_PRESET` (`quick`, `normal`, `strict`; default `quick`)
 - `PILOT_SESSION_LIMIT` (seconds a single case may run; default `600`)
 - `PILOT_CONFIDENCE_LEVEL` (e.g. `0.90` for 90%; default unset, which leaves pilot-bench's 0.95 in place)
+- `PILOT_OUTPUT_ROOT` (a directory under which each case keeps its raw Pilot readings in a subdirectory of its own name; default unset, which leaves Pilot's directory named by the second, shared by cases that start within one)
 - `PILOT_CIPHER_BYTES` (bytes per `pilot_cipher` invocation; default `262144`)
 - `PILOT_HASH_BYTES` (bytes per `pilot_hash` invocation; default `262144`)
 - `PILOT_HASH_XOF_OUT` (bytes squeezed per XOF round in `pilot_hash`; default `32`)
@@ -125,7 +126,7 @@ scripts/bench_all.sh`).
 | AES | `aes128`, `aes192`, `aes256` (append `ct` for constant-time) |
 | Camellia | `camellia128`, `camellia192`, `camellia256` (+ `ct`) |
 | CAST-128 | `cast128` (+ `ct`) |
-| DES / 3DES | `des` (+ `ct`), `3des` |
+| DES / 3DES | `des` (+ `ct`), `3des` (+ `ct`) |
 | Grasshopper | `grasshopper` (+ `ct`) |
 | Magma | `magma` (+ `ct`) |
 | PRESENT | `present80`, `present128` (+ `ct`) |
