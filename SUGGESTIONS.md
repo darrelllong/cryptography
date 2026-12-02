@@ -1,10 +1,24 @@
 # Cryptography suggestions — 2026-09-17
 
+> **Reading this record in 0.8.2 (December 1, 2026).** The body below records
+> the September 17 review and its then-open proposals. It is preserved as
+> historical evidence, not a current list of unresolved defects. The following
+> index links later implementation and validation; it does not retroactively
+> extend the original review to those changes.
+
+The [resolution index in AUDIT.md](AUDIT.md#cryptography-audit--2026-09-17)
+maps each September finding to current source and later evidence. Generator
+ownership and NTRU precomputation documentation have changed; target-specific
+timing and performance claims still require measurements for the actual build.
+
+## Original September record
+
+
 > **Motto:** better that, better algorithms
 >
 > **Creed:** Experiment is asking God for peer review.
 
-Current evidence and limitations are in [AUDIT.md](AUDIT.md). Each proposal below
+Evidence and limitations for this September snapshot are in [AUDIT.md](AUDIT.md). Each proposal below
 has an acceptance experiment. Predicted improvements are not measured speedups.
 
 ## Priorities

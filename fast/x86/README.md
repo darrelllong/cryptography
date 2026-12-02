@@ -10,7 +10,9 @@ Constraints:
 
 Policy:
 
-- `src/` remains the canonical pure safe Rust baseline.
+- `src/` remains the canonical portable Rust implementation, with volatile
+  wiping and the optional runtime-detected `arm-sha3` path as scoped unsafe
+  exceptions. The experimental AES/GHASH kernels are separate from it.
 - x86 acceleration work is an explicit alternative path.
 - Publish only kernels that clear the `>=5x` speedup gate.
 

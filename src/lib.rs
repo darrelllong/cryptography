@@ -454,3 +454,43 @@ pub struct ManualDoctests;
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
+
+/// Executable examples from `../SYMMETRIC.md`.
+#[cfg(doctest)]
+#[doc = include_str!("../SYMMETRIC.md")]
+pub struct SymmetricDoctests;
+
+/// Executable examples from `../ASYMMETRIC.md`.
+#[cfg(doctest)]
+#[doc = include_str!("../ASYMMETRIC.md")]
+pub struct AsymmetricDoctests;
+
+/// Executable examples from `../POSTQUANTUM.md`.
+#[cfg(doctest)]
+#[doc = include_str!("../POSTQUANTUM.md")]
+pub struct PostquantumDoctests;
+
+/// Executable examples from `ciphers/README.md`.
+#[cfg(doctest)]
+#[doc = include_str!("ciphers/README.md")]
+pub struct CipherGuideDoctests;
+
+/// Executable examples from `modes/README.md`.
+#[cfg(doctest)]
+#[doc = include_str!("modes/README.md")]
+pub struct ModeGuideDoctests;
+
+/// Executable examples from `hash/README.md`.
+#[cfg(doctest)]
+#[doc = include_str!("hash/README.md")]
+pub struct HashGuideDoctests;
+
+/// Executable examples from `cprng/README.md`.
+#[cfg(doctest)]
+#[doc = include_str!("cprng/README.md")]
+pub struct GeneratorGuideDoctests;
+
+/// Executable examples from `public_key/README.md`.
+#[cfg(doctest)]
+#[doc = include_str!("public_key/README.md")]
+pub struct PublicKeyGuideDoctests;

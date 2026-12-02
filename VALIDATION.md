@@ -22,9 +22,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 ```
 
 Use OpenSSL 3 with the required algorithms/providers. The environment setting
-makes unavailable interoperability checks fail instead of skip. README and
-manual examples run as doctests in `cargo test`; run `cargo test --doc` to check
-them alone. [SPECIFICATIONS.md](SPECIFICATIONS.md) maps tests to vector sources.
+makes unavailable interoperability checks fail instead of skip. README, manual,
+family-guide and source-directory Rust examples run as doctests in `cargo test`;
+run `cargo test --doc` to check them alone. [SPECIFICATIONS.md](SPECIFICATIONS.md) maps tests to vector sources.
 
 The minimum supported Rust version is 1.87. With rustup's Cargo proxy on PATH:
 
@@ -46,6 +46,41 @@ Inspect the reported test counts. A command that selects zero tests is not
 validation. Tests for numerical agreement, malformed-input handling and wire
 formats answer different questions; a successful round trip alone cannot
 establish conformance.
+
+## Documentation changes
+
+Documentation assertions are part of the interface. For a change limited to
+Markdown, rustdoc comments and the doctest harness, run:
+
+```text
+python3 scripts/check_docs.py
+cargo test --locked --doc
+cargo test --locked --release --all-features --doc
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+cargo fmt --all -- --check
+```
+
+The Python checker has an explicit list of maintained guides. It checks local
+Markdown/HTML link targets, Markdown heading fragments, all regular files in the
+bibliography inventory, and exact function references in the public-key test
+table. It does not fetch external URLs, resolve abbreviated test ranges or
+recursively rewrite historical archives. Add new maintained guides to its list.
+The Rust examples are included under `cfg(doctest)` in `src/lib.rs`; add new
+example-bearing guides there as well. Pseudocode must be fenced as `text`.
+Do not turn a broken executable example into `ignore` to make the gate pass.
+
+Review contracts against the actual implementation: parameter and output sizes,
+mutation on failure, panic versus returned error, call-boundary state changes,
+input ownership and timing at the complete-operation boundary. A compiling happy
+path does not validate these claims. Add negative assertions to the example
+where they teach the contract, and point to independent KATs for conformance.
+
+Generated reports need their producer updated when changing explanatory text.
+Run `Rscript scripts/cipher_randomness.R --self-test` after editing that report's
+template. Keep past measurements and build identities intact, and label editorial
+clarifications. Do not present a documentation rebuild as a fresh crypto suite,
+Miri run, timing experiment or downstream factoring run. If production behavior
+changes too, use the relevant broader checks below and the release matrix above.
 
 ## Drop tests under Miri
 
@@ -119,3 +154,20 @@ Benchmarking is separate from correctness and timing validation. Follow
 [BENCHMARKING.md](BENCHMARKING.md), and set `PILOT_OUTPUT_ROOT` when preserving
 per-case raw results. Existing benchmark tables describe their recorded source
 and host, not an unmeasured newer revision.
+
+## Evidence to retain and how to resolve a failure
+
+| Check | Retain | A failure means |
+|---|---|---|
+| KAT / interoperability | Source and dependency revisions, command/profile, selected count, log, oracle version | Investigate arithmetic, encoding and profile selection before replacing expected outputs |
+| Malformed-input test | Input shape, expected refusal, buffer/state before and after | A parser or operation contract changed; a round trip cannot waive it |
+| Miri drop probe | Nightly version, exact test selectors and log | Fix the observation's memory validity or the owned-state wipe; do not read padding/freed allocations to force a result |
+| Constant-time assembly | Compiler/target/features, assembly, traversed callees, budget diff | Classify every changed condition and memory index; an unexplained budget increase is not a fix |
+| Statistical timing | Input classes, sample count, host/build identity and analysis settings | Investigate at the test's sensitivity; neither significant nor nonsignificant results alone establish a universal claim |
+| Downstream compatibility | Resolved feature graph and exact consumer revisions | Find the ownership/API/feature change; keep factoring's optional cryptographic dependencies out of its independent graph |
+| Documentation | Doctest results, link/reference report, source review findings | Correct the text or example, or explicitly explain the unsupported behavior |
+
+The [December 1 release review](review/2026-12-01-audit/README.md) is a concrete
+example of retained logs and scope. It names the tested tree and does not certify
+later commits. Use a new dated record for a new release or changed algorithm;
+do not silently attach new claims to an old manifest.

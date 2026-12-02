@@ -14,7 +14,7 @@ family guides linked from the [README](README.md#documentation).
 The crate has two distinct surfaces:
 
 - root-level exports for symmetric primitives, hashes, XOFs, MACs, modes, and
-  the practical DRBG
+  deterministic cryptographic generators
 - `cryptography::vt` for public-key primitives
 
 `cryptography::vt` groups public-key exports; it does not change their timing.
@@ -95,12 +95,31 @@ The public surface follows these naming rules:
 - Diffie-Hellman style APIs name the returned form explicitly:
   `agree_element`, `agree_x_coordinate`, `agree_compressed_point`
 
+### Return values and mutation
+
+| Operation | Normal result | Failure interpretation |
+|---|---|---|
+| Fixed-size primitive or mode precondition | In-place result | Wrong block/IV size can panic; validate sender-provided shapes first |
+| AEAD in-place decryption | `true`, ciphertext replaced by plaintext | `false` preserves ciphertext; does not suppress all precondition panics |
+| Typed key or signature parser | `Some(value)` | `None` for rejected encoding/parameters; successful parsing is not proof of a peer's identity |
+| Signature verification | Boolean, or context-aware result | Validity for the supplied key, message and context only |
+| KEM decapsulation | Shared secret | Implicit rejection can return a fallback secret for invalid ciphertext; `Some` is not an authentication result |
+| Hash/HMAC DRBG Generate | `Ok(())`, output overwritten | `DrbgError`; rejected direct calls preserve state and output |
+| HKDF expansion | `true`, output overwritten | `false` for excessive length, output unchanged |
+
+The API has no universal serialization or error type. Consult the concrete
+method's contract rather than interpreting every `Option` as the same failure.
+Untrusted lengths need resource limits before allocation, even where a parser
+ultimately returns `None`. A private-key export makes another owned copy of
+secret material; serializing it does not transfer the key object's drop policy
+to the returned byte buffer.
+
 ## Memory wiping
 
 This crate scrubs its own secrets in every build: key schedules and DRBG state
 on drop, caller key buffers in the `*_wiping` constructors, and secret
 temporaries such as speculative AEAD plaintext, KDF inputs, nonce material, and
-serialized private-key bytes, all through `zeroize_slice`.
+internal serialization scratch, all through `zeroize_slice`.
 
 Big integers come from the sibling `rump` crate, which is general-purpose and
 keeps its limb wiping off by default because wiping costs speed. This crate
@@ -174,6 +193,38 @@ rng.fill_bytes(&mut key);
 let counter = rng.next_u64();
 assert_ne!(counter, 0);
 ```
+
+### Generate boundaries and reseeding
+
+All three SP 800-90A mechanisms limit a direct Generate request to 65,536 bytes
+and the reseed interval to 2^48 requests. CTR_DRBG reports violations by panic;
+HashDrbg/HmacDrbg use `DrbgError`. Additional CTR_DRBG input is at most 48 bytes.
+Their `Csprng::fill_bytes` adapters split a larger buffer into Generate requests;
+these adapters cannot return a reseed error and panic if it occurs.
+
+Generate updates state after each call, even for zero output bytes. Consequently
+two 32-byte requests differ from one 64-byte request. An empty `fill_bytes`
+makes no Generate call. FastKeyErasure instead exposes a continuous stream,
+so arbitrary request splitting preserves its output. This distinction matters
+when reproducing vectors, restoring state or changing batching for performance.
+
+```rust
+use cryptography::{HashDrbg, DrbgError};
+
+let mut rng = HashDrbg::instantiate(&[0x42; 32], &[0x24; 16], b"manual/v1")
+    .expect("seed and nonce length");
+let mut out = [0u8; 32];
+rng.generate(&mut out, b"key generation").unwrap();
+let mut oversized = vec![0x55; 65_537];
+assert_eq!(rng.generate(&mut oversized, b""), Err(DrbgError::RequestTooLarge));
+assert!(oversized.iter().all(|&b| b == 0x55));
+rng.reseed(&[0x73; 32], b"reseed context").unwrap(); // fresh entropy in real use
+```
+
+The [generator guide](src/cprng/README.md) explains state erasure and compromise
+boundaries. For deterministic context-separated key derivation use HKDF;
+advancing a generator by an informal number of bytes is not a domain-labeling
+scheme.
 
 ### Entropy checklist
 
@@ -295,6 +346,19 @@ let mut okm = [0u8; 32];
 assert!(hkdf.expand(b"context", &mut okm));
 ```
 
+`Hkdf::from_prk` requires exactly one digest output's bytes in this crate.
+`expand` is limited to 255 digest blocks (8,160 bytes for SHA-256) and leaves
+`out` unchanged when refusing that limit. Each call restarts expansion: it does
+not resume from the previous call. Assign distinct, unambiguous `info` labels
+to distinct key roles, and bind protocol versions and context as required by
+the protocol. HKDF does not harden a password or create missing input entropy.
+
+For HMAC, `verify` requires a full-length tag; a truncated prefix is rejected.
+For SHAKE, the first `squeeze` ends absorption, including an empty squeeze;
+calling `update` afterward panics. Further squeezes continue the output stream.
+The [hash guide](src/hash/README.md) gives reset, split-output and rejection
+examples and explains the difference between hashing and authentication.
+
 ### Block-cipher MACs
 
 The mode layer also exports:
@@ -319,7 +383,7 @@ assert!(gmac.verify(&[0u8; 12], b"aad", &tag));
 
 All block ciphers implement:
 
-```rust
+```text
 pub trait BlockCipher {
     const BLOCK_LEN: usize;
     fn encrypt(&self, block: &mut [u8]);
@@ -392,6 +456,15 @@ The mode layer exports:
 - `Poly1305`
 - `ChaCha20Poly1305`
 
+Mode generics retain mathematical restrictions. CMAC accepts 8- or 16-byte
+blocks; CCM, GCM, EAX, OCB, SIV, XTS and Key Wrap require 16-byte blocks.
+AES-GCM-SIV additionally restricts the cipher to its supported AES types.
+`Ccm<C, TAG_LEN>` accepts even tag lengths 4 through 16 and nonces 7 through
+13 bytes; OCB accepts tag lengths 8, 12 or 16 and nonces 1 through 15 bytes.
+The [mode contract table](src/modes/README.md#compatibility-and-input-shapes)
+records every construction's sizes and message bounds. XTS has no tag and
+provides no authenticity; its two cipher keys have distinct data/tweak roles.
+
 Constructor pattern:
 
 - `Mode::new(cipher)`
@@ -429,14 +502,19 @@ assert!(ocb.decrypt(&nonce, b"header", &mut data, &tag));
 assert_eq!(data, b"ocb payload");
 ```
 
-`Gcm` and `Gmac` are the safe-default constant-time GHASH-backed variants.
+`Gcm` and `Gmac` use the masked GHASH implementation. Their cipher parameter
+still determines the timing of block encryption; use a `Ct` cipher when that
+property is required.
 `GcmVt` and `GmacVt` are the explicit variable-time reference/performance
 variants.
 `Aead` is the shared detached-tag trait implemented by `Gcm`, `GcmVt`, `Ccm`,
 `Eax`, `Ocb`, `Siv`, `AesGcmSiv<C>`, and `ChaCha20Poly1305`.
 `Gcm` and `GcmVt` enforce the SP 800-38D per-call payload bound of
-$(2^{32}-2)$ counter blocks (`68_719_476_704` bytes); oversized inputs panic
-to prevent counter wrap.
+$(2^{32}-2)$ counter blocks (`68_719_476_704` bytes). Encryption and
+`compute_tag` panic beyond that bound; decryption returns `false` with the
+ciphertext unchanged. Empty nonces and incompatible block ciphers remain
+caller-precondition panics. Prefer a 12-byte nonce, and validate its shape
+before calling from a byte-oriented parser.
 
 Example: AES-256-GCM
 
@@ -481,51 +559,68 @@ assert_eq!(
 );
 ```
 
-### Worked example: `encrypt_file` / `decrypt_file` with counter mode
+### Worked example: a bounded authenticated record
 
-This is a minimal complete file-encryption example built directly from the
-surface API.
+A detached tag and nonce need a defined transport representation. This example
+uses a deliberately small application format: four version bytes, a 12-byte
+nonce, ciphertext, then the 16-byte GCM tag. The header is authenticated as AAD.
+The parser rejects short, oversized and unknown-version records before slicing
+or allocating plaintext, and releases data only after authentication succeeds.
+The 1 MiB cap is this example's resource policy, well below GCM's cipher limit.
 
-Important caveat: `CTR` mode gives confidentiality only. It does **not**
-authenticate the ciphertext. In real deployments, pair this with a MAC or use
-`Gcm<Aes256>` instead unless a separate integrity layer already exists.
+This is a framing example, not a standardized file format. The application must
+supply a secret key and allocate unique nonces durably across restarts, multiple
+writers and retries. A password is not an AES key. Replay detection, key IDs,
+rotation, file permissions and atomic persistence are outside this record API.
+For a file adapter, write the result of `open_record` only after it returns
+`Some`; do not stream tentative plaintext to disk before checking the tag.
 
-```rust,no_run
-use std::fs;
-use std::path::Path;
+```rust
+use cryptography::{Aes256Ct, Gcm};
 
-use cryptography::{Aes256, Ctr};
+const MAX_PAYLOAD: usize = 1 << 20;
+const HEADER: usize = 4 + 12;
+const TAG: usize = 16;
 
-fn encrypt_file(input: &Path, output: &Path, key: &[u8; 32], counter: &[u8; 16]) {
-    let ctr = Ctr::new(Aes256::new(key));
-    let mut data = fs::read(input).expect("read plaintext");
-    ctr.apply_keystream(counter, &mut data);
-    fs::write(output, data).expect("write ciphertext");
+fn seal_record(key: &[u8; 32], nonce: &[u8; 12], plaintext: &[u8]) -> Option<Vec<u8>> {
+    if plaintext.len() > MAX_PAYLOAD { return None; }
+    let mut record = Vec::with_capacity(HEADER + plaintext.len() + TAG);
+    record.extend_from_slice(b"EX01");
+    record.extend_from_slice(nonce);
+    record.extend_from_slice(plaintext);
+    let (header, body) = record.split_at_mut(HEADER);
+    let tag = Gcm::new(Aes256Ct::new(key)).encrypt(nonce, header, body);
+    record.extend_from_slice(&tag);
+    Some(record)
 }
 
-fn decrypt_file(input: &Path, output: &Path, key: &[u8; 32], counter: &[u8; 16]) {
-    let ctr = Ctr::new(Aes256::new(key));
-    let mut data = fs::read(input).expect("read ciphertext");
-    ctr.apply_keystream(counter, &mut data);
-    fs::write(output, data).expect("write plaintext");
+fn open_record(key: &[u8; 32], record: &[u8]) -> Option<Vec<u8>> {
+    if !(HEADER + TAG..=HEADER + MAX_PAYLOAD + TAG).contains(&record.len()) {
+        return None;
+    }
+    if &record[..4] != b"EX01" { return None; }
+    let nonce: &[u8; 12] = record[4..HEADER].try_into().ok()?;
+    let tag_start = record.len() - TAG;
+    let mut data = record[HEADER..tag_start].to_vec();
+    if !Gcm::new(Aes256Ct::new(key)).decrypt(
+        nonce, &record[..HEADER], &mut data, &record[tag_start..],
+    ) {
+        return None;
+    }
+    Some(data)
 }
 
-// Round-trip usage.
-let key = [0x11u8; 32];
-let counter = [0x22u8; 16];
-
-encrypt_file(
-    Path::new("plain.txt"),
-    Path::new("secret.bin"),
-    &key,
-    &counter,
-);
-decrypt_file(
-    Path::new("secret.bin"),
-    Path::new("roundtrip.txt"),
-    &key,
-    &counter,
-);
+let key = [0x42; 32]; // fixtures only
+let nonce = [0x17; 12];
+let record = seal_record(&key, &nonce, b"authenticated payload").unwrap();
+assert_eq!(open_record(&key, &record).unwrap(), b"authenticated payload");
+assert!(open_record(&key, &record[..HEADER]).is_none());
+let mut altered = record.clone();
+altered[HEADER] ^= 1;
+assert!(open_record(&key, &altered).is_none());
+altered = record.clone();
+altered[4] ^= 1; // even the public nonce is bound to this record
+assert!(open_record(&key, &altered).is_none());
 ```
 
 ### Stream ciphers
@@ -567,6 +662,41 @@ Some stream ciphers also expose:
   counter addresses 256 GiB under one `(key, nonce)`: the keystream calls
   panic at that bound rather than wrap and repeat, so a caller that cannot
   afford the panic sizes its next request by this or rekeys
+
+Despite its name, `StreamCipher::fill` **XORs** into the existing bytes. Start
+with zeros only when requesting raw keystream. `Csprng::fill_bytes`, in
+contrast, overwrites its output. Stateful byte APIs retain unused keystream
+across calls, so chunk sizes do not change the result:
+
+```rust
+use cryptography::ChaCha20;
+
+let key = [0x42; 32];
+let nonce = [0x24; 12];
+let mut whole = ChaCha20::new(&key, &nonce);
+let mut chunks = ChaCha20::new(&key, &nonce);
+let mut a = [0xa5; 137];
+let mut b = a;
+whole.fill(&mut a);
+chunks.fill(&mut b[..7]);
+chunks.fill(&mut b[7..65]);
+chunks.fill(&mut b[65..]);
+assert_eq!(a, b);
+```
+
+By comparison, `Ctr::apply_keystream` starts at the supplied counter on every
+call and discards unused bytes of its last block. Splitting a message and
+reusing that counter repeats keystream. It increments the whole block in big
+endian order; the caller must enforce disjoint counter ranges and any shorter
+counter field imposed by a protocol. OFB similarly restarts from each supplied
+IV. These wrappers are not stateful streaming objects.
+
+`set_counter` on ChaCha20/XChaCha20 discards buffered output and repositions the
+stream, including after exhaustion. It can therefore repeat keystream if called
+with an already-used position. `keystream_remaining` accounts for the chosen
+starting counter; counter 1 leaves 64 fewer bytes than counter 0. SNOW 3G and
+ZUC's word API discards pending byte leftovers, so mixing byte and word calls
+also needs an explicit position policy.
 
 Example: ChaCha20
 
@@ -733,7 +863,7 @@ Raw operations:
 
 Standards-based wrappers:
 
-- `RsaOaep::<H>::encrypt(public, label, message)`
+- `RsaOaep::<H>::encrypt(public, label, message, seed)`
 - `RsaOaep::<H>::encrypt_rng(public, label, message, rng)`
 - `RsaOaep::<H>::decrypt(private, label, ciphertext)`
 - `RsaOaep::<H>::decrypt_rng(private, label, ciphertext, rng)` — the blinded
@@ -748,7 +878,23 @@ RSA serialization:
 - public: `to_pkcs1_der`, `to_spki_der`, `to_pkcs1_pem`, `to_spki_pem`
 - private: `to_pkcs1_der`, `to_pkcs8_der`, `to_pkcs1_pem`, `to_pkcs8_pem`
 
-Example: RSA OAEP and PSS
+OAEP returns a modulus-width ciphertext of `k = ceil(modulus_bits / 8)`
+bytes. Its maximum plaintext is `k - 2 * H::OUTPUT_LEN - 2` bytes, provided
+that value is nonnegative. The explicit seed is exactly `H::OUTPUT_LEN` fresh
+random bytes; `encrypt_rng` draws it for you. The label is authenticated by
+its hash inside the encoding, so decryption with a different label fails.
+PSS requires `emLen >= H::OUTPUT_LEN + salt_len + 2`, where
+`emLen = ceil((modulus_bits - 1) / 8)`. The verifier must use the agreed salt
+length. Blinding the private operation does not make the underlying
+big-integer implementation constant-time.
+
+Example: RSA OAEP and PSS. The 1024-bit modulus here keeps the executable
+example small; it is an interoperability fixture, not a deployment-size
+recommendation. Use the size and hash profile specified by the application
+protocol. Raw RSA methods compute modular exponentiation (including reducing
+out-of-range integer inputs); they do not enforce the RFC byte-message shape
+or supply OAEP/PSS encoding. Use the encoded wrappers for their length and
+representative checks.
 
 ```rust
 use cryptography::{CtrDrbgAes256, Sha256, Sha512};
@@ -763,6 +909,7 @@ let ciphertext = RsaOaep::<Sha256>::encrypt_rng(&public, b"label", b"hello", &mu
 let plaintext = RsaOaep::<Sha256>::decrypt_rng(&private, b"label", &ciphertext, &mut rng)
     .expect("oaep decrypt");
 assert_eq!(plaintext, b"hello");
+assert!(RsaOaep::<Sha256>::decrypt_rng(&private, b"wrong label", &ciphertext, &mut rng).is_none());
 
 // RFC 8017 §9.1.1 step 3 needs emLen ≥ hLen + sLen + 2: with a 1024-bit
 // modulus (emLen = 128) and SHA-512 (hLen = 64), the salt is at most 62 bytes.
@@ -1237,8 +1384,7 @@ assert!(public.verify_message::<Sha512>(b"eddsa", &sig));
 #### Curve25519 / Curve448 Diffie-Hellman (RFC 7748)
 
 `X25519` and `X448` are the Montgomery-ladder ECDH primitives from RFC 7748.
-Unlike the rest of `cryptography::vt`, both are constant-time in the secret
-scalar: the field arithmetic uses fixed-radix limbs (5×51 for X25519, 8×56 for
+Their secret-scalar paths use fixed-width arithmetic: the field arithmetic uses fixed-radix limbs (5×51 for X25519, 8×56 for
 X448), conditional swaps are mask-driven, and there is no data-dependent
 branching or table indexing.
 
@@ -1388,9 +1534,9 @@ Generation:
 
 Operations:
 
-- `encrypt_point(...) -> Option<EcElGamalCiphertext>` (`None` for a
+- `encrypt_point(...) -> Option<EdwardsElGamalCiphertext>` (`None` for a
   plaintext outside the subgroup of order `n`)
-- `encrypt_point_with_nonce(...) -> Option<EcElGamalCiphertext>` (also `None`
+- `encrypt_point_with_nonce(...) -> Option<EdwardsElGamalCiphertext>` (also `None`
   for a nonce outside `[1, n)`)
 - `encrypt_int(...)`
 - `decrypt_point(...)`
@@ -1423,6 +1569,63 @@ ciphertext. Use the KEM inside the protocol's authenticated construction.
 Raw wire formats need the parameter set supplied separately. Key blobs carry
 crate-defined metadata; they are not interchangeable with SPKI or PKCS #8.
 UOV and HQC expose wire and key-blob forms, without a standard PKIX wrapper.
+
+### ML-KEM: parse a peer ciphertext and derive role-specific keys
+
+A wire encoding does not carry its parameter set. The receiving protocol must
+agree that set before parsing; do not infer it from a successful decapsulation.
+This example transfers the public key and ciphertext through their byte forms,
+then derives a directional key from the established secret. Fixed seeds and
+encapsulation randomness below are test fixtures, never deployment values.
+
+```rust
+use cryptography::{Hkdf, Sha256};
+use cryptography::vt::{MlKem, MlKemParameterSet, MlKemPublicKey, MlKemCiphertext};
+
+let params = MlKemParameterSet::MlKem768;
+let (public, private) = MlKem::keygen_from_seed(params, &[0x42; 64]);
+let public_bytes = public.to_wire_bytes();
+let peer_key = MlKemPublicKey::from_wire_bytes(params, &public_bytes).unwrap();
+let (ciphertext, sender) = MlKem::encaps_with_randomness(&peer_key, &[0x24; 32]);
+let bytes = ciphertext.to_wire_bytes();
+let parsed = MlKemCiphertext::from_wire_bytes(params, &bytes).unwrap();
+let receiver = MlKem::decaps(&private, &parsed).unwrap();
+assert_eq!(sender, receiver);
+assert!(MlKemCiphertext::from_wire_bytes(params, &bytes[..bytes.len()-1]).is_none());
+
+let mut key = [0u8; 32];
+let hkdf = Hkdf::<Sha256>::extract(None, &receiver.to_wire_bytes());
+assert!(hkdf.expand(b"example/v1/client-to-server", &mut key));
+```
+
+A well-shaped modified ciphertext may parse and yield a different fallback
+secret. A protocol's authenticated next step detects the resulting key mismatch;
+the KEM return value does not. The example's label is illustrative: a real
+protocol must define transcript binding, party authentication and key confirmation.
+
+### ML-DSA: contexts are signed inputs
+
+FIPS 204 contexts contain at most 255 bytes. A signature verified under another
+context is invalid even when the message is unchanged. `verify_with_context`
+returns `None` for an oversized context, `Some(false)` for an invalid signature,
+and `Some(true)` for a valid one. Signing may return `None` on the implementation's
+814-attempt rejection cap as well as an oversized context. The empty-context
+`verify` convenience method is not interchangeable with nonempty contexts.
+
+```rust
+use cryptography::vt::{MlDsa, MlDsaParameterSet, MlDsaSignature};
+
+let params = MlDsaParameterSet::MlDsa44;
+let (public, private) = MlDsa::keygen_from_seed(params, &[0x35; 32]);
+let signature = MlDsa::sign_with_randomness_and_context(
+    &private, b"message", &[0x53; 32], b"example/v1",
+).expect("bounded signing attempts");
+let wire = signature.to_wire_bytes();
+let signature = MlDsaSignature::from_wire_bytes(params, &wire).unwrap();
+assert_eq!(MlDsa::verify_with_context(&public, b"message", &signature, b"example/v1"), Some(true));
+assert_eq!(MlDsa::verify_with_context(&public, b"message", &signature, b"other"), Some(false));
+assert_eq!(MlDsa::verify_with_context(&public, b"message", &signature, &[0; 256]), None);
+```
 
 ### HQC key encapsulation
 
@@ -1461,24 +1664,23 @@ assert!(Uov::verify(&public, b"message", &signature));
 round trips, parameter sizes, and ML-KEM, ML-DSA and NTRU examples.
 
 
-## Choosing an Algorithm Family
+## Matching the API to an existing protocol
 
-Use this decision rule:
+Choose the protocol's specified operation, parameters and wire profile first.
+The table maps those requirements to this crate; it does not rank every
+implemented algorithm as interchangeable or equally suitable.
 
-- choose `CtrDrbgAes256Ct` for deterministic random bytes with software
-  constant-time AES, seeded from external entropy
-- choose SHA-2 or SHA-3 for hashing; choose `Hmac<H>` for keyed integrity
-- choose `Gcm<Aes256Ct>` when you want authenticated symmetric encryption from
-  the symmetric layer
-- choose `RsaOaep` and `RsaPss` when you need standard RSA encryption or
-  signatures with interoperable key formats
-- choose `Dsa` or `Ecdsa` when you specifically need those signature families
-- choose `Ecies` for short-Weierstrass hybrid public-key encryption
-- choose `Ed25519` when you want the standard fixed Edwards signature system
-- choose `Ecdh` or `EdwardsDh` for key agreement, then run the returned shared
-  material through your own KDF
-- choose `EcElGamal`, `EdwardsElGamal`, or `Paillier` when you explicitly need
-  homomorphic behavior
+| Protocol requirement | API | Boundary to preserve |
+|---|---|---|
+| Authenticated symmetric records | `Gcm<Aes256Ct>`, `ChaCha20Poly1305`, or the specified AEAD | Unique nonces, exact tag/profile and authenticated metadata; replay tracking is separate |
+| Keyed integrity / key derivation | `Hmac<H>` / `Hkdf<H>` | A MAC and a KDF have different roles; frame inputs and use agreed labels |
+| Deterministic random generation | `CtrDrbgAes256Ct`, `HashDrbg`, `HmacDrbg`, `FastKeyErasure` | External entropy, reseed policy and Generate-versus-stream semantics |
+| Standard RSA encryption / signature | `RsaOaep` / `RsaPss` | Hash, label, seed/salt sizes, blinding and variable-time arithmetic |
+| Curve signatures | `Ecdsa`, `Ed25519`, or generic `EdDsa` as specified | Curve, encoding, nonce derivation and verification policy differ |
+| Classical agreement / hybrid encryption | `X25519`, `X448`, `Ecdh`, `Hpke`, `Ecies` | Agreement output needs the specified KDF; authentication and transcript binding are protocol work |
+| Post-quantum shared secret | `MlKem`, round-3 NTRU, `Hqc` | Parameter set and implicit rejection; complete-operation timing differs |
+| Post-quantum signature | `MlDsa`, `Uov` | Context/framing, key variant, retry behavior and wire profile |
+| Homomorphic arithmetic | `EcElGamal`, `EdwardsElGamal`, `Paillier` | Restricted mathematical message spaces and intentional malleability |
 
 ## Low-Level Arithmetic Surfaces
 

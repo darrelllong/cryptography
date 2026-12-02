@@ -15,12 +15,10 @@
 
 /// Minimal trait for fixed-output hash functions that can back HMAC.
 ///
-/// MD5, RIPEMD-160, SHA-1 and SHA-2 are Merkle-Damgard hashes, so their raw
-/// outputs inherit the usual length-extension caveat: whoever knows
-/// `H(secret || msg)` and the length of `secret` can compute
-/// `H(secret || msg || padding || extra)` without knowing `secret`. Use
-/// `Hmac<H>` for keyed authentication, or prefer SHA-3 / SHAKE when you
-/// specifically want sponge-based hashing semantics.
+/// Raw prefix hashing is not a message-authentication construction. Use
+/// `Hmac<H>` for keyed authentication. Full-output Merkle-Damgard hashes
+/// expose length extension; truncation changes that attack's cost. SHA-3's
+/// sponge avoids that extension but does not itself specify a keyed protocol.
 pub trait Digest: Clone {
     /// Byte-oriented block size used by the Merkle-Damgard or sponge API.
     ///

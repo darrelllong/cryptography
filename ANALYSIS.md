@@ -1,66 +1,199 @@
-# Implementation map
+# Implementation architecture and review boundaries
 
-The 0.8.2 library separates reusable mechanics from algorithm-specific
-arithmetic. [SPECIFICATIONS.md](SPECIFICATIONS.md) connects implementations to
-standards and test vectors; [VALIDATION.md](VALIDATION.md) describes the checks.
+This is the maintainer's map of the 0.8.2 implementation: where shared code
+belongs, which similarities are mathematical rather than interchangeable, and
+what must remain true after a refactor. The [manual](MANUAL.md) describes API
+use; [SPECIFICATIONS.md](SPECIFICATIONS.md) connects algorithms to independent
+vectors; [VALIDATION.md](VALIDATION.md) describes the executable checks.
 
-## Source layout
+## Repository boundaries
 
-| Area | Responsibility |
-|---|---|
-| `src/ciphers/` | Block and stream ciphers, shared trait implementations and byte-stream buffering |
-| `src/modes/` | Modes, authenticated encryption and block-cipher MACs |
-| `src/hash/` | Hash compression/permutation functions, shared streaming buffers, HMAC and HKDF |
-| `src/cprng/` | Deterministic generators; callers provide entropy |
-| `src/public_key/` | Scheme arithmetic, key validation, serialization and cryptographic policy over rump |
-| `src/ct.rs` | Mask operations, binary-field helpers, counter increments and volatile wiping |
-| `src/test_utils/`, `tests/common/` | Shared vector readers, test randomness and drop observations |
-| `scripts/`, `benchmarks/`, `fuzz/`, `fast/` | Validation, measurements, fuzzing and separate architecture experiments |
+```mermaid
+flowchart BT
+    cryptography[cryptography: schemes, encodings, deterministic generators] -->|enables wipe| rump[rump: integers, fields, number theory]
+    entropy[entropy: OS sources, generator adapters, sampling, batteries] -->|optional cryptographic generators| cryptography
+    factoring[factoring: factorization algorithms] --> rump
+    factoring -->|default features disabled| entropy
+```
 
-The default production code is portable Rust. The root crate depends on
-[rump](https://github.com/darrelllong/rump) for multiprecision arithmetic and
-enables its `wipe` feature. The optional `arm-sha3` feature selects a hardware
-Keccak kernel only after runtime detection. Other platform experiments remain
-under `fast/`. No production path calls a C implementation.
+The arrows are dependency direction, not a claim that every optional dependency
+is active. `cryptography` declares `rust-mp` 0.4.0 at `../rump` and enables its
+`wipe` feature. `entropy` can adapt the generators without reimplementing them.
+Factoring's own dependency graph can omit cryptography and leave rump wiping
+disabled. Cargo unifies features **within a resolved graph**; sibling directories
+alone do not share feature activation. Inspect `cargo tree -e features` in the
+consumer whose behavior matters before drawing a performance conclusion.
 
-## Shared code and retained specializations
+General integer operations, binary-field representation and number theory belong
+in rump. Cryptographic requirements such as randomized prime testing policy,
+valid key construction, protocol encodings and secret lifetime belong here.
+Moving a helper into rump is justified when the abstraction is independently
+useful arithmetic, not merely because two cryptographic schemes call it.
+OS entropy acquisition, sampling distributions and statistical batteries belong
+in entropy; a deterministic generator in this crate must not silently acquire an
+OS dependency or choose its own seeding policy.
 
-Small binary fields share polynomial multiplication and inversion helpers.
-Their field width and reduction polynomial remain explicit: equal byte widths
-do not imply equal fields. Constant-time runtime operations retain mask barriers;
-compile-time table construction does not need those barriers. UOV's packed lane
-operations and HQC's polynomial/code arithmetic retain their distinct layouts.
+## Layers and their invariants
 
-Hash families share buffering and padding machinery while keeping their own
-compression functions. Cipher families share trait adapters; SNOW 3G and ZUC
-share byte-stream mechanics while retaining their different state transitions.
-The sixteen named Weierstrass curves use tables of constants and common builders.
-DSA and DH share finite-field key structure, and the two curve ElGamal variants
-share bounded discrete-log search. Encoding helpers enforce common syntax while
-scheme constructors enforce mathematical validity.
+| Layer | Source entry points | Invariant to preserve |
+|---|---|---|
+| Primitive operations | [ciphers](src/ciphers/README.md), [hashes](src/hash/README.md) | Exact specified bytes, key sizes, word order, counter and buffering rules |
+| Composition | [modes](src/modes/README.md), [HMAC](src/hash/hmac.rs), [HKDF](src/hash/hkdf.rs) | Mode bounds, independent key roles, authentication before plaintext release |
+| Random generation | [cprng](src/cprng/README.md) | Seed interpretation and state changes at each Generate/reseed boundary |
+| Scheme operations | [public_key](src/public_key/README.md) | Parameter compatibility, valid group elements, canonical encodings and specified rejection behavior |
+| Shared low-level helpers | [ct.rs](src/ct.rs) | Width/polynomial/mask conventions, no accidental secret-indexed memory or early carry exits |
+| Encoding | [io.rs](src/public_key/io.rs), [pkix.rs](src/public_key/pkix.rs) | Syntax validation followed by scheme-specific mathematical validation |
+| Test infrastructure | [test_utils](src/test_utils/), [tests](tests/) | Independent expected results and valid observation of owned memory |
 
-The boundary with rump is arithmetic versus cryptographic policy. General big
-integers, binary fields and number theory belong in rump. Hardened primality
-testing, group construction and the CSPRNG bridge remain here. The sibling
-[entropy](https://github.com/darrelllong/entropy) repository owns OS entropy,
-generator adapters and statistical batteries. This release does not require
-factoring to depend on cryptography or enable rump wiping on its own.
+The optional `arm-sha3` path changes only Keccak's permutation implementation,
+after runtime feature detection. The root library's AES implementations are
+software. Architecture experiments under [fast](fast/) are separate crates.
+This distinction matters when attributing benchmark gains to instructions or
+claiming that a generic release build exercised a hardware path.
 
-## Evidence and limits
+## Small binary fields: share the operation, retain its parameters
 
-Known-answer tests compare bytes to published or independently generated
-vectors. Round trips test consistency; malformed-input tests exercise rejection.
-OpenSSL checks cover the interoperable algorithms and formats it supports.
-Miri checks the drop-test instrument and its concrete layouts for invalid memory
-reads. It does not prove that every secret copy is erased.
+For GF(2^m), addition is XOR and multiplication reduces a carryless polynomial
+product modulo a chosen irreducible polynomial. The helpers in `ct.rs` take
+both `bits` and the low part of the reduction polynomial. The leading x^m term
+is implicit. For example, multiplying 0x80 by x in the AES field produces
+0x1b, because x^8 = x^4 + x^3 + x + 1 in that quotient.
 
-Assembly checks inspect selected claims on recorded compiler/target pairs.
-Branch budgets detect changes; they are not constant-time proofs. UOV's specified
-singular-system retry and HQC's key-dependent sampler remain documented even
-when those checks pass. Statistical timing experiments have their own input and
-host limits. See [the timing policy](README.md#timing-and-secret-handling).
+| Consumer | Width | Low reduction polynomial | Representation / role |
+|---|---|---|---|
+| AES, HQC F_256, UOV F_256 | 8 | `0x1b` | Byte coefficients; the same field does not imply the same surrounding algorithm |
+| UOV F_16 | 4 | `0x03` | Nibble coefficients, x^4 + x + 1 |
+| Grasshopper | 8 | `0xc3` | Linear layer's byte field |
+| SNOW 3G alpha multiplication | 8 | `0xa9` | Basis for its word-field linear operation |
 
-Benchmark results are measurements, not correctness tests. Follow
-[BENCHMARKING.md](BENCHMARKING.md) for Pilot settings and archived evidence.
-The family guides [SYMMETRIC.md](SYMMETRIC.md), [ASYMMETRIC.md](ASYMMETRIC.md)
-and [POSTQUANTUM.md](POSTQUANTUM.md) explain algorithm-specific choices.
+`gf2_mul` and `gf2_mul_x` are const-evaluable and build public tables.
+`gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct` retain runtime mask barriers
+for secret operands. Do not replace a runtime hardened call with a const helper
+merely because the arithmetic agrees: the emitted branch behavior is part of
+the requirement. Conversely, a compile-time table of public constants does not
+need runtime barriers. Whether a table is later indexed by a secret is a
+separate question.
+
+UOV's packed multiplication accumulates several coefficients in word lanes;
+that layout remains specialized because it processes whole vector words. Its
+scalar partial products and vector lane masks are separate concepts. HQC's
+binary cyclic ring multiplication and Reed–Solomon/Reed–Muller decoding are
+also distinct from a byte-field multiply. GHASH/POLYVAL operate on 128-bit field
+representations with their own bit conventions and reduction rules. Replacing
+these with one byte-oriented interface would hide, rather than remove, the
+important differences.
+
+## Buffering is part of the algorithm's observable behavior
+
+[block_buffer.rs](src/hash/block_buffer.rs) maintains a partial block and a
+position strictly below the block length between calls. Filling it triggers the
+compression callback, clears the block and resets the position. The shared
+Merkle–Damgård core supplies padding and length accounting, parameterized by
+word type, byte order, block length and length-field width. IVs and compression
+functions stay with each hash. SHA-3 uses the same block dispatcher but its own
+sponge padding and output phase.
+
+[word_stream.rs](src/ciphers/word_stream.rs) gives SNOW 3G and ZUC the same
+byte API over 32-bit keystream words. Byte calls consume a saved partial word
+before generating another, with big endian word serialization. The explicit
+word API discards pending byte leftovers before returning a fresh word. Sharing
+this logic prevents chunk boundaries from changing encryption output; sharing
+their state transitions would be incorrect because the ciphers differ.
+
+Mode wrappers such as CTR store only a cipher and start afresh from the supplied
+counter on every call. Stateful ChaCha20 preserves partially consumed blocks.
+SP 800-90A generators instead update state after **every Generate request**, so
+request splitting changes their output. FastKeyErasure preserves stream
+continuity across requests. These four behaviors cannot be collapsed into a
+single generic “fill buffer” contract.
+
+## Public-key specialization and shared policy
+
+The general curve APIs use rump big integers and cover named and explicit prime
+or binary curves. Shared builders keep parameter validation and named tables
+consistent. `curve_field.rs` abstracts the arithmetic needed by the general
+curve layer; `ec_io.rs` and `edwards_io.rs` share serialization within each
+curve family. `ffc_pkix.rs` shares the structural parts of DSA and DH containers,
+while constructors retain their different parameter and key checks.
+
+X25519 and Ed25519 use the specialized 5×51-bit field arithmetic in
+[fe25519.rs](src/public_key/fe25519.rs). Ed25519 also uses fixed-width scalar
+and group operations. X448 uses its 8×56-bit field. Their bounded limbs,
+reduction schedules and masked selection are the reason they do not use the
+general big-integer backend. A refactor must preserve those timing boundaries,
+not just numerical agreement with a variable-time oracle.
+
+NTRU families share [ntru_poly_mul.rs](src/public_key/ntru_poly_mul.rs) and
+[ntru_pqc_shared.rs](src/public_key/ntru_pqc_shared.rs); the EES profiles share
+[ntru_ees_core.rs](src/public_key/ntru_ees_core.rs). Sampling, coefficient
+encodings, modulus and rejection policy remain parameter-specific. ML-KEM and
+ML-DSA both use polynomial transforms, but differ in modulus, dimensions,
+rounding, packing and proof obligations. Similar loops alone do not justify one
+combined scheme engine.
+
+## Parsing and failure are cryptographic policy
+
+A successful DER or byte parser establishes a shape, not a valid key. The
+scheme constructor must then check its scalar ranges, point membership,
+identity/subgroup policy and cross-field consistency. Standard key containers
+and the crate-defined key blobs are different formats even when both use DER.
+BER compatibility entry points normalize allowed BER containers before strict
+DER parsing; they do not relax the underlying mathematical requirements.
+
+Different operations deliberately expose different failures:
+
+- AEAD rejects a bad tag and preserves the caller's ciphertext. Invalid API
+  preconditions, such as an empty GCM nonce, can still panic.
+- A KEM with implicit rejection returns a fallback shared secret for an invalid
+  ciphertext of the expected shape. Success of the Rust return type is not a
+  ciphertext-authentication verdict.
+- Signature verification returns a validity decision. Ed25519 uses its stated
+  RFC 8032 cofactored verification policy; generic Edwards key import has its
+  own identity rejection and must not be described as the same policy.
+- UOV signing may retry a singular system; ML-DSA has specified rejection
+  loops. HQC regenerates secret vectors with a key-dependent sampler. Masked
+  arithmetic inside these operations does not erase the outer timing behavior.
+
+These distinctions belong in API documentation and negative tests. Converting
+all failures into one boolean, or assuming `Option::Some` always means
+“authenticated,” changes a caller's security interpretation.
+
+## Secret lifetime is more than a destructor
+
+[ct.rs](src/ct.rs) provides volatile wiping for owned storage; rump's enabled
+`wipe` feature clears allocated limbs. A destructor cannot clear a copy already
+freed by a vector reallocation. UOV's vector encoder therefore writes only the
+required bytes of its final word into an exactly sized destination, instead of
+appending a full word and truncating. Its capacity regression checks a lifetime
+property that output-byte KATs could not detect.
+
+Test observers also need valid memory semantics. Rust typed moves can leave
+padding uninitialized even when the destination was previously zero-filled.
+The [drop probe](src/test_utils/drop_probe.rs) reads selected initialized field
+ranges, or a concrete unpadded type with a documented layout argument. It never
+reads a freed vector allocation as proof of wiping. Miri checks the instrument
+and its exercised layouts; it does not prove absence of copies in registers,
+stack spills, allocator caches or swap.
+
+## Reviewing the next consolidation
+
+A proposed shared helper should name the invariant it centralizes and the
+parameters that remain different. Review it in this order:
+
+1. Identify consumers and representations, including endianness, padding,
+   modulus, call boundaries and ownership. Compare actual callers, not names.
+2. Keep an independent oracle or published KAT. Tests that run the same new
+   helper on both sides cannot detect a common arithmetic error.
+3. Exercise boundaries: partial words/blocks, empty input, final counter,
+   malformed encodings, failure without mutation and exact buffer capacity.
+4. Inspect emitted code for secret branches and memory indices on each recorded
+   compiler/target. A changed branch budget requires a reasoned classification.
+5. Check the consumer feature graphs and downstream tests, especially factoring
+   when changing rump or entropy. Attribute benchmark changes to the measured
+   source and build, including code-generation settings.
+
+[VALIDATION.md](VALIDATION.md) gives the commands and evidence requirements.
+Published vectors establish byte agreement; round trips establish internal
+consistency; assembly review and timing experiments address different leakage
+questions. None substitutes for the others. Historical benchmark and audit
+records remain dated observations rather than claims about an unmeasured head.

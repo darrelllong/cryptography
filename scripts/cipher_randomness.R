@@ -926,7 +926,7 @@ run_battery <- function() {
     sprintf("| `cipher_encrypt` | SHA-256 `%s` |", identity$executable_sha256),
     sprintf("| script | SHA-256 `%s` |", identity$script_sha256),
     "",
-    "**Caveat.** Passing this battery is **necessary** for a usable symmetric primitive but is **not sufficient** for cryptographic security; the battery rules out gross statistical defects in the keystream, not key-recovery, distinguishing-attack, or related-key resistance.",
+    "**Caveat.** This battery can detect some statistical defects in these sampled outputs. A pass does not establish cryptographic security, and a sound generator can fail a statistical test by chance at the stated significance level. The battery does not establish key-recovery, cryptographic distinguishing-attack, or related-key resistance.",
     "",
     "**Method.** Each cipher encrypts the full plaintext under a fresh OS-random key.",
     "Block ciphers run in CTR mode with a random IV; stream ciphers run in their native keystream mode.",

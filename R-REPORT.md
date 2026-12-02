@@ -1,5 +1,10 @@
 # Symmetric-Cipher Randomness Report
 
+> Historical measurement, generated on September 17, 2026 for the exact build
+> below. A December 1 editorial clarification corrects the interpretation of
+> statistical passing; the samples, p-values and decisions are unchanged.
+
+
 Rendered 2026-09-17 07:09:43 PDT by `scripts/cipher_randomness.R` (battery version 4).
 Toolchain: R version 4.2.0 (2022-04-22), base packages only.
 
@@ -15,7 +20,7 @@ Toolchain: R version 4.2.0 (2022-04-22), base packages only.
 | `cipher_encrypt` | SHA-256 `65be36f9f6c7f6b08efc97cb24a8bdb7f385fe26f8f1dd9b128c137e46113120` |
 | script | SHA-256 `b8bcc491c7d398cc41a9434a0570f5b5bdfa1ca94ebb9d691aa8eb164b11d797` |
 
-**Caveat.** Passing this battery is **necessary** for a usable symmetric primitive but is **not sufficient** for cryptographic security; the battery rules out gross statistical defects in the keystream, not key-recovery, distinguishing-attack, or related-key resistance.
+**Caveat.** This battery can detect some statistical defects in these sampled outputs. A pass does not establish cryptographic security, and a sound generator can fail a statistical test by chance at the stated significance level. The battery does not establish key-recovery, cryptographic distinguishing-attack, or related-key resistance.
 
 **Method.** Each cipher encrypts the full plaintext under a fresh OS-random key.
 Block ciphers run in CTR mode with a random IV; stream ciphers run in their native keystream mode.

@@ -1,5 +1,23 @@
 # Cryptography audit — 2026-09-17
 
+> **Reading this record in 0.8.2 (December 1, 2026).** The body below records
+> the September 17 review and its then-open proposals. It is preserved as
+> historical evidence, not a current list of unresolved defects. The following
+> index links later implementation and validation; it does not retroactively
+> extend the original review to those changes.
+
+| September item | State in 0.8.2 and evidence |
+|---|---|
+| C1: generator ownership | The deterministic cores now live in [src/cprng](src/cprng/README.md); entropy retains OS access/adapters. CTR, Hash and HMAC DRBGs preserve explicit Generate boundaries. |
+| C2: ChaCha throughput | Bulk paths and fast-key-erasure buffering exist. Performance conclusions must use the source and host named in [BENCHMARKING.md](BENCHMARKING.md), not extrapolate September ratios to today's build. |
+| C3: timing and erasure | [The timing table](README.md#timing-and-secret-handling) distinguishes operations and sampler exceptions. The [December review](review/2026-12-01-audit/README.md) records code-generation and Miri checks, including correction of the padding-reading drop probe. This is scoped evidence, not universal qualification. |
+| C4: statistical interpretation | [R-REPORT.md](R-REPORT.md) remains the dated experiment. Its samples and p-values do not certify other builds or cryptographic security. |
+| C5: raw ElGamal | Still a mathematical primitive. [The manual](MANUAL.md#elgamal-paillier-and-the-educational-schemes) retains its message-space and malleability limits. |
+| C6: dense NTRU profiles | [ntru_ees_core.rs](src/public_key/ntru_ees_core.rs) now derives precomputation counts and tests output independence. It still distinguishes fields inferred from interoperability and does not claim the unavailable complete IEEE/ANSI tables were checked. |
+
+## Original September record
+
+
 > **Motto:** better that, better algorithms
 >
 > **Creed:** Experiment is asking God for peer review.
@@ -25,8 +43,7 @@ documents and the review artifacts added afterward. Entropy's final capture incl
 seeding, sampling, thread-local and `CryptoRng` APIs through `63592e0`.
 
 The review distinguishes reproduced results, source inspection, retained
-measurements and proposed experiments. The files record current findings and
-acceptance criteria; they do not implement the proposed changes. Implementation
+measurements and proposed experiments. The files record findings and acceptance criteria at the captured revision; they do not implement the proposed changes. Implementation
 references are papers, standards and mathematics. External libraries were called
 through public APIs for comparison; their implementation source was not used.
 
@@ -67,7 +84,8 @@ mechanisms and their state transitions.
 ### C2 — Medium: matched ChaCha20 throughput leaves substantial room
 
 **Fresh black-box measurement through entropy's adapter.** The comparison at
-[entropy's retained experiment](../entropy/review/2026-09-17/README.md) uses the
+entropy's local `review/2026-09-17/README.md` artifact
+(which was not included in the captured entropy commit) uses the
 same zero key/nonce/counter and verifies 100,000 matching 64-bit outputs before
 timing. Median process-CPU throughput over seven measured rounds:
 

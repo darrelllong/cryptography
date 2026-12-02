@@ -11,6 +11,46 @@ residues, GF(2^m)) comes from the sibling
 [rump](https://github.com/darrelllong/rump) crate; this directory holds only
 the arithmetic that is specific to a scheme.
 
+## From bytes to a protocol operation
+
+A parser establishes the scheme's representation and mathematical requirements;
+it does not authenticate who supplied a key. Follow the full chain:
+
+1. Select the expected scheme and parameter set from the protocol, and bound
+   incoming lengths before allocating.
+2. Choose the format actually on the wire: raw scheme bytes, standard
+   SPKI/PKCS #8, or the crate-defined key blob. These are not interchangeable.
+3. Check the parser result and the operation's parameter compatibility. Never
+   replace a rejected key with a default key or silently switch parameter sets.
+4. Bind the peer identity and transcript in the surrounding protocol. For KEMs,
+   use the shared secret in the protocol's KDF and authenticated next step.
+5. Treat exported private-key bytes as another secret allocation owned by the
+   application, even though the original key object wipes itself on drop.
+
+A compact example of a public-key/signature wire boundary:
+
+```rust
+use cryptography::vt::{MlDsa, MlDsaParameterSet, MlDsaPublicKey, MlDsaSignature};
+
+let params = MlDsaParameterSet::MlDsa44;
+let (public, private) = MlDsa::keygen_from_seed(params, &[0x42; 32]); // fixture
+let signature = MlDsa::sign_deterministic(&private, b"message").unwrap();
+let public_bytes = public.to_wire_bytes();
+let signature_bytes = signature.to_wire_bytes();
+let received_key = MlDsaPublicKey::from_wire_bytes(params, &public_bytes).unwrap();
+let received_sig = MlDsaSignature::from_wire_bytes(params, &signature_bytes).unwrap();
+assert!(MlDsa::verify(&received_key, b"message", &received_sig));
+assert!(!MlDsa::verify(&received_key, b"changed", &received_sig));
+assert!(MlDsaSignature::from_wire_bytes(params, &signature_bytes[..10]).is_none());
+```
+
+This uses the empty ML-DSA context. The [manual](../../MANUAL.md#ml-dsa-contexts-are-signed-inputs)
+shows nonempty contexts and their separate refusal semantics. For KEMs, a parsed
+but invalid ciphertext can yield an implicit-rejection secret; a successful
+`Option` return is not an authenticity decision. Raw RSA, ElGamal, curve ElGamal
+and Paillier retain their mathematical message spaces and malleability; they do
+not become authenticated byte-message encryption by adding a serializer.
+
 ## Timing
 
 The `crate::vt` namespace, through which these types are exported, is a
@@ -21,7 +61,7 @@ sit under the label.
 Variable-time, and documented as such: RSA, DSA, Diffie-Hellman, ElGamal,
 Paillier, Rabin, Cocks and Schmidt-Samoa run `rump` big-integer arithmetic
 whose timing depends on the operands; generic Weierstrass and Edwards schemes
-(ECDSA, ECDH, EC-ElGamal, ECIES, EdDSA, Edwards DH and ElGamal) runs
+(ECDSA, ECDH, EC-ElGamal, ECIES, EdDSA, Edwards DH and ElGamal) run
 curve arithmetic on the same numbers; the NTRUEncrypt SVES-3 parameter sets
 run their ring arithmetic the same way.
 

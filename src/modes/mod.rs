@@ -15,9 +15,10 @@
 //! - RFC 5297 misuse-resistant mode: SIV
 //! - RFC 8439 AEAD: ChaCha20-Poly1305
 //!
-//! These adapters are generic over any `BlockCipher` in the crate, so the same
-//! wrapper works with AES, DES, Camellia, PRESENT, and the other block
-//! primitives exposed here.
+//! Generic adapters retain construction-specific block-size restrictions:
+//! CMAC accepts 64- or 128-bit blocks; CCM, GCM, EAX, OCB, SIV, XTS and key
+//! wrap require 128-bit blocks. AES-GCM-SIV accepts only its sealed AES types.
+//! A `BlockCipher` implementation alone does not establish mode compatibility.
 //!
 //! The point of this layer is to separate primitive choice from mode choice:
 //! one block cipher implementation can be dropped into several standardized

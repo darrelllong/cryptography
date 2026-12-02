@@ -1,53 +1,101 @@
-# cprng
+# Deterministic cryptographic generators
 
-Cryptographic pseudorandom number generators and deterministic random bit
-generators (DRBGs).
+This module turns caller-supplied secret seed material into pseudorandom bytes.
+It does not obtain entropy, run entropy-source health tests, or automatically
+recover after its state is compromised. The sibling
+[entropy](https://github.com/darrelllong/entropy) crate owns OS seeding,
+per-thread adapters, sampling and statistical batteries.
 
-## Implemented
+## Mechanisms and input contracts
 
-| File | Algorithm | Standard |
-|------|-----------|----------|
-| `ctr_drbg.rs` | CTR_DRBG with AES-256, no derivation function | NIST SP 800-90A Rev. 1 §10.2.1 |
+| Implementation | Construction | Instantiate / reseed input | Generate contract |
+|---|---|---|---|
+| [CtrDrbg](ctr_drbg.rs) | SP 800-90A Rev. 1 §10.2.1, AES-256, **no derivation function** | 48-byte conditioned entropy/seed material; personalization and additional input at most 48 bytes | At most 65,536 bytes per `generate`; panics on excessive request, additional input or reseed counter |
+| [HashDrbg](hash_drbg.rs) | §10.1.1, SHA-256, 440-bit internal state | At least 32 entropy bytes and 16 nonce bytes at instantiate; at least 32 entropy bytes at reseed | `Result<(), DrbgError>`; maximum 65,536 bytes per `generate` |
+| [HmacDrbg](hmac_drbg.rs) | §10.1.2, HMAC-SHA-256 | Same minimum lengths as HashDrbg | Same error contract as HashDrbg |
+| [FastKeyErasure](fast_key_erasure.rs) | Bernstein's ChaCha20 fast-key-erasure construction | `new([u8; 32])`; `reseed(&[u8; 32])` | Continuous byte stream; each refill reserves 32 of 512 bytes as the next key |
 
-`CtrDrbg<C>` is generic over the AES-256 implementation. `CtrDrbgAes256`
-(= `CtrDrbg<Aes256>`) runs on the T-table AES and is variable-time: the table
-indices are the DRBG's key and counter. `CtrDrbgAes256Ct` (= `CtrDrbg<Aes256Ct>`)
-runs on the Boyar–Peralta circuit AES and has no secret-dependent memory
-access. The two agree bit for bit; the NIST DRBGVS vectors in
-`tests/kat_ctr_drbg.rs` run through both. The DRBG keys an encrypt-only
-schedule, since `CTR_DRBG` never decrypts.
+Minimum lengths are API checks, not entropy estimates. Repeated bytes satisfy a
+length check but are not an adequate production seed. Personalization separates
+uses; it does not replace entropy. CTR_DRBG's no-DF input is the seed material
+specified by the standard, not a password or arbitrary-length byte string.
 
-What is implemented is the §10.2.1 mechanism only: instantiate, reseed,
-generate (additional input up to `seedlen`, zero-padded), and wipe on drop. No
-entropy source, no prediction resistance, no health tests, no derivation
-function: the caller supplies 48 bytes of conditioned seed material to `new`
-and `reseed`, formed as SP 800-90A §10.2.1.3.1 / §10.2.1.4.1 steps 1–3 form it.
+`CtrDrbgAes256` uses table-driven AES; `CtrDrbgAes256Ct` uses the software
+constant-time AES. They produce identical bytes from identical calls. Both use
+an encrypt-only key schedule. HashDrbg and HmacDrbg return `InputTooShort` for
+undersized entropy/nonce input, `RequestTooLarge` for oversized requests, and
+`ReseedRequired` after the 2^48-request reseed interval. Rejected calls leave
+state and output unchanged. CTR_DRBG enforces the same request interval with
+assertions instead of `DrbgError`.
 
-This module is intentionally narrow.  `cryptography` provides only the
-CSPRNG primitive here; the sibling [`entropy`](https://github.com/darrelllong/entropy)
-repository depends on this crate and supplies a much broader collection of
-generators — stream-cipher RNGs, non-cryptographic generators (LCG, MT19937,
-PCG, xoshiro, …), and the full statistical test batteries (NIST SP 800-22,
-DIEHARD, DIEHARDER) that evaluate them.
+## A request boundary is part of the input
 
-## Important: seeding
+Every SP 800-90A `generate` updates the state after producing output, including
+an empty request. Thus `generate(64 bytes)` and two `generate(32 bytes)` calls
+are different experiments. The `Csprng::fill_bytes` adapters split buffers into
+requests of at most 65,536 bytes; an empty `fill_bytes` makes no request. The
+adapters cannot return errors and panic when a reseed is required. Call the
+fallible HashDrbg/HmacDrbg `generate` APIs when the application needs to handle
+that condition directly.
 
-`CtrDrbgAes256` and `CtrDrbgAes256Ct` are **deterministic** once seeded.  It is not an OS entropy
-source — it cannot generate its own seed.  Callers must supply
-cryptographically strong external seed material obtained from the operating
-system:
+```rust
+use cryptography::{HashDrbg, DrbgError};
 
-| Platform | API |
-|----------|-----|
-| Linux / FreeBSD | `getrandom(2)` or `/dev/urandom` |
-| macOS / iOS | `SecRandomCopyBytes` or `getentropy(2)` |
-| Windows | `BCryptGenRandom` |
-| Portable Rust | `getrandom` crate |
+// Fixed fixtures, not production entropy.
+let mut rng = HashDrbg::instantiate(&[0x71; 32], &[0x23; 16], b"example/v1")
+    .expect("input lengths");
+let mut key = [0u8; 32];
+rng.generate(&mut key, b"record key").unwrap();
+let mut oversized = vec![0xa5; 65_537];
+assert_eq!(rng.generate(&mut oversized, b""), Err(DrbgError::RequestTooLarge));
+assert!(oversized.iter().all(|&b| b == 0xa5));
+```
 
-The DRBG is appropriate for:
-- Deterministic key derivation when given a well-seeded initial value
-- Expanding a short secret into a long keystream
-- Testing and simulation with a fixed seed
+`Csprng::fill_bytes` and FastKeyErasure's `fill` **overwrite** the destination.
+This differs from `StreamCipher::fill`, which XORs with its existing contents.
 
-It is **not** appropriate as a drop-in replacement for `rand::thread_rng()` or
-any context where the caller cannot guarantee the quality of the seed.
+## Fast key erasure and ownership
+
+FastKeyErasure replaces its key before returning refill output. Of a 512-byte
+ChaCha20 block batch, 32 bytes become the next key and 480 become output.
+Served bytes are erased from its buffer; arbitrary request splitting preserves
+its output stream. `next_u32` and `next_u64` interpret bytes in little endian
+order. Reseeding XORs fresh material into the key and discards unserved bytes,
+so subsequent output no longer continues the previous stream.
+
+Erasing old state limits recovery of earlier output from a later state snapshot.
+The snapshot still exposes the current key and unserved buffered output, and
+therefore future output until sufficient fresh secret entropy is incorporated.
+Key replacement alone does not heal a compromise.
+
+```rust
+use cryptography::FastKeyErasure;
+
+let mut whole = FastKeyErasure::new([0x42; 32]);
+let mut split = FastKeyErasure::new([0x42; 32]);
+let mut a = [0u8; 600];
+let mut b = [0u8; 600];
+whole.fill(&mut a);
+split.fill(&mut b[..13]);
+split.fill(&mut b[13..]);
+assert_eq!(a, b);
+```
+
+All four mechanisms wipe owned state on drop. CTR_DRBG's `new_wiping` and
+`reseed_wiping` also clear the supplied mutable 48-byte array; ordinary borrowed
+inputs and application output buffers remain the caller's responsibility.
+Use [HKDF](../hash/README.md#hkdf-is-a-key-derivation-interface) when the task is
+deriving context-separated keys from existing key material, rather than driving
+a stateful generator.
+
+## Evidence and changes
+
+The DRBGVS replay lives in [kat_ctr_drbg.rs](../../tests/kat_ctr_drbg.rs);
+HashDrbg and HmacDrbg replay CAVP vectors in
+[kat_hash_hmac_drbg.rs](../../tests/kat_hash_hmac_drbg.rs), with refusal tests
+beside their implementations.
+FastKeyErasure tests cover request splitting, served-byte erasure, reseeding
+and deterministic agreement across processes. Process/fork detection belongs
+to entropy's adapters; this core does not reseed itself after a fork. A refactor must preserve both the bytes and the sequence of
+state updates: a matching first block alone is insufficient. See
+[VALIDATION.md](../../VALIDATION.md) for the memory and timing checks.

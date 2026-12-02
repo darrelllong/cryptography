@@ -9,7 +9,9 @@ strict constraints:
 
 Baseline policy:
 
-- `src/` is the canonical pure safe Rust baseline.
+- `src/` is the canonical portable Rust implementation. Volatile wiping and
+  optional runtime-detected ARM SHA-3 are scoped unsafe exceptions; the AES
+  and GHASH experiments here remain separate.
 - Apple-Silicon acceleration work is an alternative path for macOS users and
   must not change baseline algorithm behavior or baseline API contracts.
 - Any acceleration-specific code lives under `fast/Apple-Silicon/` (or a

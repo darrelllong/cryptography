@@ -24,7 +24,7 @@ modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
 | `speck.rs` | SPECK (NSA, 10 variants) | varies | 32–128 bit |
 | `twofish.rs` | Twofish (AES finalist) | 128 / 192 / 256 bit | 128 bit |
 
-## Stream ciphers and PRNG-based ciphers
+## Stream ciphers
 
 | File | Cipher | Standard |
 |------|--------|----------|
@@ -56,3 +56,67 @@ modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
 - `mod.rs`: module declarations, the `impl_block_cipher!` macro that
   implements `BlockCipher` for every block cipher, and the `Ct` policy note
   enforced by `src/scrub.rs`.
+
+## Primitive shape and stream position
+
+`BlockCipher::encrypt` and `decrypt` transform exactly one block in place and
+panic for a slice of another length. A key schedule can process many blocks;
+that does not define a secure message mode. Use the
+[mode layer](../modes/README.md) for its IV, padding and authentication rules.
+The table above gives effective DES key bits; DES constructors take eight bytes
+including parity bits, and key validation can reject weak keys. Concrete
+constructors document variable key sizes and refusal rules.
+
+Stream byte APIs XOR the next keystream bytes into their destination, including
+methods named `fill`. They retain partial output across calls; a zero-filled
+buffer yields raw keystream. Recreating a cipher with the same key and nonce
+starts the stream again. This is useful for decryption and dangerous when used
+to encrypt a second message.
+
+```rust
+use cryptography::ChaCha20;
+
+let key = [0x42; 32]; // fixture
+let nonce = [0x24; 12];
+let mut whole = ChaCha20::new(&key, &nonce);
+let mut split = ChaCha20::new(&key, &nonce);
+let mut a = [0xa5; 80];
+let mut b = a;
+whole.fill(&mut a);
+split.fill(&mut b[..3]);
+split.fill(&mut b[3..]);
+assert_eq!(a, b);
+```
+
+| Family | Key bytes | Nonce / IV bytes | Position behavior |
+|---|---|---|---|
+| ChaCha20 | 32 | 12 | 32-bit block counter; panics on exhaustion instead of wrapping |
+| XChaCha20 | 32 | 24 | HChaCha-derived subkey, then the same bounded ChaCha20 stream |
+| Salsa20 | 16 or 32 | 8 | 64-bit block counter; caller controls positioning |
+| Rabbit | 16 | 8, or explicit no-IV constructor | Byte buffer over its state evolution; no-IV restart repeats the stream |
+| SNOW 3G, ZUC-128 | 16 | 16 | Byte calls share buffered big endian words; explicit word calls discard pending byte leftovers |
+
+ChaCha20/XChaCha20 expose `keystream_remaining`; starting at counter 1 leaves
+64 fewer bytes than starting at zero. `set_counter` clears the byte buffer and
+can re-enter an already used range, so it is not a safe nonce allocator.
+Neither these streams nor CTR authenticate their output. SNOW 3G and ZUC here
+are cipher primitives, not complete telecom bearer/direction framing APIs.
+
+## Reading or changing a cipher
+
+Keep key scheduling separate from rounds when reading known-answer vectors;
+a correct encryption/decryption round trip can hide a shared byte-order error.
+The `Ct` variants must match the plain variants for every key size and must
+also retain their branch/memory-access policy after compilation. The shared
+helpers in [ct.rs](../ct.rs) distinguish const table generation from runtime
+masked arithmetic. The [architecture guide](../../ANALYSIS.md) explains why
+GF(256) consumers retain their reduction polynomials and why packed arithmetic
+remains specialized.
+
+Schedules and buffered keystream are owned secrets and are wiped on drop.
+Borrowed constructor inputs remain owned by the caller; use each concrete
+`*_wiping` constructor when transferring a mutable secret buffer for erasure.
+Review both an algorithm's KATs and its split-stream/counter-limit tests after
+changing buffering, then use [VALIDATION.md](../../VALIDATION.md) for emitted-code
+checks. Source-level branchlessness alone does not establish the timing of a
+compiled binary.

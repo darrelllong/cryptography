@@ -1,81 +1,111 @@
-# modes
+# Modes and authenticated encryption
 
-Generic block-cipher modes of operation and AEAD constructions.
+This directory composes block ciphers and authenticators. `BlockCipher` is a
+mechanical interface, not a statement that every mode accepts every block size.
+For example, `Gcm<Des>` can be named in Rust but its operations reject DES's
+64-bit block size. This implementation of EAX also requires 128-bit blocks.
 
-The adapters here are generic over any `BlockCipher` exported by the crate, so
-the same wrapper works with AES, Camellia, DES, PRESENT, and the other block
-ciphers in `../ciphers/`.  The point is to separate primitive choice from mode
-choice: one cipher implementation can be dropped into several standardized
-modes without duplicating the mode logic in every cipher module.
+## Compatibility and input shapes
 
-The basic modes (ECB, CBC, CFB, CFB8, OFB, CTR, CMAC, CCM, GCM/GMAC, XTS, AES
-Key Wrap) are defined directly in `mod.rs`. The standalone AEADs each get
-their own file:
+Sizes below are bytes. A fixed nonce length is a shape requirement; nonce
+uniqueness across encryptions is a separate caller responsibility.
 
-| File | Construction | Standard |
-|------|--------------|----------|
-| `chacha20_poly1305.rs` | `ChaCha20Poly1305` | RFC 8439 |
-| `eax.rs` | `Eax` authenticated mode | Bellare-Rogaway-Wagner 2003 |
-| `gcm_siv.rs` | `AesGcmSiv<C>` (POLYVAL-based misuse-resistant AEAD), aliased `Aes128GcmSiv`, `Aes256GcmSiv`, `Aes128GcmSivCt`, `Aes256GcmSivCt` | RFC 8452 |
-| `ghash.rs` | GHASH block multiplication (constant-time table and printed-algorithm variants) and POLYVAL | SP 800-38D §6.3, RFC 8452 §3 |
-| `ocb.rs` | `Ocb<C, TAG_LEN>` (OCB3, TAGLEN 128/96/64) | RFC 7253 |
-| `poly1305.rs` | `Poly1305` one-time authenticator | RFC 8439 |
-| `siv.rs` | `Siv<C>` (deterministic / misuse-resistant AEAD) | RFC 5297 |
+| Construction | Cipher block | Nonce / IV | Tag and payload contract |
+|---|---|---|---|
+| ECB | Cipher's block size | None | Whole blocks; no padding or authentication |
+| CBC, full-block CFB | Cipher's block size | One block | Whole blocks; no padding or authentication |
+| CFB8, OFB, CTR | Cipher's block size | One block | Arbitrary byte length; no authentication |
+| CMAC | 8 or 16 | None | Full-block tag |
+| CCM | 16 | 7–13 | Configured tag 4, 6, 8, 10, 12, 14 or 16; message length less than 2^(8L), L = 15 − nonce length |
+| GCM / GMAC | 16 | Nonempty; 12 is the direct J0 construction | Full 16-byte tag; GCM payload at most (2^32 − 2) × 16 bytes; AAD and IV bit lengths must fit u64 |
+| [EAX](eax.rs) | 16 | Arbitrary byte string | Full 16-byte tag |
+| [OCB3](ocb.rs) | 16 | 1–15 | Const-generic tag 16, 12 or 8; other tag sizes fail to compile |
+| [SIV](siv.rs) | 16; two independent keys | Optional, represented as an AD component | 16-byte tag; at most 2^36 − 16 payload bytes and 126 AD components |
+| [AES-GCM-SIV](gcm_siv.rs) | AES-128 or AES-256 only | 12 | 16-byte tag; plaintext and AAD at most 2^36 bytes |
+| [ChaCha20-Poly1305](chacha20_poly1305.rs) | Standalone; 32-byte key | 12 | 16-byte tag; payload at most 2^38 − 64 bytes |
+| XTS | 16; two independent keys | 16-byte data-unit tweak | 16 through 2^20 × 16 bytes; final partial block uses ciphertext stealing; no authentication |
+| AES Key Wrap | 16; use AES for RFC 3394 | Default integrity IV, or explicit 8-byte IV | Plaintext at least 16 bytes, multiple of 8; wrapped output is 8 bytes longer; no RFC 5649 padding |
 
-## Confidentiality modes (NIST SP 800-38A)
+[mod.rs](mod.rs) holds the basic modes, CMAC, CCM, GCM/GMAC, XTS and key wrap.
+[ghash.rs](ghash.rs) holds GHASH and POLYVAL; [poly1305.rs](poly1305.rs) holds the
+one-time authenticator. The one-time Poly1305 key must not authenticate two
+messages. ChaCha20-Poly1305 derives it from its per-message nonce.
 
-| Mode | Type | Notes |
-|------|------|-------|
-| ECB | unauthenticated | Deterministic; never use for more than one block |
-| CBC | unauthenticated | Standard; requires random IV |
-| CFB | unauthenticated | Full-block (CFB128) feedback |
-| CFB8 | unauthenticated | Single-byte CFB feedback |
-| OFB | unauthenticated | Output feedback; keystream mode |
-| CTR | unauthenticated | Counter mode; nonce must never repeat |
+## What a rejected decryption means
 
-## Authentication and authenticated encryption
+The detached-tag `Aead` interface takes a nonce, AAD, mutable ciphertext, and a
+tag. A successful call changes the ciphertext to plaintext; an authentication
+failure returns `false` and preserves the ciphertext. Allocating
+ChaCha20-Poly1305 decryption returns `Option<Vec<u8>>` instead. The implementation
+either authenticates before decrypting or holds tentative plaintext separately
+and wipes it on failure.
 
-| Mode / Algorithm | Standard | Notes |
-|------------------|----------|-------|
-| CMAC | SP 800-38B | `Cmac<C>` for 64- and 128-bit block ciphers; full-block tags only |
-| CCM | SP 800-38C / RFC 3610 | `Ccm<C, TAG_LEN>`, nonces of 7 to 13 bytes (L = 8 down to 2), tags of 4 to 16 bytes |
-| GCM / GMAC | SP 800-38D | `Gcm`/`Gmac` use the constant-time GHASH; `GcmVt`/`GmacVt` are the printed Algorithm 1, variable-time in both operands. Payload at most 2^32 − 2 blocks per call |
-| XTS | SP 800-38E | `Xts<C>`, 128-bit ciphers only; data units of 1 to 2^20 blocks (§4) |
-| AES Key Wrap | SP 800-38F / RFC 3394 | `AesKeyWrap` (no padding) |
-| EAX | Bellare-Rogaway-Wagner 2003 | Lives in `eax.rs` |
-| OCB3 | RFC 7253 | Lives in `ocb.rs`; TAGLEN is part of the type |
-| SIV | RFC 5297 | Lives in `siv.rs`; at most 2^36 − 16 bytes per message (32-bit counter addition, §2.5) and 126 associated-data components (§7) |
-| AES-GCM-SIV | RFC 8452 | `AesGcmSiv<C>` in `gcm_siv.rs`; `C` is one of the four AES types and fixes the AES timing |
-| ChaCha20-Poly1305 | RFC 8439 | Lives in `chacha20_poly1305.rs`; at most 2^38 − 64 bytes per message (§2.8) |
+This guarantee does **not** make the API a packet parser. Invalid caller
+preconditions can panic. Check nonce lengths and negotiated algorithms before
+calling: GCM rejects an empty nonce with an assertion; CCM and OCB enforce their
+nonce ranges; the generic `Aead` adapter for ChaCha20-Poly1305 requires 12 bytes.
+Using an incompatible block cipher also panics. Wrong tags, including wrong
+lengths at slice-based interfaces, are authentication failures. GCM, CCM, SIV,
+GCM-SIV and ChaCha20-Poly1305 decryption refuse their specified excessive
+payload lengths without replacing the input; encryption asserts those bounds.
 
-## Safety rules
+```rust
+use cryptography::{Aes256Ct, Gcm};
 
-- **Nonce/IV reuse breaks security in CTR, OFB, CCM, GCM, EAX, OCB, and
-  ChaCha20-Poly1305.** Never use the same (key, nonce) pair for more than
-  one message. SIV and AES-GCM-SIV are misuse-resistant by construction;
-  they degrade gracefully under nonce reuse but should still receive unique
-  nonces when one is available.
-- **ECB is almost never appropriate** for messages longer than one block; it
-  leaks repeated plaintext blocks directly in the ciphertext.
-- **Tag comparison is constant-time everywhere.** Every verifier in this
-  directory compares through `crate::ct::constant_time_eq_mask`, which reads
-  every byte of both tags and rejects a tag of the wrong length outright.
-  Where a verifier takes a `&[u8]` tag (`Gcm`, `Gmac`, `Cmac`), only the full
-  tag length is accepted; truncated tags are never matched as prefixes.
-- **Decrypt paths refuse, they do not panic, on sender-controlled shapes.**
-  A ciphertext longer than the mode's bound (GCM, CCM, SIV,
-  ChaCha20-Poly1305) or an SIV component count over 126 returns `false`
-  with the buffer untouched; the same bound is a panic on the encrypt side,
-  where the length is the caller's own.
-- **Secrets are wiped.** Key schedules, CMAC subkeys, GHASH tables, OCB
-  offsets, Poly1305 state, GCM-SIV per-nonce keys and speculative plaintext
-  are zeroized on drop or before return, in every build.
+let aead = Gcm::new(Aes256Ct::new(&[0x42; 32]));
+let nonce = [0x23; 12]; // fixture; unique for each real encryption under the key
+let mut data = b"payload".to_vec();
+let tag = aead.encrypt(&nonce, b"header", &mut data);
+let ciphertext = data.clone();
+assert!(!aead.decrypt(&nonce, b"wrong header", &mut data, &tag));
+assert_eq!(data, ciphertext);
+assert!(!aead.decrypt(&nonce, b"header", &mut data, &tag[..8]));
+assert_eq!(data, ciphertext);
+assert!(aead.decrypt(&nonce, b"header", &mut data, &tag));
+assert_eq!(data, b"payload");
+```
 
-## Variable-time paths
+Authenticate version, routing and other public metadata as AAD when the protocol
+requires them to be bound to a ciphertext. AAD is not encrypted. An authentic
+record can still be replayed: sequence tracking and replay policy belong to the
+application protocol. SIV/GCM-SIV limit damage from repeated nonces but still
+reveal repeated-message relationships and do not supply replay protection.
 
-`GcmVt` and `GmacVt` are explicitly named variable-time variants retained for
-benchmarking and reference purposes; their GHASH branches on the data and on
-the hash subkey.  `Aes128GcmSiv`/`Aes256GcmSiv` run RFC 8452 on the T-table
-AES, whose table indices are secret; `Aes128GcmSivCt`/`Aes256GcmSivCt` run it
-on the constant-time AES.  Do not use a variable-time path where a
-side-channel adversary is a concern.
+## Call boundaries and counters
+
+The basic mode wrappers store a cipher, not a running message cursor. Each
+`Ctr::apply_keystream(counter, data)` starts at the supplied counter, increments
+the **whole block in big endian order**, and discards any unused final keystream
+bytes. Calling it twice with the same counter repeats keystream. The caller must
+keep all counter ranges under a key disjoint, including wraparound; CTR does not
+track prior invocations or enforce a protocol's shorter counter field.
+
+OFB likewise restarts from the supplied IV on each invocation. CBC/CFB methods
+also take each call's starting IV explicitly. For arbitrary chunking of a
+continuous stream, use a stateful stream-cipher object or implement the mode's
+continuation state as specified by your protocol. See the
+[stream example](../../MANUAL.md#stream-ciphers).
+
+ECB/CBC/CFB `*_nopad` methods require a block multiple; padding belongs to the
+caller. CBC needs an unpredictable IV. CTR and OFB need nonrepeating keystream
+inputs. None of these modes detects ciphertext modification. XTS is for data
+units such as disk sectors and also supplies no authenticity. Key Wrap has its
+specified integrity check and returns `None` on malformed lengths or failed
+unwrap; it is not a general message AEAD.
+
+## Timing and state ownership
+
+`Gcm` and `Gmac` use masked GHASH. Their `Vt` alternatives branch on GHASH
+operands and are retained as reference/performance paths. Every construction
+also inherits its chosen cipher's timing: `Gcm<Aes256>` has secret-indexed AES
+table accesses, while `Gcm<Aes256Ct>` uses the software constant-time AES.
+AES-GCM-SIV exposes the same choice through four named aliases. Tag comparisons
+use the shared masked equality helper; public lengths and success/failure remain
+observable.
+
+Schedules, CMAC subkeys, GHASH tables, offsets and per-nonce secrets are wiped on
+drop or after use. Caller plaintext and keys are not automatically erased by a
+borrowed-input API. Tests cover known answers, full-tag rejection, failed-open
+buffer preservation and the bounds above; consult
+[SPECIFICATIONS.md](../../SPECIFICATIONS.md) and
+[VALIDATION.md](../../VALIDATION.md) for their provenance and execution.

@@ -103,7 +103,7 @@ source in a header comment.
 | ML-KEM | keygen, encaps, decaps | FIPS 203 | `tests/vectors/ml_kem_acvp_fips203.txt` (NIST ACVP), pq-crystals oracle vectors | §7.2 and §7.3 key checks, pair-wise test on seedless import, implicit rejection |
 | ML-DSA | keygen, sign, verify | FIPS 204 | `tests/vectors/ml_dsa_fips204_subset.txt` (ACVP keyGen, sigGen, sigVer) | expanded-key consistency, range checks, hedged and deterministic paths |
 | UOV | keygen, sign, verify, ExpandPK, ExpandSK | NIST additional signatures Round 3, "UOV: Algorithm Specifications and Supporting Documentation" v3.0 | `tests/vectors/uov_r3_kat.txt` (the submission's reference run through NIST's KAT harness; all four sets, all three variants) | esk import must equal its seed's expansion, constant-time elimination, signatures interoperable across variants |
-| HQC | keygen, encaps, decaps | "Hamming Quasi-Cyclic (HQC)" specification v5.1 | `tests/vectors/hqc_kat.txt` (every record of the HQC team's published v5.1.0 KAT files), `tests/vectors/hqc_rs.txt` (its Reed-Solomon vectors) | encapsulation keys with bits set from n on refused, constant-time decoding, implicit rejection |
+| HQC | keygen, encaps, decaps | "Hamming Quasi-Cyclic (HQC)" specification v5.1 | `tests/vectors/hqc_kat.txt` (every record of the HQC team's published v5.1.0 KAT files), `tests/vectors/hqc_rs.txt` (its Reed-Solomon vectors), `tests/vectors/hqc_rejection.txt` (independent Python hashlib answers) | encapsulation keys with bits set from n on refused, constant-time decoding, implicit rejection |
 | NTRU (round 3) | keygen, encaps, decaps | NIST round-3 submission, "NTRU: Algorithm Specifications and Supporting Documentation" | the four submission KAT files, 100 entries each (release-only) | zero polynomials refused, sampler bounds, implicit rejection |
 | NTRUEncrypt SVES-3 | keygen, encrypt, decrypt | EESS #1 v3.1 (IEEE Std 1363.1-2008 / ANSI X9.98 sets) | `tests/vectors/ntru_ees_sves3_reference.txt` (interoperability with the standard authors' implementation) | step p refusal rates measured, `dm0` pinned two ways, canonical encoding enforced; parameter sources are tabulated in the `ntru_ees_core` module documentation |
 
@@ -172,16 +172,46 @@ signed, is listed once and said to do both.
 | ML-DSA | sign | `acvp_siggen_vectors_match_for_every_parameter_set_and_both_variants` |
 | ML-DSA | verify | `acvp_sigver_vectors_get_nists_verdict_for_every_parameter_set`, `verify_refuses_reference_signature_with_one_flipped_bit_at_every_offset` |
 | UOV | keygen, sign, verify | `reference_kat` and `reference_kat_full` (the latter `#[ignore]`-gated), every parameter set and variant |
-| UOV | key forms and encodings | `variants_store_one_key_pair`, `wire_and_blob_round_trips`, `sizes_match_table_4` |
+| UOV | key forms, encodings and allocation | `variants_store_one_key_pair`, `wire_and_blob_round_trips`, `sizes_match_table_4`, `encoding_does_not_reallocate_an_exactly_sized_secret_buffer` |
 | HQC | keygen, encaps, decaps | `reference_kat` and `reference_kat_full` (the latter `#[ignore]`-gated), every parameter set |
 | HQC | codes and arithmetic | `reed_solomon_matches_published_vectors`, `generator_polynomials_match_section_3_5_2`, `rm_generator_matches_section_3_5_3`, `reed_muller_decodes_within_its_distance`, `ring_product_matches_its_definition`, `candidate_reduction_matches_division` |
-| HQC | encodings and rejection | `sizes_match_table_9`, `derived_constants_match_tables_4_and_7`, `wire_and_blob_round_trips`, `decapsulation_rejects_implicitly` |
+| HQC | encodings and rejection | `sizes_match_table_9`, `derived_constants_match_tables_4_and_7`, `wire_round_trips_and_framing_boundaries`, `rejection_matches_independent_hashlib_answers` |
 | NTRU (round 3) | keygen, encaps, decaps | `nist_kat` and `nist_kat_full` (the latter `#[ignore]`-gated), once per parameter set |
 | NTRU (round 3) | sampler bounds | `keygen_never_uses_zero_f`, `encaps_never_uses_zero_r`, `sample_fg_refuses_exactly_the_zero_polynomials` |
 | NTRUEncrypt SVES-3 | keygen | `public_key_plausibility_test`, `crate_vector_blocks_are_reproduced` |
 | NTRUEncrypt SVES-3 | encrypt, decrypt | `reference_implementation_vectors`, `round_trip_empty_and_full_messages` |
 | NTRUEncrypt SVES-3 | decryption rules | `step_p_refusal_rates_by_parameter_set`, `each_decryption_failure_rule_rejects_on_its_own` |
 
+
+## Replay scope and independent evidence
+
+The quick suite and full replay are different scopes. Record the selected tests
+and build profile when claiming coverage; `cargo test name` that matches zero
+tests does not count. The release commands are in [VALIDATION.md](VALIDATION.md).
+
+| Family | Fixture and full replay | What it establishes / does not establish |
+|---|---|---|
+| HQC | 300 published KAT records across HQC-1/3/5; 120 published Reed–Solomon records; 32 independent rejection answers | Full keygen/encaps/decaps bytes, code behavior and fallback-secret transcript; the private-vector sampler still prevents a complete-operation constant-time claim |
+| UOV | Forty retained records (first ten per parameter set), checked across all three key variants; `reference_kat_full` replays the full retained fixture | Exact keys/signatures and cross-variant behavior; the separate encoder-capacity regression checks secret lifetime, which matching bytes cannot prove |
+| Round-3 NTRU | Four sets with 100 submission KAT records each; `nist_kat_full` | KEM byte agreement, not NTRUEncrypt/EES profile equivalence |
+| RFC 7748 | Published individual, 1-iteration and 1,000-iteration vectors; separately ignored 1,000,000-iteration vectors | Scalar multiplication and long repeated composition; different from a timing test |
+| ML-KEM / ML-DSA | ACVP fixtures and separately identified reference-oracle fixtures | Only the cases captured in each fixture; not a claim to have executed the entire ACVP service corpus |
+
+HQC's rejection file is generated by [rejection.py](scripts/hqc_vectors/rejection.py)
+using Python's independent hash implementation. Its source and fixture header
+specify the transcript and deterministic case generation. This supplements the
+valid-ciphertext KATs: a round trip alone would never check the fallback secret.
+Do not regenerate expected answers by calling the Rust implementation being
+verified. Keep the origin, source version, generator command and expected record
+counts with every new fixture.
+
+The exact function names in the operation table are checked for continued
+existence by `python3 scripts/check_docs.py`. Abbreviated ranges and ellipses are
+reading aids, not executable selectors. Rust examples in the maintained guides
+are separate doctests; they check API contracts and examples, not independent
+algorithm conformance. The bibliography's [source register](BIBLIOGRAPHY.md)
+keeps normative documents, test vectors, interoperability sources and analysis
+papers distinct.
 
 ## Key encodings
 

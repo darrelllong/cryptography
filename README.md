@@ -13,10 +13,24 @@ runtime-detected ARM SHA-3 path. There is no C or FFI in the library.
 [Timing](#timing-and-secret-handling) · [Validation](#how-to-verify-correctness) ·
 [Manual](MANUAL.md) · [Bibliography](BIBLIOGRAPHY.md)
 
-This release consolidates shared cipher, hash, curve, encoding and test code;
-fixes invalid Edwards-key acceptance and several secret-lifetime defects;
-and makes drop tests exclude uninitialized padding. Public names and wire
-formats remain compatible. [CHANGELOG.md](CHANGELOG.md) records the changes.
+The repository is both an implementation library and an executable account of
+how published constructions fit together: arithmetic, primitive operations,
+modes, key encodings, known answers and measurements live alongside one another.
+It includes historical algorithms to reproduce and compare specifications as
+well as current post-quantum families. Being implemented here is not a claim
+that every algorithm is suitable for the same application.
+
+The library provides mechanisms. Applications supply entropy, select a protocol,
+manage nonce allocation and keys, bind identities and transcripts, and enforce
+resource and replay limits. The examples and contracts below make those
+boundaries explicit. This is not a claim of certification or a security proof;
+the [validation guide](VALIDATION.md) describes what has actually been checked.
+
+Version 0.8.2 includes HQC and UOV, consolidated arithmetic and buffering,
+stricter key validation and fixes to secret lifetime and wipe-test observation.
+See [CHANGELOG.md](CHANGELOG.md) for release history. The current
+[implementation map](ANALYSIS.md) explains shared code and the specialized
+arithmetic retained for particular schemes.
 
 ## Building
 
@@ -29,6 +43,17 @@ git clone https://github.com/darrelllong/rump
 cd cryptography
 cargo build
 ```
+
+For an application beside those checkouts, use a path dependency:
+
+```toml
+[dependencies]
+cryptography-rs = { path = "../cryptography" }
+```
+
+The path is relative to the application's `Cargo.toml`. The cryptography
+checkout still resolves its own `../rump` dependency; adding only the first
+checkout is insufficient. Record both revisions when reproducing a build.
 
 CI checks out rump's `main`; keep the sibling checkout current when updating
 this repository. Use `cryptography` in Rust imports even though the package is
@@ -49,6 +74,21 @@ cargo doc --no-deps
 The experimental crates under `fast/`, fuzz targets under `fuzz/`, and comparative
 benchmarks under `benchmarks/` have separate manifests and dependencies.
 
+## Working with the library
+
+| Task | Entry point | Contract to settle before use |
+|---|---|---|
+| Encrypt an authenticated record | `Gcm<Aes256Ct>` or `ChaCha20Poly1305` in the [manual](MANUAL.md#worked-example-a-bounded-authenticated-record) | Key origin, unique nonce allocation, authenticated metadata and replay policy |
+| Hash, authenticate or derive keys | `Sha256`/SHA-3, `Hmac`, `Hkdf` in the [hash guide](src/hash/README.md) | These are different operations; define input framing and key-derivation labels |
+| Generate pseudorandom bytes | [CTR_DRBG, HashDrbg, HmacDrbg, FastKeyErasure](src/cprng/README.md) | External entropy, reseeding and whether call boundaries change output |
+| Exchange keys or seal to a recipient | [HPKE and agreement APIs](MANUAL.md#hpke-message-encryption-rfc-9180) | Peer-key authentication, suite, direction and message order |
+| Use a post-quantum KEM or signature | [ML-KEM, ML-DSA, NTRU, UOV, HQC](POSTQUANTUM.md) | Parameter set, encoding, context and implicit-rejection semantics |
+| Change a shared kernel | [Architecture and review boundaries](ANALYSIS.md) | Numerical representation, timing, ownership, independent vectors and consumer features |
+
+Examples use fixed inputs to make them executable and reproducible. They are
+not seeding recipes. A round trip demonstrates API use; conformance comes from
+independent vectors, and leakage claims require their own evidence.
+
 ## HOWTO
 
 These examples use fixed test values. Applications must supply their own
@@ -68,6 +108,9 @@ let aead = Gcm::new(Aes256Ct::new(&[0x42; 32]));
 let nonce = [0x24; 12]; // unique per encryption; fixed here for the example
 let mut data = b"message".to_vec();
 let tag = aead.encrypt(&nonce, b"header", &mut data);
+let ciphertext = data.clone();
+assert!(!aead.decrypt(&nonce, b"altered header", &mut data, &tag));
+assert_eq!(data, ciphertext); // failed authentication releases no plaintext
 assert!(aead.decrypt(&nonce, b"header", &mut data, &tag));
 assert_eq!(data, b"message");
 ```
@@ -258,10 +301,13 @@ cargo test --release --lib rfc7748_section5_2_iter_1m -- --ignored
 cross-checks fail instead of skip; use an OpenSSL 3 installation with the
 algorithms/providers the tests require. CI runs those checks on Linux and macOS.
 
-README and manual Rust examples are doctests:
+Rust examples in the README, manual, family guides and source-directory guides
+are compiled and run as doctests. The link check validates local paths and
+heading anchors in the maintained guide set:
 
 ```text
 cargo test --doc
+python3 scripts/check_docs.py
 cargo fmt --all -- --check
 cargo clippy --all-features --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
@@ -338,9 +384,9 @@ reviewed source revision, host, settings, and raw results.
 | [ASYMMETRIC.md](ASYMMETRIC.md) | Classical public-key schemes and serialization |
 | [POSTQUANTUM.md](POSTQUANTUM.md) | ML-KEM, ML-DSA, NTRU, UOV, HQC, and their benchmarks |
 | [BENCHMARKING.md](BENCHMARKING.md) | Pilot measurement conventions and archived runs |
-| [ANALYSIS.md](ANALYSIS.md) | Coverage, implementation choices, and experiment notes |
+| [ANALYSIS.md](ANALYSIS.md) | Dependency boundaries, shared-kernel invariants and refactor review obligations |
 | [R-REPORT.md](R-REPORT.md) | Symmetric-cipher randomness experiments and calibration |
-| [AUDIT.md](AUDIT.md) | Implementation provenance and clean-room rewrites |
+| [AUDIT.md](AUDIT.md) | Dated September audit, with a current resolution index pointing to later evidence |
 | [CHANGELOG.md](CHANGELOG.md) | Release history and current changes |
 | [BIBLIOGRAPHY.md](BIBLIOGRAPHY.md) | BibTeX references and local paper inventory |
 

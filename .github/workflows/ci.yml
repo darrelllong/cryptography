@@ -82,6 +82,9 @@ jobs:
       - name: fmt
         if: matrix.rust == 'stable'
         run: cargo fmt --all -- --check
+      - name: Documentation links and source inventory
+        if: matrix.rust == 'stable'
+        run: python3 scripts/check_docs.py
       - name: Build (all targets)
         run: cargo build --all-targets
       - name: Clippy (deny warnings)

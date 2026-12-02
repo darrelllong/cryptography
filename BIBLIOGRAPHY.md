@@ -1,93 +1,193 @@
 # Bibliography
 
-References for the implementations in [cryptography](README.md).
-[SPECIFICATIONS.md](SPECIFICATIONS.md) maps algorithms to specifications and
-test-vector sources.
+Sources for the algorithms implemented in [cryptography](README.md). Use
+[SPECIFICATIONS.md](SPECIFICATIONS.md) to find the **particular revision,
+implemented scope and test** associated with an algorithm; use
+[ANALYSIS.md](ANALYSIS.md) to find the arithmetic and representation choices.
+The citation collection is broader than the implemented API.
+
+## How to use these sources
+
+A specification defines the intended function and input rules. A construction
+paper explains its mathematics. A test-vector document supplies selected
+expected results, while a cryptanalysis paper describes an attack model and
+its limits. Agreement with an independently executed reference implementation
+is interoperability evidence; it does not turn that implementation into the
+normative specification. These roles are kept separate in the coverage map.
+
+Local filenames preserve editions and formats. Inclusion does not say that an
+old standard is suitable for a new protocol or that a draft is a final standard.
+When citing a particular implementation claim, include the document's section
+or algorithm and the source/test that implements it. BibTeX entries below are
+citation metadata; their presence alone does not establish conformance.
 
 ## Local copies
 
-Implementation papers and specifications are kept in [`pubs/`](pubs/).
-The inventory below groups local files by topic:
+The inventory covers every regular file under [pubs](pubs/), grouped by subject.
+It includes text and test-data copies as well as PDFs. `scripts/check_docs.py`
+checks both link targets and inventory completeness. Sources used by a scheme
+but not stored locally remain identified in the specification map and module
+source comments.
 
-- AES: [fips197.pdf](pubs/fips197.pdf), [boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf](pubs/boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf)
-- CAST-128 / CAST5: [rfc2144-cast128.pdf](pubs/rfc2144-cast128.pdf)
-- Camellia: [camellia-specification.pdf](pubs/camellia-specification.pdf)
-- DES / 3DES: [fips46-3.pdf](pubs/fips46-3.pdf), [nist-sp-800-67r2.pdf](pubs/nist-sp-800-67r2.pdf)
-- PRESENT: [present-ches2007.pdf](pubs/present-ches2007.pdf)
-- Serpent: [serpent.pdf](pubs/serpent.pdf)
-- Twofish: [twofish-paper.pdf](pubs/twofish-paper.pdf)
-- SEED: [rfc4009-seed-algorithm.pdf](pubs/rfc4009-seed-algorithm.pdf), [rfc4196-seed-ipsec.pdf](pubs/rfc4196-seed-ipsec.pdf)
-- SHA-1 / SHA-2: [fips180-4.pdf](pubs/fips180-4.pdf)
-- SHA-3 / SHAKE: [fips202.pdf](pubs/fips202.pdf)
-- HMAC: [fips198-1.pdf](pubs/fips198-1.pdf)
-- DRBGs: [sp800-90a-r1.pdf](pubs/sp800-90a-r1.pdf)
-- Entropy engineering and failure analysis: [hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf](pubs/hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf)
-- Bigint arithmetic kernels (implemented in the sibling [rump](https://github.com/darrelllong/rump) crate): [comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf](pubs/comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf), [karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf](pubs/karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf)
-- Public-key primitives and RSA standards: [cocks-1973-note-on-non-secret-encryption.pdf](pubs/cocks-1973-note-on-non-secret-encryption.pdf), [rsa-1978.pdf](pubs/rsa-1978.pdf), [elgamal-1985.pdf](pubs/elgamal-1985.pdf), [rabin-1979-digitalized-signatures-and-public-key-functions.pdf](pubs/rabin-1979-digitalized-signatures-and-public-key-functions.pdf), [paillier-1999.pdf](pubs/paillier-1999.pdf), [schmidt-samoa.pdf](pubs/schmidt-samoa.pdf), [rfc8017-pkcs1-v2_2.pdf](pubs/rfc8017-pkcs1-v2_2.pdf), [sp800-56b-r2.pdf](pubs/sp800-56b-r2.pdf), [fips186-5.pdf](pubs/fips186-5.pdf)
-- Post-quantum standards: [fips203-ml-kem.pdf](pubs/fips203-ml-kem.pdf), [fips204-ml-dsa.pdf](pubs/fips204-ml-dsa.pdf)
-- HQC: [hqc-specification-v5.1.pdf](pubs/hqc-specification-v5.1.pdf)
-- UOV: [uov-round3-specification.pdf](pubs/uov-round3-specification.pdf), [kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf](pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf), [kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf](pubs/kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf), [beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf](pubs/beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf)
-- Hash standards/papers: [rfc1321-md5.pdf](pubs/rfc1321-md5.pdf), [ripemd-160-a-strengthened-version-of-ripemd.pdf](pubs/ripemd-160-a-strengthened-version-of-ripemd.pdf), [fips180-4.pdf](pubs/fips180-4.pdf), [fips202.pdf](pubs/fips202.pdf)
-- Modes of operation: [sp800-38a.pdf](pubs/sp800-38a.pdf), [sp800-38b.pdf](pubs/sp800-38b.pdf), [sp800-38c.pdf](pubs/sp800-38c.pdf), [sp800-38d.pdf](pubs/sp800-38d.pdf), [sp800-38e.pdf](pubs/sp800-38e.pdf), [sp800-38f.pdf](pubs/sp800-38f.pdf), [rfc3394-aes-key-wrap.pdf](pubs/rfc3394-aes-key-wrap.pdf), [rfc5297-siv.pdf](pubs/rfc5297-siv.pdf), [rfc7253-ocb.pdf](pubs/rfc7253-ocb.pdf), [rfc8452-aes-gcm-siv.pdf](pubs/rfc8452-aes-gcm-siv.pdf)
-- SIMON / SPECK: [simon_speck_2013.pdf](pubs/simon_speck_2013.pdf)
-- Grasshopper: [rfc7801-kuznyechik.pdf](pubs/rfc7801-kuznyechik.pdf)
-- Magma: [rfc8891-magma.pdf](pubs/rfc8891-magma.pdf)
-- SM4: [sm4-linear-cryptanalysis-2024.pdf](pubs/sm4-linear-cryptanalysis-2024.pdf) (a cryptanalysis paper, not the GM/T specification)
-- ChaCha20 / XChaCha20: [chacha-20080128.pdf](pubs/chacha-20080128.pdf), [rfc8439-chacha20-poly1305.pdf](pubs/rfc8439-chacha20-poly1305.pdf), [draft-irtf-cfrg-xchacha-03.pdf](pubs/draft-irtf-cfrg-xchacha-03.pdf)
-- Salsa20: [salsafamily-20071225.pdf](pubs/salsafamily-20071225.pdf)
-- Rabbit: [rfc4503-rabbit.pdf](pubs/rfc4503-rabbit.pdf)
-- SNOW 3G: [ts-135216-snow3g.pdf](pubs/ts-135216-snow3g.pdf)
-- ZUC-128: [ts-135222-zuc.pdf](pubs/ts-135222-zuc.pdf)
+### Block ciphers and implementation circuits
 
-### Additional local sources
+Specifications, historical profiles and implementation papers. The SM4 file is cryptanalysis, not the normative GM/T specification. DES-era documents are retained for reproduction, not as a current deployment profile.
 
-The following files complete the inventory, including text copies and vector
-documents. File names preserve the local version; inclusion is not a claim
-that a historical standard is suitable for a new protocol.
-
-- [eea3-eia3-sage-doc3-test-data-v1.1.pdf](pubs/eea3-eia3-sage-doc3-test-data-v1.1.pdf)
-- [eea3-eia3-sage-doc3-test-data-v1.1.txt](pubs/eea3-eia3-sage-doc3-test-data-v1.1.txt)
-- [eess1-v3.1.pdf](pubs/eess1-v3.1.pdf)
-- [eess1v2.pdf](pubs/eess1v2.pdf)
-- [fips186-4.pdf](pubs/fips186-4.pdf)
+- [boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf](pubs/boyar-peralta-2011-a-depth-16-circuit-for-the-aes-s-box.pdf)
+- [camellia-specification.pdf](pubs/camellia-specification.pdf)
+- [fips197.pdf](pubs/fips197.pdf)
+- [fips46-3.pdf](pubs/fips46-3.pdf)
 - [fips74.pdf](pubs/fips74.pdf)
-- [gec2-v0.3-test-vectors-for-sec1.pdf](pubs/gec2-v0.3-test-vectors-for-sec1.pdf)
-- [hirschhorn-hoffstein-howgrave-graham-whyte-2009-choosing-ntruencrypt-parameters-in-light-of-combined-lattice-reduction-and-mitm-approaches.pdf](pubs/hirschhorn-hoffstein-howgrave-graham-whyte-2009-choosing-ntruencrypt-parameters-in-light-of-combined-lattice-reduction-and-mitm-approaches.pdf)
-- [howgrave-graham-silverman-whyte-2005-choosing-parameter-sets-for-ntruencrypt-with-naep-and-sves-3.pdf](pubs/howgrave-graham-silverman-whyte-2005-choosing-parameter-sets-for-ntruencrypt-with-naep-and-sves-3.pdf)
-- [mcgrew-viega-2005-gcm-revised-spec.pdf](pubs/mcgrew-viega-2005-gcm-revised-spec.pdf)
-- [ntru-round3-specification.pdf](pubs/ntru-round3-specification.pdf)
-- [rfc1321.txt](pubs/rfc1321.txt)
-- [rfc2104-hmac.pdf](pubs/rfc2104-hmac.pdf)
-- [rfc3610-ccm.pdf](pubs/rfc3610-ccm.pdf)
+- [nist-sp-800-67r2.pdf](pubs/nist-sp-800-67r2.pdf)
+- [present-ches2007.pdf](pubs/present-ches2007.pdf)
+- [rfc2144-cast128.pdf](pubs/rfc2144-cast128.pdf)
 - [rfc3713-camellia.pdf](pubs/rfc3713-camellia.pdf)
-- [rfc4231-hmac-sha-test-vectors.pdf](pubs/rfc4231-hmac-sha-test-vectors.pdf)
+- [rfc4009-seed-algorithm.pdf](pubs/rfc4009-seed-algorithm.pdf)
+- [rfc4196-seed-ipsec.pdf](pubs/rfc4196-seed-ipsec.pdf)
 - [rfc4269.txt](pubs/rfc4269.txt)
 - [rfc4312-camellia-ssh.pdf](pubs/rfc4312-camellia-ssh.pdf)
-- [rfc5208.txt](pubs/rfc5208.txt)
-- [rfc5480.txt](pubs/rfc5480.txt)
-- [rfc5869-hkdf.pdf](pubs/rfc5869-hkdf.pdf)
-- [rfc5903.txt](pubs/rfc5903.txt)
-- [rfc5915.txt](pubs/rfc5915.txt)
-- [rfc5958.txt](pubs/rfc5958.txt)
-- [rfc6979-deterministic-dsa-ecdsa.pdf](pubs/rfc6979-deterministic-dsa-ecdsa.pdf)
-- [rfc7253.txt](pubs/rfc7253.txt)
-- [rfc7468.txt](pubs/rfc7468.txt)
+- [rfc7801-kuznyechik.pdf](pubs/rfc7801-kuznyechik.pdf)
+- [rfc8891-magma.pdf](pubs/rfc8891-magma.pdf)
+- [serpent.pdf](pubs/serpent.pdf)
+- [simon_speck_2013.pdf](pubs/simon_speck_2013.pdf)
+- [sm4-linear-cryptanalysis-2024.pdf](pubs/sm4-linear-cryptanalysis-2024.pdf)
+- [twofish-paper.pdf](pubs/twofish-paper.pdf)
+
+### Stream ciphers and telecom test data
+
+Algorithm definitions and companion test-data documents. RFC 8439 supersedes RFC 7539 for ChaCha20/Poly1305; the XChaCha file is the named draft. Telecom algorithm specifications and test data have separate roles.
+
+- [chacha-20080128.pdf](pubs/chacha-20080128.pdf)
+- [draft-irtf-cfrg-xchacha-03.pdf](pubs/draft-irtf-cfrg-xchacha-03.pdf)
+- [eea3-eia3-sage-doc3-test-data-v1.1.pdf](pubs/eea3-eia3-sage-doc3-test-data-v1.1.pdf)
+- [eea3-eia3-sage-doc3-test-data-v1.1.txt](pubs/eea3-eia3-sage-doc3-test-data-v1.1.txt)
+- [rfc4503-rabbit.pdf](pubs/rfc4503-rabbit.pdf)
 - [rfc7539-chacha20-poly1305.pdf](pubs/rfc7539-chacha20-poly1305.pdf)
+- [rfc8439-chacha20-poly1305.pdf](pubs/rfc8439-chacha20-poly1305.pdf)
+- [rfc8439.txt](pubs/rfc8439.txt)
+- [salsafamily-20071225.pdf](pubs/salsafamily-20071225.pdf)
+- [snow3g-sage-doc2-spec-v1.1.pdf](pubs/snow3g-sage-doc2-spec-v1.1.pdf)
+- [ts-135216-snow3g.pdf](pubs/ts-135216-snow3g.pdf)
+- [ts-135222-zuc.pdf](pubs/ts-135222-zuc.pdf)
+- [uea2-uia2-sage-doc3-test-data-v1.1.doc](pubs/uea2-uia2-sage-doc3-test-data-v1.1.doc)
+- [uea2-uia2-sage-doc3-test-data-v1.1.txt](pubs/uea2-uia2-sage-doc3-test-data-v1.1.txt)
+- [zuc-sage-doc2-spec-v1.6.pdf](pubs/zuc-sage-doc2-spec-v1.6.pdf)
+
+### Hashes, MACs and key derivation
+
+Hash definitions, HMAC/HKDF constructions and published test vectors. PDF and text copies of the same RFC are both retained.
+
+- [fips180-4.pdf](pubs/fips180-4.pdf)
+- [fips198-1.pdf](pubs/fips198-1.pdf)
+- [fips202.pdf](pubs/fips202.pdf)
+- [rfc1321-md5.pdf](pubs/rfc1321-md5.pdf)
+- [rfc1321.txt](pubs/rfc1321.txt)
+- [rfc2104-hmac.pdf](pubs/rfc2104-hmac.pdf)
+- [rfc4231-hmac-sha-test-vectors.pdf](pubs/rfc4231-hmac-sha-test-vectors.pdf)
+- [rfc5869-hkdf.pdf](pubs/rfc5869-hkdf.pdf)
+- [ripemd-160-a-strengthened-version-of-ripemd.pdf](pubs/ripemd-160-a-strengthened-version-of-ripemd.pdf)
+
+### Block-cipher modes and authenticated encryption
+
+Mode specifications, GCM submission material and RFC AEAD vectors. Cipher block size, tag length and nonce rules belong to each construction rather than the generic trait.
+
+- [mcgrew-viega-2005-gcm-revised-spec.pdf](pubs/mcgrew-viega-2005-gcm-revised-spec.pdf)
+- [rfc3394-aes-key-wrap.pdf](pubs/rfc3394-aes-key-wrap.pdf)
+- [rfc3610-ccm.pdf](pubs/rfc3610-ccm.pdf)
+- [rfc5297-siv.pdf](pubs/rfc5297-siv.pdf)
+- [rfc7253-ocb.pdf](pubs/rfc7253-ocb.pdf)
+- [rfc7253.txt](pubs/rfc7253.txt)
+- [rfc8452-aes-gcm-siv.pdf](pubs/rfc8452-aes-gcm-siv.pdf)
+- [rfc8452.txt](pubs/rfc8452.txt)
+- [sp800-38a.pdf](pubs/sp800-38a.pdf)
+- [sp800-38b.pdf](pubs/sp800-38b.pdf)
+- [sp800-38c.pdf](pubs/sp800-38c.pdf)
+- [sp800-38d.pdf](pubs/sp800-38d.pdf)
+- [sp800-38d.txt](pubs/sp800-38d.txt)
+- [sp800-38e.pdf](pubs/sp800-38e.pdf)
+- [sp800-38f.pdf](pubs/sp800-38f.pdf)
+
+### Random generation and entropy failures
+
+SP 800-90A specifies deterministic mechanisms; the BADRANDOM thesis studies entropy failures. A DRBG specification does not supply or validate an entropy source.
+
+- [hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf](pubs/hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf)
+- [sp800-90a-r1.pdf](pubs/sp800-90a-r1.pdf)
+
+### Multiprecision algorithms
+
+Arithmetic references for the sibling rump implementation, which this crate uses with limb wiping enabled.
+
+- [comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf](pubs/comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf)
+- [karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf](pubs/karatsuba-ofman-1963-multiplication-of-multidigit-numbers-on-automata.pdf)
+
+### Integer public-key schemes and finite-field standards
+
+Original scheme papers and later signature/key-establishment standards. Primitive message spaces and protocol encodings are separate; retaining both FIPS 186 editions records the implemented historical profiles.
+
+- [cocks-1973-note-on-non-secret-encryption.pdf](pubs/cocks-1973-note-on-non-secret-encryption.pdf)
+- [elgamal-1985.pdf](pubs/elgamal-1985.pdf)
+- [fips186-4.pdf](pubs/fips186-4.pdf)
+- [fips186-5.pdf](pubs/fips186-5.pdf)
+- [paillier-1999.pdf](pubs/paillier-1999.pdf)
+- [rabin-1979-digitalized-signatures-and-public-key-functions.pdf](pubs/rabin-1979-digitalized-signatures-and-public-key-functions.pdf)
+- [rfc8017-pkcs1-v2_2.pdf](pubs/rfc8017-pkcs1-v2_2.pdf)
+- [rsa-1978.pdf](pubs/rsa-1978.pdf)
+- [schmidt-samoa.pdf](pubs/schmidt-samoa.pdf)
+- [sp800-56b-r2.pdf](pubs/sp800-56b-r2.pdf)
+
+### Elliptic curves, agreement and deterministic signatures
+
+Curve arithmetic and parameter documents, SEC 1 interoperability vectors, RFC 7748/8032 wire algorithms, and RFC 6979 nonce derivation. Editions are named in the filenames.
+
+- [gec2-v0.3-test-vectors-for-sec1.pdf](pubs/gec2-v0.3-test-vectors-for-sec1.pdf)
+- [rfc5903.txt](pubs/rfc5903.txt)
+- [rfc6979-deterministic-dsa-ecdsa.pdf](pubs/rfc6979-deterministic-dsa-ecdsa.pdf)
 - [rfc7748.txt](pubs/rfc7748.txt)
 - [rfc8032-eddsa.pdf](pubs/rfc8032-eddsa.pdf)
-- [rfc8439.txt](pubs/rfc8439.txt)
-- [rfc8452.txt](pubs/rfc8452.txt)
 - [sec1-v1.0-elliptic-curve-cryptography.pdf](pubs/sec1-v1.0-elliptic-curve-cryptography.pdf)
 - [sec1-v2-elliptic-curve-cryptography.pdf](pubs/sec1-v2-elliptic-curve-cryptography.pdf)
 - [sec2-v1.0-recommended-elliptic-curve-domain-parameters.pdf](pubs/sec2-v1.0-recommended-elliptic-curve-domain-parameters.pdf)
 - [sec2-v2-recommended-elliptic-curve-domain-parameters.pdf](pubs/sec2-v2-recommended-elliptic-curve-domain-parameters.pdf)
-- [snow3g-sage-doc2-spec-v1.1.pdf](pubs/snow3g-sage-doc2-spec-v1.1.pdf)
-- [sp800-227-kem-properties.pdf](pubs/sp800-227-kem-properties.pdf)
-- [sp800-38d.txt](pubs/sp800-38d.txt)
 - [sp800-56a-r3.pdf](pubs/sp800-56a-r3.pdf)
-- [uea2-uia2-sage-doc3-test-data-v1.1.doc](pubs/uea2-uia2-sage-doc3-test-data-v1.1.doc)
-- [uea2-uia2-sage-doc3-test-data-v1.1.txt](pubs/uea2-uia2-sage-doc3-test-data-v1.1.txt)
-- [zuc-sage-doc2-spec-v1.6.pdf](pubs/zuc-sage-doc2-spec-v1.6.pdf)
+
+### Key containers and text encodings
+
+Standard outer containers and PEM rules. These do not define the crate-specific key blobs or replace scheme-specific mathematical key checks.
+
+- [rfc5208.txt](pubs/rfc5208.txt)
+- [rfc5480.txt](pubs/rfc5480.txt)
+- [rfc5915.txt](pubs/rfc5915.txt)
+- [rfc5958.txt](pubs/rfc5958.txt)
+- [rfc7468.txt](pubs/rfc7468.txt)
+
+### Lattice KEMs, signatures and NTRU parameter sources
+
+FIPS 203/204, NTRU round-3 and older NTRUEncrypt/EESS materials. The dense EES profile separates published fields, interoperability evidence and derived precomputation counts in src/public_key/ntru_ees_core.rs; these local papers are not a complete IEEE/ANSI parameter table.
+
+- [eess1-v3.1.pdf](pubs/eess1-v3.1.pdf)
+- [eess1v2.pdf](pubs/eess1v2.pdf)
+- [fips203-ml-kem.pdf](pubs/fips203-ml-kem.pdf)
+- [fips204-ml-dsa.pdf](pubs/fips204-ml-dsa.pdf)
+- [hirschhorn-hoffstein-howgrave-graham-whyte-2009-choosing-ntruencrypt-parameters-in-light-of-combined-lattice-reduction-and-mitm-approaches.pdf](pubs/hirschhorn-hoffstein-howgrave-graham-whyte-2009-choosing-ntruencrypt-parameters-in-light-of-combined-lattice-reduction-and-mitm-approaches.pdf)
+- [howgrave-graham-silverman-whyte-2005-choosing-parameter-sets-for-ntruencrypt-with-naep-and-sves-3.pdf](pubs/howgrave-graham-silverman-whyte-2005-choosing-parameter-sets-for-ntruencrypt-with-naep-and-sves-3.pdf)
+- [ntru-round3-specification.pdf](pubs/ntru-round3-specification.pdf)
+- [sp800-227-kem-properties.pdf](pubs/sp800-227-kem-properties.pdf)
+
+### UOV and multivariate cryptanalysis
+
+The round-3 specification defines the implemented key forms and encodings; the earlier construction and cryptanalysis papers explain the design context. They are not additional implemented variants.
+
+- [beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf](pubs/beullens-2021-improved-cryptanalysis-of-uov-and-rainbow.pdf)
+- [kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf](pubs/kipnis-patarin-goubin-1999-unbalanced-oil-and-vinegar-signature-schemes.pdf)
+- [kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf](pubs/kipnis-shamir-1998-cryptanalysis-of-the-oil-and-vinegar-signature-scheme.pdf)
+- [uov-round3-specification.pdf](pubs/uov-round3-specification.pdf)
+
+### HQC
+
+Version 5.1 is the implemented HQC specification. Published KAT, Reed–Solomon and independent rejection fixtures are indexed separately in SPECIFICATIONS.md.
+
+- [hqc-specification-v5.1.pdf](pubs/hqc-specification-v5.1.pdf)
 
 ## BibTeX
 
