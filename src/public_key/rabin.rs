@@ -189,9 +189,6 @@ impl RabinPrivateKey {
     /// would be returned. `None` when no root qualifies.
     #[must_use]
     pub fn decrypt_raw(&self, ciphertext: &BigUint) -> Option<BigUint> {
-        let tag = BigUint::from_u128(TAG);
-        let mut tag_modulus = BigUint::one();
-        tag_modulus.shl_bits(TAG_BITS);
         let m_p = self.p_ctx.pow(ciphertext, &self.p_exponent);
         let m_q = self.q_ctx.pow(ciphertext, &self.q_exponent);
 
@@ -205,27 +202,12 @@ impl RabinPrivateKey {
 
         let x = term_from_q.add(&term_from_p).rem(&self.n);
         let y = BigUint::mod_sub(&term_from_q, &term_from_p, &self.n);
+        let minus_x = BigUint::mod_neg(&x, &self.n);
+        let minus_y = BigUint::mod_neg(&y, &self.n);
 
-        for root in [
-            x.clone(),
-            BigUint::mod_neg(&x, &self.n),
-            y.clone(),
-            BigUint::mod_neg(&y, &self.n),
-        ] {
-            // The encoder added `n / 2`, so the intended root is the one that
-            // lands in the upper half of the residue range.
-            if root < self.half_n {
-                continue;
-            }
-
-            let candidate = root.sub(&self.half_n);
-            let (message, low_bits) = candidate.div_rem(&tag_modulus);
-            if low_bits == tag {
-                return Some(message);
-            }
-        }
-
-        None
+        [x, minus_x, y, minus_y]
+            .iter()
+            .find_map(|root| untagged_message(root, &self.half_n))
     }
 
     /// Decrypt a ciphertext with [`Self::decrypt_raw`] and return the
@@ -353,15 +335,27 @@ fn random_rabin_prime<R: Csprng>(rng: &mut R, bits: usize) -> Option<BigUint> {
 /// below `n`.
 fn tagged_payload(message: &BigUint, modulus: &BigUint) -> Option<BigUint> {
     let half = half_modulus(modulus);
-    let mut tag_modulus = BigUint::one();
-    tag_modulus.shl_bits(TAG_BITS);
     let tag = BigUint::from_u128(TAG);
-    let payload = message.mul(&tag_modulus).add(&tag).add(&half);
-    if &payload >= modulus {
-        None
-    } else {
-        Some(payload)
+    let payload = message.mul(&tag_modulus()).add(&tag).add(&half);
+    (&payload < modulus).then_some(payload)
+}
+
+/// The inverse of [`tagged_payload`] on one square root: the message, if
+/// the root lies in the upper half `[⌊n/2⌋, n)`, where the encoder put the
+/// payload, and carries the tag in its low 128 bits once `⌊n/2⌋` is removed.
+fn untagged_message(root: &BigUint, half_n: &BigUint) -> Option<BigUint> {
+    if root < half_n {
+        return None;
     }
+    let (message, low_bits) = root.sub(half_n).div_rem(&tag_modulus());
+    (low_bits == BigUint::from_u128(TAG)).then_some(message)
+}
+
+/// `2^TAG_BITS`: the payload is `m · 2^TAG_BITS + TAG`.
+fn tag_modulus() -> BigUint {
+    let mut modulus = BigUint::one();
+    modulus.shl_bits(TAG_BITS);
+    modulus
 }
 
 /// `⌊n/2⌋`: the encoder adds it to the payload, and decryption keeps only
