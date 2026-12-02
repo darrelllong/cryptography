@@ -1,20 +1,23 @@
-/// Generic hash-throughput benchmark for pilot-bench.
-///
-/// Usage: pilot_hash <name>
-///
-/// Hashes a fixed workload with the named hash function or XOF and prints
-/// MB/s to stdout.  Pilot-bench calls this repeatedly until statistical
-/// confidence is reached.
-///
-/// Workload size is controlled by `PILOT_HASH_BYTES` (default: 262_144 bytes).
-/// XOFs squeeze a fixed `PILOT_HASH_XOF_OUT` bytes (default: 32) per round
-/// to make the per-byte input cost the dominant factor.
-///
-/// Hash names:
-///   md5, sha1, ripemd160
-///   sha224, sha256, sha384, sha512, sha512_224, sha512_256
-///   sha3_224, sha3_256, sha3_384, sha3_512
-///   shake128, shake256
+//! Generic hash-throughput benchmark for pilot-bench.
+//!
+//! Usage: `pilot_hash <name>`
+//!
+//! Hashes a fixed workload with the named hash function or XOF and prints
+//! MB/s to stdout.  Pilot-bench calls this repeatedly until statistical
+//! confidence is reached.
+//!
+//! Workload size is controlled by `PILOT_HASH_BYTES` (default: 262_144 bytes).
+//! XOFs squeeze a fixed `PILOT_HASH_XOF_OUT` bytes (default: 32) per round
+//! to make the per-byte input cost the dominant factor.
+//!
+//! Hash names:
+//!
+//! ```text
+//! md5, sha1, ripemd160
+//! sha224, sha256, sha384, sha512, sha512_224, sha512_256
+//! sha3_224, sha3_256, sha3_384, sha3_512
+//! shake128, shake256
+//! ```
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -28,20 +31,14 @@ const MB: usize = 1_000_000;
 const DEFAULT_WORKLOAD_BYTES: usize = 256 * 1024;
 const DEFAULT_XOF_OUT_BYTES: usize = 32;
 
-fn workload_bytes() -> usize {
-    std::env::var("PILOT_HASH_BYTES")
+/// The positive integer in the environment variable `name`, or `default` when
+/// the variable is unset, is not an integer, or is zero.
+fn positive_env(name: &str, default: usize) -> usize {
+    std::env::var(name)
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|v| *v > 0)
-        .unwrap_or(DEFAULT_WORKLOAD_BYTES)
-}
-
-fn xof_out_bytes() -> usize {
-    std::env::var("PILOT_HASH_XOF_OUT")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|v| *v > 0)
-        .unwrap_or(DEFAULT_XOF_OUT_BYTES)
+        .unwrap_or(default)
 }
 
 /// A workload whose pages are all written before timing starts.
@@ -83,8 +80,8 @@ fn main() {
         std::process::exit(1);
     });
 
-    let bytes = workload_bytes();
-    let xof_out = xof_out_bytes();
+    let bytes = positive_env("PILOT_HASH_BYTES", DEFAULT_WORKLOAD_BYTES);
+    let xof_out = positive_env("PILOT_HASH_XOF_OUT", DEFAULT_XOF_OUT_BYTES);
 
     let mb_per_sec: f64 = match name.to_ascii_lowercase().as_str() {
         // ── Legacy / Merkle-Damgard ───────────────────────────────────────────

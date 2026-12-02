@@ -26,8 +26,8 @@ use cryptography::public_key::ecies::EciesSetup;
 use cryptography::public_key::primes::{FfcHash, FfcParameterSize};
 use cryptography::vt::{
     p256, BigUint, Cocks, Dsa, EcElGamal, Ecdh, EcdhPublicKey, Ecdsa, Ecies, Ed25519, EdwardsDh,
-    EdwardsDhPublicKey, EdwardsElGamal, ElGamal, Paillier, Rabin, Rsa, RsaOaep, RsaPrivateKey,
-    RsaPss, RsaPublicKey, SchmidtSamoa,
+    EdwardsDhPublicKey, EdwardsElGamal, ElGamal, Paillier, Rabin, Rsa, RsaOaep, RsaPss,
+    SchmidtSamoa,
 };
 use cryptography::{CtrDrbgAes256, Sha256};
 
@@ -38,92 +38,37 @@ const OAEP_LABEL: &[u8] = b"cryptography-rsa-oaep";
 const OAEP_SEED: [u8; 32] = [0x11; 32];
 const PSS_SALT: [u8; 32] = [0x22; 32];
 
-type ElGamalTimings = (Duration, Duration, Duration);
-type DsaTimings = (Duration, Duration, Duration);
-type PaillierTimings = (Duration, Duration, Duration, Duration, Duration);
-type RsaTimings = (Duration, Duration, Duration, Duration, Duration);
-type SimplePkTimings = (Duration, Duration, Duration);
-type EcdhTimings = (Duration, Duration, Duration);
-type EdwardsDhTimings = (Duration, Duration, Duration);
-type EcdsaTimings = (Duration, Duration, Duration);
-type Ed25519Timings = (Duration, Duration, Duration);
-type EciesTimings = (Duration, Duration, Duration);
-type EcElGamalTimings = (Duration, Duration, Duration);
-type EdwardsElGamalTimings = (Duration, Duration, Duration);
+/// The modulus length, in octets, below which RSAES-OAEP with SHA-256 refuses
+/// `MESSAGE`: RFC 8017 §7.1.1 step 1b requires mLen <= k - 2 hLen - 2.
+const MIN_MODULUS_OCTETS: usize = MESSAGE.len() + 2 * Sha256::OUTPUT_LEN + 2;
 
-fn ms(duration: Duration) -> f64 {
-    duration.as_secs_f64() * 1000.0
+/// The smallest modulus, in bits, this benchmark runs at: the first even
+/// length that fills `MIN_MODULUS_OCTETS` octets. `Rsa::generate` takes only
+/// even lengths, since it draws two primes of half the length each (FIPS
+/// 186-4 B.3.1).
+const MIN_MODULUS_BITS: usize = 8 * (MIN_MODULUS_OCTETS - 1) + 2;
+
+/// One table of the report: its heading and its rows, each an operation and
+/// the time one call took.
+struct Section {
+    title: &'static str,
+    rows: Vec<(&'static str, Duration)>,
 }
 
-fn print_row(name: &str, duration: Duration) {
-    println!("{name:<24} {:>10.3} ms", ms(duration));
+fn print_section(section: &Section) {
+    println!("{}", section.title);
+    for (operation, duration) in &section.rows {
+        println!(
+            "{operation:<24} {:>10.3} ms",
+            duration.as_secs_f64() * 1000.0
+        );
+    }
+    println!();
 }
 
 fn announce(stage: &str) {
     println!("{stage}...");
     io::stdout().flush().expect("flush benchmark progress");
-}
-
-fn print_triplet(section: &str, labels: [&str; 3], timings: (Duration, Duration, Duration)) {
-    let (first, second, third) = timings;
-    println!("{section}");
-    print_row(labels[0], first);
-    print_row(labels[1], second);
-    print_row(labels[2], third);
-    println!();
-}
-
-fn print_quintet(section: &str, labels: [&str; 5], timings: PaillierTimings) {
-    let (first, second, third, fourth, fifth) = timings;
-    println!("{section}");
-    print_row(labels[0], first);
-    print_row(labels[1], second);
-    print_row(labels[2], third);
-    print_row(labels[3], fourth);
-    print_row(labels[4], fifth);
-    println!();
-}
-
-fn print_ec_sections(
-    p256_ecdh_timings: EcdhTimings,
-    p256_ecdsa_timings: EcdsaTimings,
-    edwards_dh_timings: EdwardsDhTimings,
-    ed25519_timings: Ed25519Timings,
-    p256_ecies_timings: EciesTimings,
-    p256_elgamal_timings: EcElGamalTimings,
-    edwards_elgamal_timings: EdwardsElGamalTimings,
-) {
-    print_triplet(
-        "ECDH (P-256)",
-        ["keygen", "agree", "serialize"],
-        p256_ecdh_timings,
-    );
-    print_triplet(
-        "ECDSA (P-256)",
-        ["keygen", "sign", "verify"],
-        p256_ecdsa_timings,
-    );
-    print_triplet(
-        "Edwards DH (Ed25519)",
-        ["keygen", "agree", "serialize"],
-        edwards_dh_timings,
-    );
-    print_triplet("Ed25519", ["keygen", "sign", "verify"], ed25519_timings);
-    print_triplet(
-        "ECIES (P-256)",
-        ["keygen", "encrypt", "decrypt"],
-        p256_ecies_timings,
-    );
-    print_triplet(
-        "EC ElGamal (P-256)",
-        ["keygen", "encrypt", "decrypt"],
-        p256_elgamal_timings,
-    );
-    print_triplet(
-        "Edwards ElGamal (Ed25519)",
-        ["keygen", "encrypt", "decrypt"],
-        edwards_elgamal_timings,
-    );
 }
 
 fn parse_args() -> (usize, bool, bool) {
@@ -142,7 +87,7 @@ fn parse_args() -> (usize, bool, bool) {
     (bits, skip_elgamal, skip_dsa)
 }
 
-fn bench_rsa(rng: &mut CtrDrbgAes256, bits: usize) -> (RsaPublicKey, RsaPrivateKey, RsaTimings) {
+fn bench_rsa(rng: &mut CtrDrbgAes256, bits: usize) -> Section {
     announce("Generating RSA key");
     let start = Instant::now();
     let (rsa_public, rsa_private) = Rsa::generate(rng, bits).expect("RSA key generation");
@@ -170,17 +115,16 @@ fn bench_rsa(rng: &mut CtrDrbgAes256, bits: usize) -> (RsaPublicKey, RsaPrivateK
     let rsa_verify_time = start.elapsed();
     assert!(rsa_verify);
 
-    (
-        rsa_public,
-        rsa_private,
-        (
-            rsa_keygen,
-            rsa_encrypt,
-            rsa_decrypt,
-            rsa_sign,
-            rsa_verify_time,
-        ),
-    )
+    Section {
+        title: "RSA",
+        rows: vec![
+            ("keygen", rsa_keygen),
+            ("oaep encrypt", rsa_encrypt),
+            ("oaep decrypt", rsa_decrypt),
+            ("pss sign", rsa_sign),
+            ("pss verify", rsa_verify_time),
+        ],
+    }
 }
 
 /// The FIPS 186-4 §4.2 pair benchmarked at a finite-field size: `N = 160` for
@@ -194,7 +138,26 @@ fn fips186_4_size(bits: usize) -> Option<FfcParameterSize> {
     }
 }
 
-fn bench_elgamal(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> ElGamalTimings {
+/// A finite-field scheme's section: `None`, with the reason printed, when the
+/// caller skipped it or FIPS 186-4 has no domain parameters of `bits` bits.
+fn bench_ffc(
+    name: &str,
+    skip: bool,
+    bits: usize,
+    bench: impl FnOnce(FfcParameterSize) -> Section,
+) -> Option<Section> {
+    if skip {
+        println!("Skipping {name} benchmark.");
+    } else if let Some(size) = fips186_4_size(bits) {
+        return Some(bench(size));
+    } else {
+        println!("Skipping {name} benchmark: FIPS 186-4 has no (L, N) pair with L = {bits}.");
+    }
+    println!();
+    None
+}
+
+fn bench_elgamal(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> Section {
     announce("Generating ElGamal group and key");
     let start = Instant::now();
     let (elgamal_public, elgamal_private) =
@@ -213,10 +176,17 @@ fn bench_elgamal(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> ElGamalTimi
     let elgamal_decrypt = start.elapsed();
     assert_eq!(elgamal_plaintext.as_deref(), Some(&MESSAGE[..]));
 
-    (elgamal_keygen, elgamal_encrypt, elgamal_decrypt)
+    Section {
+        title: "ElGamal",
+        rows: vec![
+            ("keygen", elgamal_keygen),
+            ("encrypt", elgamal_encrypt),
+            ("decrypt", elgamal_decrypt),
+        ],
+    }
 }
 
-fn bench_dsa(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> DsaTimings {
+fn bench_dsa(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> Section {
     announce("Generating DSA domain parameters and key");
     let start = Instant::now();
     let params = Dsa::generate_params(rng, size, FfcHash::Sha256).expect("DSA domain parameters");
@@ -237,10 +207,13 @@ fn bench_dsa(rng: &mut CtrDrbgAes256, size: FfcParameterSize) -> DsaTimings {
     let verify = start.elapsed();
     assert!(verified);
 
-    (keygen, sign, verify)
+    Section {
+        title: "DSA",
+        rows: vec![("keygen", keygen), ("sign", sign), ("verify", verify)],
+    }
 }
 
-fn bench_paillier(rng: &mut CtrDrbgAes256, bits: usize) -> PaillierTimings {
+fn bench_paillier(rng: &mut CtrDrbgAes256, bits: usize) -> Section {
     announce("Generating Paillier key");
     let start = Instant::now();
     let (paillier_public, paillier_private) =
@@ -278,78 +251,56 @@ fn bench_paillier(rng: &mut CtrDrbgAes256, bits: usize) -> PaillierTimings {
         .expect("Paillier ciphertexts are in range");
     let paillier_add = start.elapsed();
     let combined_plaintext = paillier_private.decrypt(&combined);
-    let mut expected = BigUint::from_be_bytes(&MESSAGE);
-    expected = expected.add(&BigUint::from_u64(1));
+    let expected = BigUint::from_be_bytes(&MESSAGE).add(&BigUint::from_u64(1));
     assert_eq!(combined_plaintext, Some(expected.to_be_bytes()));
 
-    (
-        paillier_keygen,
-        paillier_encrypt,
-        paillier_decrypt,
-        paillier_rerandomize,
-        paillier_add,
-    )
+    Section {
+        title: "Paillier",
+        rows: vec![
+            ("keygen", paillier_keygen),
+            ("encrypt", paillier_encrypt),
+            ("decrypt", paillier_decrypt),
+            ("rerandomize", paillier_rerandomize),
+            ("add ciphertexts", paillier_add),
+        ],
+    }
 }
 
-fn bench_cocks(rng: &mut CtrDrbgAes256, bits: usize) -> SimplePkTimings {
-    announce("Generating Cocks key");
+/// Key generation, one encryption of `MESSAGE` and its decryption, for the
+/// schemes whose encryption takes no randomness: Cocks, Rabin and
+/// Schmidt-Samoa. The decryption must return `MESSAGE`.
+fn bench_deterministic_encryption<Public, Private, Ciphertext>(
+    title: &'static str,
+    generate: impl FnOnce() -> (Public, Private),
+    encrypt: impl FnOnce(&Public) -> Ciphertext,
+    decrypt: impl FnOnce(&Private, &Ciphertext) -> Vec<u8>,
+) -> Section {
+    announce(&format!("Generating {title} key"));
     let start = Instant::now();
-    let (public, private) = Cocks::generate(rng, bits).expect("Cocks key generation");
+    let (public, private) = generate();
     let keygen = start.elapsed();
 
-    announce("Measuring Cocks");
+    announce(&format!("Measuring {title}"));
     let start = Instant::now();
-    let ciphertext = public.encrypt(&MESSAGE).expect("Cocks encrypt");
+    let ciphertext = encrypt(&public);
     let encrypt = start.elapsed();
 
     let start = Instant::now();
-    let plaintext = private.decrypt(&ciphertext);
+    let plaintext = decrypt(&private, &ciphertext);
     let decrypt = start.elapsed();
     assert_eq!(plaintext, MESSAGE);
 
-    (keygen, encrypt, decrypt)
+    Section {
+        title,
+        rows: vec![
+            ("keygen", keygen),
+            ("encrypt", encrypt),
+            ("decrypt", decrypt),
+        ],
+    }
 }
 
-fn bench_rabin(rng: &mut CtrDrbgAes256, bits: usize) -> SimplePkTimings {
-    announce("Generating Rabin key");
-    let start = Instant::now();
-    let (public, private) = Rabin::generate(rng, bits).expect("Rabin key generation");
-    let keygen = start.elapsed();
-
-    announce("Measuring Rabin");
-    let start = Instant::now();
-    let ciphertext = public.encrypt(&MESSAGE).expect("Rabin encrypt");
-    let encrypt = start.elapsed();
-
-    let start = Instant::now();
-    let plaintext = private.decrypt(&ciphertext).expect("Rabin decrypt");
-    let decrypt = start.elapsed();
-    assert_eq!(plaintext, MESSAGE);
-
-    (keygen, encrypt, decrypt)
-}
-
-fn bench_schmidt_samoa(rng: &mut CtrDrbgAes256, bits: usize) -> SimplePkTimings {
-    announce("Generating Schmidt-Samoa key");
-    let start = Instant::now();
-    let (public, private) =
-        SchmidtSamoa::generate(rng, bits).expect("Schmidt-Samoa key generation");
-    let keygen = start.elapsed();
-
-    announce("Measuring Schmidt-Samoa");
-    let start = Instant::now();
-    let ciphertext = public.encrypt(&MESSAGE).expect("Schmidt-Samoa encrypt");
-    let encrypt = start.elapsed();
-
-    let start = Instant::now();
-    let plaintext = private.decrypt(&ciphertext);
-    let decrypt = start.elapsed();
-    assert_eq!(plaintext, MESSAGE);
-
-    (keygen, encrypt, decrypt)
-}
-
-fn bench_ecdh(rng: &mut CtrDrbgAes256) -> EcdhTimings {
+fn bench_ecdh(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating ECDH key");
     let start = Instant::now();
     let (public_a, private_a) = Ecdh::generate(p256(), rng);
@@ -374,10 +325,17 @@ fn bench_ecdh(rng: &mut CtrDrbgAes256) -> EcdhTimings {
     let serialize = start.elapsed();
     assert_eq!(recovered.to_wire_bytes(), public_a.to_wire_bytes());
 
-    (keygen, agree, serialize)
+    Section {
+        title: "ECDH (P-256)",
+        rows: vec![
+            ("keygen", keygen),
+            ("agree", agree),
+            ("serialize", serialize),
+        ],
+    }
 }
 
-fn bench_ecdsa(rng: &mut CtrDrbgAes256) -> EcdsaTimings {
+fn bench_ecdsa(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating ECDSA key");
     let start = Instant::now();
     let (public, private) = Ecdsa::generate(p256(), rng);
@@ -395,10 +353,13 @@ fn bench_ecdsa(rng: &mut CtrDrbgAes256) -> EcdsaTimings {
     let verify = start.elapsed();
     assert!(verified);
 
-    (keygen, sign, verify)
+    Section {
+        title: "ECDSA (P-256)",
+        rows: vec![("keygen", keygen), ("sign", sign), ("verify", verify)],
+    }
 }
 
-fn bench_edwards_dh(rng: &mut CtrDrbgAes256) -> EdwardsDhTimings {
+fn bench_edwards_dh(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating Edwards DH key");
     let start = Instant::now();
     let (public_a, private_a) = EdwardsDh::generate(edwards25519_curve(), rng);
@@ -423,10 +384,17 @@ fn bench_edwards_dh(rng: &mut CtrDrbgAes256) -> EdwardsDhTimings {
     let serialize = start.elapsed();
     assert_eq!(recovered.to_wire_bytes(), public_a.to_wire_bytes());
 
-    (keygen, agree, serialize)
+    Section {
+        title: "Edwards DH (Ed25519)",
+        rows: vec![
+            ("keygen", keygen),
+            ("agree", agree),
+            ("serialize", serialize),
+        ],
+    }
 }
 
-fn bench_ecies(rng: &mut CtrDrbgAes256) -> EciesTimings {
+fn bench_ecies(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating ECIES key");
     let start = Instant::now();
     let (public, private) = Ecies::generate(p256(), rng);
@@ -446,10 +414,17 @@ fn bench_ecies(rng: &mut CtrDrbgAes256) -> EciesTimings {
     let decrypt = start.elapsed();
     assert_eq!(plaintext, MESSAGE);
 
-    (keygen, encrypt, decrypt)
+    Section {
+        title: "ECIES (P-256)",
+        rows: vec![
+            ("keygen", keygen),
+            ("encrypt", encrypt),
+            ("decrypt", decrypt),
+        ],
+    }
 }
 
-fn bench_edwards_elgamal(rng: &mut CtrDrbgAes256) -> EdwardsElGamalTimings {
+fn bench_edwards_elgamal(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating Edwards ElGamal key");
     let start = Instant::now();
     let (public, private) = EdwardsElGamal::generate(edwards25519_curve(), rng);
@@ -467,10 +442,17 @@ fn bench_edwards_elgamal(rng: &mut CtrDrbgAes256) -> EdwardsElGamalTimings {
     let decrypt = start.elapsed();
     assert_eq!(message, 7);
 
-    (keygen, encrypt, decrypt)
+    Section {
+        title: "Edwards ElGamal (Ed25519)",
+        rows: vec![
+            ("keygen", keygen),
+            ("encrypt", encrypt),
+            ("decrypt", decrypt),
+        ],
+    }
 }
 
-fn bench_ed25519(rng: &mut CtrDrbgAes256) -> Ed25519Timings {
+fn bench_ed25519(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating Ed25519 key");
     let start = Instant::now();
     let (public, private) = Ed25519::generate(rng);
@@ -486,10 +468,13 @@ fn bench_ed25519(rng: &mut CtrDrbgAes256) -> Ed25519Timings {
     let verify = start.elapsed();
     assert!(verified);
 
-    (keygen, sign, verify)
+    Section {
+        title: "Ed25519",
+        rows: vec![("keygen", keygen), ("sign", sign), ("verify", verify)],
+    }
 }
 
-fn bench_ec_elgamal(rng: &mut CtrDrbgAes256) -> EcElGamalTimings {
+fn bench_ec_elgamal(rng: &mut CtrDrbgAes256) -> Section {
     announce("Generating EC ElGamal key");
     let start = Instant::now();
     let (public, private) = EcElGamal::generate(p256(), rng);
@@ -507,19 +492,28 @@ fn bench_ec_elgamal(rng: &mut CtrDrbgAes256) -> EcElGamalTimings {
     let decrypt = start.elapsed();
     assert_eq!(plaintext, EC_MESSAGE);
 
-    (keygen, encrypt, decrypt)
+    Section {
+        title: "EC ElGamal (P-256)",
+        rows: vec![
+            ("keygen", keygen),
+            ("encrypt", encrypt),
+            ("decrypt", decrypt),
+        ],
+    }
 }
 
 fn main() {
     let (bits, skip_elgamal, skip_dsa) = parse_args();
-    // RFC 8017 §7.1.1 step 1b: OAEP needs k >= 2 hLen + 2 octets, so with
-    // SHA-256 (hLen = 32) the modulus needs 66 octets, and one more bit to
-    // make the top octet nonzero.
-    const MIN_OAEP_SHA256_BITS: usize = 8 * (2 * 32 + 2) + 1;
-    if bits < MIN_OAEP_SHA256_BITS {
+    if bits < MIN_MODULUS_BITS {
         eprintln!(
-            "RSAES-OAEP with SHA-256 requires at least a {MIN_OAEP_SHA256_BITS}-bit modulus."
+            "RSAES-OAEP with SHA-256 requires at least a {MIN_MODULUS_BITS}-bit modulus \
+             for the {}-byte benchmark message.",
+            MESSAGE.len()
         );
+        std::process::exit(2);
+    }
+    if !bits.is_multiple_of(2) {
+        eprintln!("The key size must be even: RSA draws two primes of half that length.");
         std::process::exit(2);
     }
     let mut rng = CtrDrbgAes256::new(&[0x5a; 48]);
@@ -527,103 +521,88 @@ fn main() {
     println!("Public-key latency (rump multiprecision backend, {bits}-bit keys)");
     println!();
 
-    let (_, _, (rsa_keygen, rsa_encrypt, rsa_decrypt, rsa_sign, rsa_verify_time)) =
-        bench_rsa(&mut rng, bits);
-
-    let ffc_size = fips186_4_size(bits);
-    let mut elgamal_timings = None;
-    if skip_elgamal {
-        println!("Skipping ElGamal benchmark.");
-        println!();
-    } else if let Some(size) = ffc_size {
-        elgamal_timings = Some(bench_elgamal(&mut rng, size));
-    } else {
-        println!("Skipping ElGamal benchmark: FIPS 186-4 has no (L, N) pair with L = {bits}.");
-        println!();
-    }
-
-    let mut dsa_timings = None;
-    if skip_dsa {
-        println!("Skipping DSA benchmark.");
-        println!();
-    } else if let Some(size) = ffc_size {
-        dsa_timings = Some(bench_dsa(&mut rng, size));
-    } else {
-        println!("Skipping DSA benchmark: FIPS 186-4 has no (L, N) pair with L = {bits}.");
-        println!();
-    }
-
-    let paillier_timings = bench_paillier(&mut rng, bits);
-    let cocks_timings = bench_cocks(&mut rng, bits);
-    let rabin_timings = bench_rabin(&mut rng, bits);
-    let schmidt_timings = bench_schmidt_samoa(&mut rng, bits);
-    let (ecdh_keygen, ecdh_agree, ecdh_serialize) = bench_ecdh(&mut rng);
-    let (edwards_dh_keygen, edwards_dh_agree, edwards_dh_serialize) = bench_edwards_dh(&mut rng);
-    let (ecdsa_keygen, ecdsa_sign, ecdsa_verify) = bench_ecdsa(&mut rng);
-    let (ed25519_keygen, ed25519_sign, ed25519_verify) = bench_ed25519(&mut rng);
-    let (ecies_keygen, ecies_encrypt, ecies_decrypt) = bench_ecies(&mut rng);
-    let (p256_elgamal_keygen, p256_elgamal_encrypt, p256_elgamal_decrypt) =
-        bench_ec_elgamal(&mut rng);
-    let (edwards_elgamal_keygen, edwards_elgamal_encrypt, edwards_elgamal_decrypt) =
-        bench_edwards_elgamal(&mut rng);
-
-    println!("RSA");
-    print_row("keygen", rsa_keygen);
-    print_row("oaep encrypt", rsa_encrypt);
-    print_row("oaep decrypt", rsa_decrypt);
-    print_row("pss sign", rsa_sign);
-    print_row("pss verify", rsa_verify_time);
-    println!();
-
-    if let Some((elgamal_keygen, elgamal_encrypt, elgamal_decrypt)) = elgamal_timings {
-        println!("ElGamal");
-        print_row("keygen", elgamal_keygen);
-        print_row("encrypt", elgamal_encrypt);
-        print_row("decrypt", elgamal_decrypt);
-        println!();
-    }
-
-    if let Some((dsa_keygen, dsa_sign, dsa_verify)) = dsa_timings {
-        println!("DSA");
-        print_row("keygen", dsa_keygen);
-        print_row("sign", dsa_sign);
-        print_row("verify", dsa_verify);
-        println!();
-    }
-
-    print_quintet(
-        "Paillier",
-        [
-            "keygen",
-            "encrypt",
-            "decrypt",
-            "rerandomize",
-            "add ciphertexts",
-        ],
-        paillier_timings,
+    // Every scheme is measured before any table is printed. The tables come
+    // out in the order of `sections` below, which is not the order measured.
+    let rsa = bench_rsa(&mut rng, bits);
+    let elgamal = bench_ffc("ElGamal", skip_elgamal, bits, |size| {
+        bench_elgamal(&mut rng, size)
+    });
+    let dsa = bench_ffc("DSA", skip_dsa, bits, |size| bench_dsa(&mut rng, size));
+    let paillier = bench_paillier(&mut rng, bits);
+    let cocks = bench_deterministic_encryption(
+        "Cocks",
+        || Cocks::generate(&mut rng, bits).expect("Cocks key generation"),
+        |public| public.encrypt(&MESSAGE).expect("Cocks encrypt"),
+        |private, ciphertext| private.decrypt(ciphertext),
     );
-    print_triplet("Cocks", ["keygen", "encrypt", "decrypt"], cocks_timings);
-    print_triplet("Rabin", ["keygen", "encrypt", "decrypt"], rabin_timings);
-    print_triplet(
+    let rabin = bench_deterministic_encryption(
+        "Rabin",
+        || Rabin::generate(&mut rng, bits).expect("Rabin key generation"),
+        |public| public.encrypt(&MESSAGE).expect("Rabin encrypt"),
+        |private, ciphertext| private.decrypt(ciphertext).expect("Rabin decrypt"),
+    );
+    let schmidt_samoa = bench_deterministic_encryption(
         "Schmidt-Samoa",
-        ["keygen", "encrypt", "decrypt"],
-        schmidt_timings,
+        || SchmidtSamoa::generate(&mut rng, bits).expect("Schmidt-Samoa key generation"),
+        |public| public.encrypt(&MESSAGE).expect("Schmidt-Samoa encrypt"),
+        |private, ciphertext| private.decrypt(ciphertext),
     );
-    print_ec_sections(
-        (ecdh_keygen, ecdh_agree, ecdh_serialize),
-        (ecdsa_keygen, ecdsa_sign, ecdsa_verify),
-        (edwards_dh_keygen, edwards_dh_agree, edwards_dh_serialize),
-        (ed25519_keygen, ed25519_sign, ed25519_verify),
-        (ecies_keygen, ecies_encrypt, ecies_decrypt),
-        (
-            p256_elgamal_keygen,
-            p256_elgamal_encrypt,
-            p256_elgamal_decrypt,
-        ),
-        (
-            edwards_elgamal_keygen,
-            edwards_elgamal_encrypt,
-            edwards_elgamal_decrypt,
-        ),
-    );
+    let ecdh = bench_ecdh(&mut rng);
+    let edwards_dh = bench_edwards_dh(&mut rng);
+    let ecdsa = bench_ecdsa(&mut rng);
+    let ed25519 = bench_ed25519(&mut rng);
+    let ecies = bench_ecies(&mut rng);
+    let ec_elgamal = bench_ec_elgamal(&mut rng);
+    let edwards_elgamal = bench_edwards_elgamal(&mut rng);
+
+    let sections = [
+        Some(rsa),
+        elgamal,
+        dsa,
+        Some(paillier),
+        Some(cocks),
+        Some(rabin),
+        Some(schmidt_samoa),
+        Some(ecdh),
+        Some(ecdsa),
+        Some(edwards_dh),
+        Some(ed25519),
+        Some(ecies),
+        Some(ec_elgamal),
+        Some(edwards_elgamal),
+    ];
+    for section in sections.iter().flatten() {
+        print_section(section);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 8017 §7.1.1 step 1b at the boundary: a modulus of
+    /// `MIN_MODULUS_BITS` bits takes `MESSAGE`, and the next shorter modulus
+    /// that `Rsa::generate` accepts is one octet short and refuses it.
+    #[test]
+    fn minimum_modulus_is_the_shortest_that_takes_the_message() {
+        assert_eq!(MIN_MODULUS_BITS.div_ceil(8), MIN_MODULUS_OCTETS);
+        assert_eq!((MIN_MODULUS_BITS - 2).div_ceil(8), MIN_MODULUS_OCTETS - 1);
+
+        let mut rng = CtrDrbgAes256::new(&[0x5a; 48]);
+        let (public, private) =
+            Rsa::generate(&mut rng, MIN_MODULUS_BITS).expect("RSA key generation");
+        let ciphertext = RsaOaep::<Sha256>::encrypt(&public, OAEP_LABEL, &MESSAGE, &OAEP_SEED)
+            .expect("the minimum modulus takes the message");
+        assert_eq!(
+            RsaOaep::<Sha256>::decrypt(&private, OAEP_LABEL, &ciphertext).as_deref(),
+            Some(&MESSAGE[..])
+        );
+
+        let (short_public, _) =
+            Rsa::generate(&mut rng, MIN_MODULUS_BITS - 2).expect("RSA key generation");
+        assert!(
+            RsaOaep::<Sha256>::encrypt(&short_public, OAEP_LABEL, &MESSAGE, &OAEP_SEED).is_none(),
+            "a modulus one octet shorter must refuse the message"
+        );
+    }
 }

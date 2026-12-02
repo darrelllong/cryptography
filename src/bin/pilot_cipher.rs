@@ -1,27 +1,33 @@
-/// Generic cipher throughput benchmark for pilot-bench.
-///
-/// Usage: pilot_cipher <name>
-///
-/// Encrypts a fixed workload with the named cipher and prints MB/s to stdout.
-/// Pilot-bench calls this repeatedly until statistical confidence is reached.
-///
-/// Workload size is controlled by `PILOT_CIPHER_BYTES` (default: 262_144 bytes).
-///
-/// Block cipher names (add "ct" suffix for constant-time variant):
-///   aes128, aes192, aes256
-///   camellia128, camellia192, camellia256
-///   cast128, des, 3des
-///   grasshopper, magma
-///   present80, present128
-///   seed, serpent128, serpent192, serpent256
-///   sm4, twofish128, twofish192, twofish256
-///   simon32_64, simon48_72, simon48_96, simon64_96, simon64_128
-///   simon96_96, simon96_144, simon128_128, simon128_192, simon128_256
-///   speck32_64, speck48_72, speck48_96, speck64_96, speck64_128
-///   speck96_96, speck96_144, speck128_128, speck128_192, speck128_256
-///
-/// Stream cipher names:
-///   chacha20, xchacha20, salsa20, rabbit, zuc128, zuc128ct, snow3g, snow3gct
+//! Generic cipher throughput benchmark for pilot-bench.
+//!
+//! Usage: `pilot_cipher <name>`
+//!
+//! Encrypts a fixed workload with the named cipher and prints MB/s to stdout.
+//! Pilot-bench calls this repeatedly until statistical confidence is reached.
+//!
+//! Workload size is controlled by `PILOT_CIPHER_BYTES` (default: 262_144 bytes).
+//!
+//! Block cipher names (add "ct" suffix for constant-time variant):
+//!
+//! ```text
+//! aes128, aes192, aes256
+//! camellia128, camellia192, camellia256
+//! cast128, des, 3des
+//! grasshopper, magma
+//! present80, present128
+//! seed, serpent128, serpent192, serpent256
+//! sm4, twofish128, twofish192, twofish256
+//! simon32_64, simon48_72, simon48_96, simon64_96, simon64_128
+//! simon96_96, simon96_144, simon128_128, simon128_192, simon128_256
+//! speck32_64, speck48_72, speck48_96, speck64_96, speck64_128
+//! speck96_96, speck96_144, speck128_128, speck128_192, speck128_256
+//! ```
+//!
+//! Stream cipher names:
+//!
+//! ```text
+//! chacha20, xchacha20, salsa20, rabbit, zuc128, zuc128ct, snow3g, snow3gct
+//! ```
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -95,7 +101,10 @@ fn main() {
         std::process::exit(1);
     });
 
-    // Fixed test keys — all zeros of sufficient length for any cipher.
+    // Fixed benchmark keys, one per key length. Most repeat the byte 0x01;
+    // `k8` and `k24` are keys the DES and TDEA constructors accept, since
+    // 0x01 repeated is a weak DES key (SP 800-67 Rev. 2 §3.3.2) and would
+    // give TDEA three equal components.
     let k8: &[u8; 8] = &[0x13, 0x34, 0x57, 0x79, 0x9B, 0xBC, 0xDF, 0xF1];
     let k9: &[u8; 9] = &[0x01; 9];
     let k10: &[u8; 10] = &[0x01; 10];
@@ -266,7 +275,7 @@ fn main() {
         }
         _ => {
             eprintln!("unknown cipher: {}", name);
-            eprintln!("run with --help-ciphers to list available names");
+            eprintln!("BENCHMARKING.md lists the available names");
             std::process::exit(1);
         }
     };

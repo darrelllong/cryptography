@@ -175,8 +175,8 @@ fn main() -> ExitCode {
         eprintln!("cipher_encrypt: cannot read stdin: {err}");
         return ExitCode::from(1);
     }
-    // `NAMES` and the match arms are checked against each other above; a
-    // name that passes the first and fails the second is a programming error.
+    // The name is in `NAMES`, so a `false` here means the list and the match
+    // arms of `encrypt` disagree, which is a programming error.
     assert!(
         encrypt(&name, &mut data),
         "`{name}` is listed but unhandled"
