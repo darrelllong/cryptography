@@ -646,15 +646,17 @@ specifies the hash that produced the digest.
 | Operation | Returns `None` or `false` when |
 |---|---|
 | `with_secret_exponent`, `from_secret_exponent` | $x \notin [1, q-1]$, or the group fails `DsaParams::new` |
-| `sign_digest_with_nonce` | $k \notin [1, q-1]$, $r = 0$ or $s = 0$ |
-| the other signers | `MAX_NONCE_DRAWS` (64) candidates in a row gave $r = 0$ or $s = 0$ |
-| `verify` | $r$ or $s$ outside $[1, q-1]$ (§4.7 step 1), or the equation fails |
+| `sign_digest_with_nonce` | the digest is empty, $k \notin [1, q-1]$, $r = 0$ or $s = 0$ |
+| the other signers | the digest is empty, or `MAX_NONCE_DRAWS` (64) candidates in a row gave $r = 0$ or $s = 0$ |
+| `verify` | the digest is empty; $r$ or $s$ outside $[1, q-1]$ (§4.7 step 1); the equation fails |
 | `DsaSignature::from_der` | not strict DER, not two integers, or a zero component. The range against $q$ is checked at verification |
 | `from_public_component`, public-key parsers | $y \le 1$, $y \ge p$ or $y^q \not\equiv 1 \pmod p$ |
 | `DsaPublicKey::params` | the key's group fails the hardened validation. A parsed public key has had the fixed-base test only |
 
-An empty digest gives $z = 0$ and is not refused. A key carries $(p, q, g)$
-and no seed record, so the parameters extracted from a key have none.
+`verify_digest_scalar` takes $z$ directly and does not refuse $z = 0$, under
+which the pair $r = s = (y \bmod p) \bmod q$ verifies from the public key
+alone. A key carries $(p, q, g)$ and no seed record, so the parameters
+extracted from a key have none.
 `DsaParams::to_der` writes `Dss-Parms`, which has no field for the seed
 record.
 
@@ -2136,8 +2138,8 @@ ciphertext format defined by this crate.
 ```text
 EdwardsElGamal::generate<R: Csprng>(curve: TwistedEdwardsCurve, rng: &mut R) -> (EdwardsElGamalPublicKey, EdwardsElGamalPrivateKey)
 
-EdwardsElGamalPublicKey::encrypt_point<R: Csprng>(&self, message: &EdwardsPoint, rng: &mut R) -> EdwardsElGamalCiphertext
-EdwardsElGamalPublicKey::encrypt_point_with_nonce(&self, message: &EdwardsPoint, nonce: &BigUint) -> EdwardsElGamalCiphertext
+EdwardsElGamalPublicKey::encrypt_point<R: Csprng>(&self, message: &EdwardsPoint, rng: &mut R) -> Option<EdwardsElGamalCiphertext>
+EdwardsElGamalPublicKey::encrypt_point_with_nonce(&self, message: &EdwardsPoint, nonce: &BigUint) -> Option<EdwardsElGamalCiphertext>
 EdwardsElGamalPublicKey::encrypt_int<R: Csprng>(&self, message: u64, rng: &mut R) -> EdwardsElGamalCiphertext
 EdwardsElGamalPublicKey::add_ciphertexts(&self, lhs: &EdwardsElGamalCiphertext, rhs: &EdwardsElGamalCiphertext) -> EdwardsElGamalCiphertext
 EdwardsElGamalPrivateKey::decrypt_point(&self, ciphertext: &EdwardsElGamalCiphertext) -> EdwardsPoint
@@ -2153,13 +2155,14 @@ EdwardsElGamalCiphertext:  c1()  c2()  to_key_blob()  to_pem()  to_xml()
 It has a point layer and an integer layer and no byte layer. `decrypt_int`
 follows the EC-ElGamal convention: the bound is exclusive and at most $2^{40}$.
 
-Validation is placed differently from EC-ElGamal. The encryptors and
-`decrypt_point` do not validate: `encrypt_point_with_nonce` accepts any point
-and any nonce, and `decrypt_point` computes on whatever ciphertext it is
-given. The ciphertext decoders take the curve and validate: $C_1$ must be a
-valid public point, so a neutral $C_1$ is refused, and $C_2$ must be a valid
-public point or the neutral element. A neutral $C_2$ is the encryption of
-$M = -kQ$.
+A plaintext is the neutral element or a point of the subgroup of order $n$,
+and a nonce is in $[1, n)$: `encrypt_point` and `encrypt_point_with_nonce`
+return `None` for any other point or nonce. The ciphertext decoders take the
+curve and validate: $C_1$ must be a valid public point, so a neutral $C_1$ is
+refused, and $C_2$ must be a valid public point or the neutral element. A
+neutral $C_2$ is the encryption of $M = -kQ$. A ciphertext value therefore
+holds points of the subgroup only, as does the sum of two, and
+`decrypt_point` validates nothing.
 
 The ciphertext blob is the four affine coordinates `[C1x, C1y, C2x, C2y]` as
 integers, not two compressed points.
@@ -2201,16 +2204,27 @@ assert_eq!(private.decrypt_int(&restored, 64), Some(42));
 // A neutral C2 is a ciphertext: the encryption of M = -kQ.
 let k = BigUint::from_u64(12345);
 let m = curve.negate(&curve.scalar_mul(public.public_point(), &k));
-let ciphertext = public.encrypt_point_with_nonce(&m, &k);
+let ciphertext = public.encrypt_point_with_nonce(&m, &k).expect("M is in the subgroup");
 assert!(ciphertext.c2().is_neutral());
 let reread = EdwardsElGamalCiphertext::from_pem(&curve, &ciphertext.to_pem()).expect("accepted");
 assert_eq!(private.decrypt_point(&reread), m);
 
-// A neutral C1 is refused by every decoder. The nonce 0 produces one.
-let degenerate = public.encrypt_point_with_nonce(&EdwardsPoint::neutral(), &BigUint::zero());
-assert!(degenerate.c1().is_neutral());
-assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &degenerate.to_key_blob()).is_none());
-assert!(EdwardsElGamalCiphertext::from_xml(&curve, &degenerate.to_xml()).is_none());
+// A point outside the subgroup and a nonce outside [1, n) are refused.
+let order_two = EdwardsPoint::new(BigUint::zero(), curve.p.sub(&BigUint::one()));
+assert!(public.encrypt_point_with_nonce(&order_two, &k).is_none());
+assert!(public.encrypt_point_with_nonce(&m, &BigUint::zero()).is_none());
+assert!(public.encrypt_point_with_nonce(&m, &curve.n).is_none());
+
+// Nonces k and n - k cancel in a sum, whose C1 is neutral. It decrypts, and
+// every decoder refuses it.
+let cancelling = public.add_ciphertexts(
+    &public.encrypt_point_with_nonce(&m, &k).unwrap(),
+    &public.encrypt_point_with_nonce(&m, &curve.n.sub(&k)).unwrap(),
+);
+assert!(cancelling.c1().is_neutral());
+assert_eq!(private.decrypt_point(&cancelling), curve.add(&m, &m));
+assert!(EdwardsElGamalCiphertext::from_key_blob(&curve, &cancelling.to_key_blob()).is_none());
+assert!(EdwardsElGamalCiphertext::from_xml(&curve, &cancelling.to_xml()).is_none());
 ```
 
 ## X25519 and X448

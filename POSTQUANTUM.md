@@ -637,7 +637,7 @@ the order and split under which the round-3 known-answer files reproduce.
 
 | Call | Result | Condition |
 |---|---|---|
-| `from_wire_bytes` on a key or ciphertext | `None` | wrong length. Nothing else is checked. |
+| `from_wire_bytes` on a key or ciphertext | `None` | wrong length. Nothing else is checked: the specification's `unpack_Rq0` (§1.8.4) decodes every byte array of the length, and it defines no validity test for a public key. |
 | `keygen` | panic | two consecutive coin requests sampled a zero polynomial (`COIN_DRAW_LIMIT`). A uniform source does this with probability below $2^{-1598}$. |
 | `encaps` | panic | the same, for its coins |
 | `decaps` | a shared secret | always. When the recovered $r$ or $m$ lies outside its sample space, or the padding bits of the ciphertext's last byte are not zero, the result is SHA3-256(`prf_key` $\Vert$ `ct`). |

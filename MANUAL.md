@@ -1530,15 +1530,15 @@ Generation:
 
 Operations:
 
-- `encrypt_point(...) -> EdwardsElGamalCiphertext`
-- `encrypt_point_with_nonce(...) -> EdwardsElGamalCiphertext`
+- `encrypt_point(...) -> Option<EdwardsElGamalCiphertext>` (`None` for a
+  plaintext that is neither the neutral element nor in the subgroup of order
+  `n`)
+- `encrypt_point_with_nonce(...) -> Option<EdwardsElGamalCiphertext>` (also
+  `None` for a nonce outside `[1, n)`)
 - `encrypt_int(...)`
 - `decrypt_point(...)`
 - `decrypt_int(ciphertext, bound)`
 - `add_ciphertexts(...)`
-
-The point-encryption methods do not validate subgroup membership or the
-explicit nonce range; callers supply a subgroup point and a nonce in `[1, n)`.
 
 Public-key compact form:
 
