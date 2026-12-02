@@ -9,6 +9,8 @@
 #    1363.1-2008 / ANSI X9.98 NTRUEncrypt (libntruencrypt 1.1.0, CC0) at a
 #    pinned commit and build it as a static library. It is run only as a
 #    black-box oracle; the crate uses none of it.
+#    Its parameter table is read as data into
+#    tests/vectors/ntru_ees_reference_parameters.txt (parameter_table.py).
 # 2. Build ees_ref_vectors.c against it and write the ORIGIN=reference blocks.
 # 3. Run the crate's ignored emitter test, which encrypts under the reference
 #    key pairs and under key pairs from the crate's own keygen, then have the
@@ -49,6 +51,8 @@ for dir in src include; do
                 "https://raw.githubusercontent.com/$REPO/$COMMIT/$dir/$name"
         done
 done
+python3 "$HERE/parameter_table.py" "$REF/src/ntru_crypto_ntru_encrypt_param_sets.c" "$COMMIT" \
+    > "$ROOT/tests/vectors/ntru_ees_reference_parameters.txt"
 for source in "$REF"/src/*.c; do
     case "$source" in
         *_simd.c | *_32.c | *_64.c) continue ;; # portable multiplication only

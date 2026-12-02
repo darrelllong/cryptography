@@ -763,14 +763,13 @@ product-form parameter sets, so the fields come from these sources:
 | every field of ees443ep1 | EESS #1 v3.1 §10.3.6 Table 5 |
 | $N$ and $d_F$ of the eight dense sets | Hirschhorn, Hoffstein, Howgrave-Graham and Whyte 2009, Table 1 ([local copy](pubs/hirschhorn-hoffstein-howgrave-graham-whyte-2009-choosing-ntruencrypt-parameters-in-light-of-combined-lattice-reduction-and-mitm-approaches.pdf)) |
 | $d_r = d_F$, $d_g = \lfloor N/3 \rfloor$, $d_{m_0} = d_F$ of the dense sets | the same paper, §1.1 and §6 |
-| `db`, `c`, pkLen, the identifier, the hash and maxMsgLenBytes of the dense sets | no available publication. They are fixed by interoperability with the reference implementation: a recorded ciphertext reproduces only under the right values. |
-| `minCallsR`, `minCallsMask` of the dense sets | the module's own precomputation rule. They change how often a further hash call is needed, not any output. |
+| `db`, `c`, pkLen, the identifier, the hash and maxMsgLenBytes of the dense sets | the parameter table of Security Innovation's reference implementation (libntruencrypt 1.1.0, CC0), recorded in [ntru_ees_reference_parameters.txt](tests/vectors/ntru_ees_reference_parameters.txt). A test compares every field of all nine sets with it, and a recorded ciphertext reproduces only under the right values. |
+| `minCallsR`, `minCallsMask` of the dense sets | the module's own precomputation rule. They change how often a further hash call is needed, not any output. The reference table's values are its own: for ees443ep1 it has 5 and 5 where EESS #1 v3.1 Table 5 has 8 and 5. |
 
-Conformance is to this profile, not to the parameter tables of IEEE Std
-1363.1-2008. Where EESS #1 is silent or contradicts itself, the reading is the
-one Security Innovation's reference implementation exhibits as a black-box
-oracle. The module documentation lists the thirteen such conventions with
-their sections.
+The profile is the reference implementation's: its parameter table for every
+field that affects an output, and, where EESS #1 is silent or contradicts
+itself, the reading it exhibits as a black-box oracle. The module
+documentation lists the thirteen such conventions with their sections.
 
 ### NTRUEncrypt parameters
 
@@ -1916,6 +1915,7 @@ specifications.
 | ML-DSA | `tests/vectors/rfc9881_appendix_c.txt` | RFC 9881 Appendix C from rfc-editor.org, retrieved 2026-09-11: the private keys of C.1, the public keys of C.2, the inconsistent private keys of C.4 | verbatim text; no script | `rfc9881_appendix_c1_private_keys_decode_in_every_form`, `rfc9881_appendix_c4_inconsistent_private_keys_are_refused` |
 | NTRU, round 3 | `kat/ntruhps509.rsp`, `kat/ntruhps677.rsp`, `kat/ntruhps821.rsp`, `kat/ntruhrss701.rsp` | unmodified copies of the `PQCkemKAT_*.rsp` files in NIST's `NTRU-Round3.zip`, 100 entries each. [`kat/README.md`](kat/README.md) gives the path of each inside the package and its SHA-256. | copied; no script | `nist_kat`, `nist_kat_full`, once per parameter set |
 | NTRUEncrypt | `tests/vectors/ntru_ees_sves3_reference.txt` | Security Innovation's `libntruencrypt` 1.1.0 at commit `3d360042`, run as an oracle by `scripts/ees_ref_vectors/ees_ref_vectors.c`. Per parameter set: the oracle's key blobs, its ciphertexts of messages of 0, 1, max − 1 and max octets, and every random octet it drew (36 records). Also this crate's ciphertexts under the oracle's keys and under key pairs from its own `keygen` (72 records), every one of which the oracle decrypted and accepted. | `scripts/ees_ref_vectors/generate.sh` | `reference_implementation_vectors`, `crate_vector_blocks_are_reproduced`, once per parameter set |
+| NTRUEncrypt parameters | `tests/vectors/ntru_ees_reference_parameters.txt` | The parameter table of the same `libntruencrypt` commit, `src/ntru_crypto_ntru_encrypt_param_sets.c`, read as data. Per parameter set: $N$, $q$, the trapdoor weights, $d_g$, $d_{m_0}$, `c`, the octet lengths of `b` and of the truncated public key, the identifier, the hash, maxMsgLenBytes and that implementation's two hash-call minima. | `scripts/ees_ref_vectors/generate.sh` | `parameters_match_the_reference_table` |
 | UOV | `tests/vectors/uov_r3_kat.txt` | the reference implementation in NIST's `UOV-R3.zip` (SHA-256 `13a1c0e9…c7b9`), run through the package's own `nistkat/PQCgenKAT_sign.c`. The first ten records of each parameter set: the DRBG seed, the message, csk and the signature in full, and SHA-256 digests of cpk, epk and esk. `scripts/uov_ref_vectors/reduce_kat.py` checks that the three variants agree on every field. | `scripts/fetch_uov_ref.sh`, then `scripts/gen_uov_ref_vectors.sh` | `reference_kat`, `reference_kat_full` |
 | HQC | `tests/vectors/hqc_kat.txt` | every record of the `PQCkemKAT_32.rsp` files the HQC team publishes with release v5.1.0 (commit `06567ccb`): 300 records, with the encapsulation key and the ciphertext as SHA-256 digests. No HQC code is built. | `scripts/fetch_hqc_ref.sh`, then `scripts/gen_hqc_vectors.sh` | `reference_kat`, `reference_kat_full` |
 | HQC | `tests/vectors/hqc_rs.txt` | the first five samples of each of the eight scenarios of the team's `rs.tv` files, per parameter set (120 samples): message, codeword, corrupted word, syndromes, error locator, error positions and decoder output | the same two scripts | `reed_solomon_matches_published_vectors` |

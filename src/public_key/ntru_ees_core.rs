@@ -18,8 +18,13 @@
 //!
 //! EESS #1 v3.1 tabulates only product-form parameter sets (`ees443ep1` is
 //! its Table 5, from which every field of that set is taken). The eight dense
-//! sets are the IEEE Std 1363.1-2008 sets, whose tables this module does not
-//! draw on. Each of their fields rests on the source below; "HHHW" is
+//! sets are the IEEE Std 1363.1-2008 sets, whose tables are not held. Each of
+//! their fields rests on the source below. "The reference table" is the
+//! parameter table of the standard authors' reference implementation
+//! (Security Innovation's libntruencrypt 1.1.0, CC0,
+//! `src/ntru_crypto_ntru_encrypt_param_sets.c` at the commit
+//! `scripts/ees_ref_vectors/generate.sh` pins), read as data into
+//! `tests/vectors/ntru_ees_reference_parameters.txt`; "HHHW" is
 //! Hirschhorn, Hoffstein, Howgrave-Graham and Whyte, *Choosing NTRUEncrypt
 //! Parameters in Light of Combined Lattice Reduction and MITM Approaches*,
 //! ACNS 2009, LNCS 5536, pp. 437–455
@@ -31,7 +36,7 @@
 //! | `dr` | blinding ±1 count | HHHW §1.1, "dr = df"; one [`TrapdoorKind`] shapes `F` and `r`, as EESS #1 v3.1 Table 5 does for `ees443ep1` | interoperability vectors |
 //! | `dg` | `g` has `dg + 1` ones, `dg` minus ones | HHHW §1.1, "dg = ⌊N/3⌋" | key pair validation of the reference keys |
 //! | `dm0` | step p's minimum trit count | HHHW §6, Assumption 7 (re-encrypt below df); §10.2.2 step p applies it to all three values | measured refusal rates ("Step p refusals") |
-//! | `db`, `c`, pkLen, OID, hash, maxMsgLenBytes | seed length; IGF-2 width; `hTrunc`; key identifier; hash; message bound | no available publication for the dense sets | interoperability vectors: `bLen` is each recorded `b`'s length, maxMsgLenBytes the recorded `MAX_MSG`, and the recorded ciphertext reproduces only under the right width, hash, `hTrunc` length and OID |
+//! | `db`, `c`, pkLen, OID, hash, maxMsgLenBytes | seed length; IGF-2 width; `hTrunc`; key identifier; hash; message bound | the reference table, which also carries `N`, `dF`, `dg` and `dm0` and agrees with EESS #1 v3.1 Table 5 on each of these fields of `ees443ep1` | `parameters_match_the_reference_table`, for all nine sets; and the interoperability vectors: `bLen` is each recorded `b`'s length, maxMsgLenBytes the recorded `MAX_MSG`, and the recorded ciphertext reproduces only under the right width, hash, `hTrunc` length and OID |
 //! | `minCallsR`, `minCallsMask` | hash blocks computed before IGF-2 and MGF-TP-1 read them | this module's precomputation rule, below | `precomputation_counts_follow_the_rule`; `output_does_not_depend_on_precomputation` |
 //!
 //! **Precomputation rule.** Convention 3's stream extends itself when its
@@ -45,9 +50,11 @@
 //! on `N` (a Markov chain over the number drawn). The values are 6/32
 //! (`ees401ep1`, mask/r), 6/36 (`ees449ep1`), 7/13 (`ees541ep1`), 6/23
 //! (`ees677ep1`), 9/10 (`ees1087ep1`), 9/19 (`ees1087ep2`), 9/17
-//! (`ees1171ep1`) and 12/12 (`ees1499ep1`). No complete normative table for
-//! these sets was available, so conformance is claimed to this profile, not
-//! to IEEE Std 1363.1-2008's tables.
+//! (`ees1171ep1`) and 12/12 (`ees1499ep1`). The reference table's two
+//! hash-call minima are not the standard's: for `ees443ep1` it has 5 and 5
+//! where EESS #1 v3.1 Table 5 has `minCallsR = 8` and `minCallsMask = 5`. So
+//! every field of the dense sets except these two is the reference table's,
+//! and these two are this module's.
 //!
 //! Where the text is silent or contradicts itself (noted below), the reading
 //! is the one the standard authors' reference implementation exhibits when
@@ -3526,6 +3533,77 @@ mod tests {
         (1..)
             .find(|&k| overrun(k) < 2f64.powi(OVERRUN_BOUND_LOG2))
             .expect("the tail vanishes")
+    }
+
+    /// Every field of the nine parameter sets that the reference
+    /// implementation's table carries equals the table's value
+    /// (`tests/vectors/ntru_ees_reference_parameters.txt`): `N`, `q`, the
+    /// trapdoor shape and weights, `dg`, `dm0`, `db`, `c`, pkLen, the OID, the
+    /// hash and maxMsgLenBytes. The table's two hash-call minima are not
+    /// compared: they are that implementation's own, as its values for
+    /// `ees443ep1` show against EESS #1 v3.1 Table 5.
+    #[test]
+    fn parameters_match_the_reference_table() {
+        use crate::public_key::{
+            ntru_ees1087ep1, ntru_ees1087ep2, ntru_ees1171ep1, ntru_ees1499ep1, ntru_ees401ep1,
+            ntru_ees443ep1, ntru_ees449ep1, ntru_ees541ep1, ntru_ees677ep1,
+        };
+        let table = crate::test_utils::parse_vector_map(include_str!(
+            "../../tests/vectors/ntru_ees_reference_parameters.txt"
+        ));
+        for (tag, params) in [
+            ("EES401EP1", ntru_ees401ep1::TEST_PARAMS),
+            ("EES443EP1", ntru_ees443ep1::TEST_PARAMS),
+            ("EES449EP1", ntru_ees449ep1::TEST_PARAMS),
+            ("EES541EP1", ntru_ees541ep1::TEST_PARAMS),
+            ("EES677EP1", ntru_ees677ep1::TEST_PARAMS),
+            ("EES1087EP1", ntru_ees1087ep1::TEST_PARAMS),
+            ("EES1087EP2", ntru_ees1087ep2::TEST_PARAMS),
+            ("EES1171EP1", ntru_ees1171ep1::TEST_PARAMS),
+            ("EES1499EP1", ntru_ees1499ep1::TEST_PARAMS),
+        ] {
+            let text = |field: &str| table[format!("{tag}_{field}").as_str()];
+            let number = |field: &str| text(field).parse::<usize>().expect("a decimal field");
+            let trapdoor = if number("PRODUCT_FORM") == 1 {
+                TrapdoorKind::ProductForm {
+                    df1: number("DF1"),
+                    df2: number("DF2"),
+                    df3: number("DF3"),
+                }
+            } else {
+                TrapdoorKind::Dense { df: number("DF") }
+            };
+            let hash = match text("HASH") {
+                "SHA1" => HashKind::Sha1,
+                "SHA256" => HashKind::Sha256,
+                other => panic!("{tag}: hash {other}"),
+            };
+            assert_eq!(params.n, number("N"), "{tag}: N");
+            assert_eq!(1 << params.logq, number("Q"), "{tag}: q");
+            assert_eq!(params.trapdoor, trapdoor, "{tag}: trapdoor");
+            assert_eq!(params.dg, number("DG"), "{tag}: dg");
+            assert_eq!(params.dm0, number("DM0"), "{tag}: dm0");
+            assert_eq!(params.db_bits, 8 * number("B_LEN"), "{tag}: db");
+            assert_eq!(params.c_bits, number("C_BITS"), "{tag}: c");
+            assert_eq!(
+                params.pklen_bits,
+                8 * number("SEC_STRENGTH_LEN"),
+                "{tag}: pkLen"
+            );
+            assert_eq!(
+                params.oid.as_slice(),
+                crate::test_utils::decode_hex(text("OID")),
+                "{tag}: OID"
+            );
+            assert_eq!(params.hash, hash, "{tag}: hash");
+            assert_eq!(
+                params.max_message_bytes(),
+                number("MAX_MSG_LEN_BYTES"),
+                "{tag}: maxMsgLenBytes"
+            );
+        }
+        // EESS #1 v3.1 Table 5 has minCallsR = 8 for ees443ep1.
+        assert_eq!(table["EES443EP1_MIN_IGF_HASH_CALLS"], "5");
     }
 
     /// The dense sets' `minCallsMask` and `minCallsR` are the precomputation
