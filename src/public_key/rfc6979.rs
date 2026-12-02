@@ -36,6 +36,15 @@ pub(crate) fn bits_to_int(input: &[u8], target_bits: usize) -> BigUint {
     value
 }
 
+/// The digest representative `z` of a DSA or ECDSA signature over a group of
+/// order `order`: the leftmost `min(N, outlen)` bits of the hash output, where
+/// `N = bits(order)` and `outlen` is the output's bit length (FIPS 186-4 §4.6
+/// and §4.7 for DSA; FIPS 186-5 §6.4.1 step 2 and §6.4.2 step 2 for ECDSA).
+/// It is [`bits_to_int`] at the order's width.
+pub(crate) fn digest_to_scalar(digest: &[u8], order: &BigUint) -> BigUint {
+    bits_to_int(digest, order.bits())
+}
+
 /// RFC 6979 §2.3.3 `int2octets`: fixed-width big-endian encoding of a value
 /// already reduced below the group order, so it always fits.
 pub(crate) fn int_to_octets(value: &BigUint, len: usize) -> Vec<u8> {
@@ -142,7 +151,7 @@ impl<'a, H: Digest> NonceGenerator<'a, H> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bits_to_int, bits_to_octets, int_to_octets};
+    use super::{bits_to_int, bits_to_octets, digest_to_scalar, int_to_octets};
     use rump::BigUint;
 
     #[test]
@@ -152,6 +161,13 @@ mod tests {
         // Inputs no wider than the target are taken whole.
         assert_eq!(bits_to_int(&[0x01, 0x02], 16), BigUint::from_u64(0x0102));
         assert_eq!(bits_to_int(&[0x01, 0x02], 24), BigUint::from_u64(0x0102));
+    }
+
+    /// The order 257 has nine bits, so a 16-bit digest keeps its top nine.
+    #[test]
+    fn digest_to_scalar_truncates_to_the_width_of_the_order() {
+        let order = BigUint::from_u64(257);
+        assert_eq!(digest_to_scalar(&[0x00, 0xff], &order), BigUint::one());
     }
 
     #[test]

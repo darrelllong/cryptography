@@ -2,8 +2,9 @@
 //!
 //! [`vectors`] decodes known answers from hexadecimal text and from the
 //! crate's `KEY=VALUE` vector files, [`rng`] is the deterministic source of
-//! inputs for differential tests, and [`drop_probe`] reads a value's storage
-//! back after its drop; their items are re-exported here.
+//! inputs for differential tests and the stuck random source of the samplers'
+//! bound tests, and [`drop_probe`] reads a value's storage back after its
+//! drop; their items are re-exported here.
 //!
 //! The rest of the module cross-validates implementations against the
 //! installed `openssl` command-line tool. The helpers spawn `openssl` as a
@@ -58,7 +59,7 @@ mod rng;
 mod vectors;
 
 pub(crate) use drop_probe::nonzero_bytes_before_and_after_drop;
-pub(crate) use rng::Xorshift64Star;
+pub(crate) use rng::{StuckRng, Xorshift64Star};
 pub(crate) use vectors::{
     decode_hex, decode_hex_array, encode_hex, parse_vector_map, vector_fields,
 };

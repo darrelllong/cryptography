@@ -82,7 +82,7 @@ use crate::hash::Digest;
 use crate::public_key::ec::{AffinePoint, CurveParams};
 use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{random_nonzero_below, MAX_NONCE_DRAWS};
-use crate::public_key::rfc6979::{bits_to_int, NonceGenerator};
+use crate::public_key::rfc6979::{digest_to_scalar, NonceGenerator};
 use crate::Csprng;
 use rump::BigUint;
 
@@ -603,25 +603,13 @@ impl Ecdsa {
     }
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-/// The digest representative `z` of FIPS 186-5 §6.4.1 step 2 and §6.4.2
-/// step 2: the leftmost `min(N, outlen)` bits of the hash output, where
-/// `N = bits(n)` and `outlen` is the output's bit length, read as a
-/// big-endian integer (RFC 6979 §2.3.2 `bits2int`). The shift amount comes
-/// from `digest.len() * 8`, not from the trimmed width of the integer, so it
-/// does not depend on leading zero bits.
-fn digest_to_scalar(digest: &[u8], modulus: &BigUint) -> BigUint {
-    bits_to_int(digest, modulus.bits())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Ecdsa, EcdsaPrivateKey, EcdsaPublicKey, EcdsaSignature};
     use crate::hash::Digest;
     use crate::public_key::ec::{b163, p256, p384, p521, secp256k1, AffinePoint, CurveParams};
     use crate::public_key::io::encode_biguints;
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, StuckRng};
     use crate::{CtrDrbgAes256, Sha256, Sha384, Sha512};
     use rump::BigUint;
 
@@ -1381,22 +1369,12 @@ mod tests {
         }
     }
 
-    /// A random source that repeats one byte value. Under `n = 19` the nonce
-    /// sampler masks a single byte to five bits, so `0x09` is the nonce
-    /// `k = 9` on every draw.
-    struct RepeatingRng(u8);
-
-    impl crate::Csprng for RepeatingRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            out.fill(self.0);
-        }
-    }
-
     /// On the Paar–Pelzl toy curve with `d = 1`, the digest `0x60` and the
     /// nonce `k = 9` give `s = 0` (the second row of the deterministic retry
-    /// test above). A source stuck on that nonce is refused after
-    /// `MAX_NONCE_DRAWS` draws, with a `None`; the same key and digest sign
-    /// under a working source.
+    /// test above). Under `n = 19` the nonce sampler masks a single byte to
+    /// five bits, so a source stuck on `0x09` gives that nonce on every draw.
+    /// It is refused after `MAX_NONCE_DRAWS` draws, with a `None`; the same
+    /// key and digest sign under a working source.
     #[test]
     fn randomized_signing_refuses_a_source_stuck_on_a_zeroing_nonce() {
         let (public, private) =
@@ -1406,7 +1384,7 @@ mod tests {
             .sign_digest_with_nonce(&digest, &BigUint::from_u64(9))
             .is_none());
         assert_eq!(
-            private.sign_digest_with_rng(&digest, &mut RepeatingRng(0x09)),
+            private.sign_digest_with_rng(&digest, &mut StuckRng::new(&[0x09])),
             None
         );
 

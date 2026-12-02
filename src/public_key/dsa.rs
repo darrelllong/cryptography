@@ -68,7 +68,7 @@ use crate::public_key::primes::{
     impl_ffc_keys, impl_ffc_params, random_nonzero_below, FfcDomain, FfcHash, FfcParameterSize,
     MAX_NONCE_DRAWS,
 };
-use crate::public_key::rfc6979::{bits_to_int, NonceGenerator};
+use crate::public_key::rfc6979::{digest_to_scalar, NonceGenerator};
 use crate::Csprng;
 use rump::modular::{mod_inverse, MontgomeryContext};
 use rump::BigUint;
@@ -517,15 +517,6 @@ impl Dsa {
     }
 }
 
-/// FIPS 186-4 digest representative reduction.
-///
-/// §4.6 and §4.7 keep the leftmost `min(N, outlen)` bits of the hash, with
-/// `N = bits(q)`. The shift amount is derived from the original digest width,
-/// not the width after leading-zero trimming.
-fn digest_to_scalar(digest: &[u8], modulus: &BigUint) -> BigUint {
-    bits_to_int(digest, modulus.bits())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Dsa, DsaParams, DsaPrivateKey, DsaPublicKey, DsaSignature, DSA_PARAMS_LABEL};
@@ -933,14 +924,6 @@ mod tests {
         let public_xml = public.to_xml();
         let public_again = DsaPublicKey::from_xml(&public_xml).expect("public xml");
         assert!(public_again.verify(digest, &signature));
-    }
-
-    #[test]
-    fn digest_to_scalar_truncates_by_digest_width() {
-        let q = BigUint::from_u64(257); // 9-bit subgroup order
-        let digest = [0x00u8, 0xff];
-        let value = super::digest_to_scalar(&digest, &q);
-        assert_eq!(value, BigUint::one());
     }
 
     #[test]

@@ -2942,24 +2942,13 @@ mod tests {
     use super::test_vectors::{RecordingRng, ReplayRng};
     use super::*;
     use crate::public_key::ntru_ees401ep1::{NtruEes401Ep1, NtruEes401Ep1PublicKey};
+    use crate::test_utils::StuckRng;
 
     /// The parameters of `ees401ep1`, the set most of these tests run on.
     const EES401: EesParams = crate::public_key::ntru_ees401ep1::TEST_PARAMS;
 
     /// Octets of `b` in `ees401ep1`.
     const EES401EP1_B_LEN: usize = EES401.b_len();
-
-    /// A random source stuck on one byte string: it fills every request with
-    /// that string from its start, repeated as often as the request needs.
-    struct StuckRng(Vec<u8>);
-
-    impl Csprng for StuckRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            for (o, &b) in out.iter_mut().zip(self.0.iter().cycle()) {
-                *o = b;
-            }
-        }
-    }
 
     /// `ees401ep1` public key and, per encryption of a 16-octet message, the
     /// random components `b` it drew: the first `b_len` octets of each entry
@@ -3432,7 +3421,7 @@ mod tests {
             .enumerate()
             .find(|(_, log)| log.len() > b_len)
             .expect("an encryption that redrew b");
-        let mut stuck = StuckRng(log[..b_len].to_vec());
+        let mut stuck = StuckRng::new(&log[..b_len]);
         let _ = NtruEes401Ep1::encrypt(&pk, &[i as u8; 16], &mut stuck);
     }
 
@@ -3442,7 +3431,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "the random source is broken")]
     fn key_generation_under_a_source_of_all_ones_panics() {
-        let _ = NtruEes401Ep1::keygen(&mut StuckRng(vec![0xff]));
+        let _ = NtruEes401Ep1::keygen(&mut StuckRng::new(&[0xff]));
     }
 
     #[test]

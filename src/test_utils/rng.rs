@@ -1,10 +1,14 @@
-//! A deterministic source of test inputs.
+//! A deterministic source of test inputs, and a failed random source.
 //!
 //! Differential tests (a fast path against its constant-time twin, a kernel
 //! against its schoolbook reference) need many arbitrary inputs, the same on
 //! every run so that a failure reproduces from the seed in the test. They do
 //! not need unpredictability, and must not depend on the generators under
-//! test, so they draw from this one.
+//! test, so they draw from [`Xorshift64Star`].
+//!
+//! A sampler that rejects candidates bounds its draws so that a generator
+//! that has stopped producing fresh output cannot hold it forever.
+//! [`StuckRng`] is that generator.
 
 /// The output multiplier of xorshift64*, 2685821657736338717, as Vigna gives
 /// it for the shift triple below.
@@ -62,9 +66,37 @@ impl Xorshift64Star {
     }
 }
 
+/// A random source stuck on one byte string: it fills every request with
+/// that string from its start, repeated as often as the request needs.
+pub(crate) struct StuckRng(Vec<u8>);
+
+impl StuckRng {
+    /// A source stuck on `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on an empty string, which could fill nothing.
+    pub(crate) fn new(bytes: &[u8]) -> Self {
+        assert!(
+            !bytes.is_empty(),
+            "a stuck source repeats at least one byte"
+        );
+        Self(bytes.to_vec())
+    }
+}
+
+impl crate::Csprng for StuckRng {
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        for (o, &b) in out.iter_mut().zip(self.0.iter().cycle()) {
+            *o = b;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Xorshift64Star, MULTIPLIER};
+    use super::{StuckRng, Xorshift64Star, MULTIPLIER};
+    use crate::Csprng;
 
     /// An arbitrary nonzero seed.
     const SEED: u64 = 0x0123_4567_89ab_cdef;
@@ -102,5 +134,16 @@ mod tests {
     #[should_panic(expected = "zero state")]
     fn zero_seed_is_refused() {
         let _ = Xorshift64Star::new(0);
+    }
+
+    #[test]
+    fn stuck_source_restarts_its_string_on_every_request() {
+        let mut rng = StuckRng::new(&[1, 2, 3]);
+        let mut first = [0u8; 7];
+        rng.fill_bytes(&mut first);
+        assert_eq!(first, [1, 2, 3, 1, 2, 3, 1]);
+        let mut second = [0u8; 2];
+        rng.fill_bytes(&mut second);
+        assert_eq!(second, [1, 2]);
     }
 }

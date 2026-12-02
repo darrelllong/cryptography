@@ -1766,7 +1766,8 @@ mod tests {
         validate_probable_primes, within_group_size_bounds, FfcDomain, FfcHash, FfcParameterSize,
         FfcSeed, PrimalityPolicy, MAX_MODULUS_BITS, MAX_PARSED_SEEDLEN, MAX_SUBGROUP_ORDER_BITS,
     };
-    use crate::{Csprng, CtrDrbgAes256};
+    use crate::test_utils::StuckRng;
+    use crate::CtrDrbgAes256;
     use rump::number_theory::is_probable_prime;
     use rump::BigUint;
 
@@ -1809,17 +1810,9 @@ mod tests {
         ))); // composite
     }
 
-    struct ZeroRng;
-
-    impl Csprng for ZeroRng {
-        fn fill_bytes(&mut self, out: &mut [u8]) {
-            out.fill(0);
-        }
-    }
-
     #[test]
     fn random_nonzero_below_rejects_unit_bound() {
-        let mut rng = ZeroRng;
+        let mut rng = StuckRng::new(&[0]);
         assert_eq!(random_nonzero_below(&mut rng, &BigUint::one()), None);
     }
 
