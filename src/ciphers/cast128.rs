@@ -519,7 +519,7 @@ mod tests {
     // Maintenance Test. `cast128_matches_openssl_ecb` is a cross-check against
     // OpenSSL's `cast5-ecb`, not a known answer.
     use super::*;
-    use crate::test_utils::decode_hex;
+    use crate::test_utils::{decode_hex, decode_hex_array};
     use crate::BlockCipher;
 
     /// RFC 2144 Appendix B.2, Full Maintenance Test: 1,000,000 iterations in
@@ -529,9 +529,7 @@ mod tests {
     #[test]
     #[ignore = "RFC 2144 B.2 Full Maintenance Test: 2,000,000 key schedules and 4,000,000 encryptions; run with `cargo test --release -- --ignored`"]
     fn cast128_full_maintenance_test() {
-        let mut a: [u8; 16] = decode_hex("0123456712345678234567893456789A")
-            .try_into()
-            .unwrap();
+        let mut a = decode_hex_array::<16>("0123456712345678234567893456789A");
         let mut b = a;
         for _ in 0..1_000_000 {
             let under_b = Cast128::new(&b);
@@ -543,8 +541,14 @@ mod tests {
             under_a.encrypt(bl);
             under_a.encrypt(br);
         }
-        assert_eq!(a.to_vec(), decode_hex("EEA9D0A249FD3BA6B3436FB89D6DCA92"));
-        assert_eq!(b.to_vec(), decode_hex("B2C95EB00C31AD7180AC05B8E83D696E"));
+        assert_eq!(
+            a,
+            decode_hex_array::<16>("EEA9D0A249FD3BA6B3436FB89D6DCA92")
+        );
+        assert_eq!(
+            b,
+            decode_hex_array::<16>("B2C95EB00C31AD7180AC05B8E83D696E")
+        );
     }
 
     #[test]
@@ -596,11 +600,9 @@ mod tests {
 
     #[test]
     fn cast128_128bit_kat() {
-        let key: [u8; 16] = decode_hex("0123456712345678234567893456789A")
-            .try_into()
-            .unwrap();
-        let pt: [u8; 8] = decode_hex("0123456789ABCDEF").try_into().unwrap();
-        let ct: [u8; 8] = decode_hex("238B4FE5847E44B2").try_into().unwrap();
+        let key = decode_hex_array::<16>("0123456712345678234567893456789A");
+        let pt = decode_hex_array::<8>("0123456789ABCDEF");
+        let ct = decode_hex_array::<8>("238B4FE5847E44B2");
         let cipher = Cast128::new(&key);
         assert_eq!(cipher.encrypt_block(&pt), ct);
         assert_eq!(cipher.decrypt_block(&ct), pt);
@@ -612,8 +614,8 @@ mod tests {
     #[test]
     fn cast128_80bit_kat() {
         let key = decode_hex("01234567123456782345");
-        let pt: [u8; 8] = decode_hex("0123456789ABCDEF").try_into().unwrap();
-        let ct: [u8; 8] = decode_hex("EB6A711A2C02271B").try_into().unwrap();
+        let pt = decode_hex_array::<8>("0123456789ABCDEF");
+        let ct = decode_hex_array::<8>("EB6A711A2C02271B");
         let cipher = Cast128::with_key_bytes(&key);
         assert_eq!(cipher.encrypt_block(&pt), ct);
         assert_eq!(cipher.decrypt_block(&ct), pt);
@@ -625,8 +627,8 @@ mod tests {
     #[test]
     fn cast128_40bit_kat() {
         let key = decode_hex("0123456712");
-        let pt: [u8; 8] = decode_hex("0123456789ABCDEF").try_into().unwrap();
-        let ct: [u8; 8] = decode_hex("7AC816D16E9B302E").try_into().unwrap();
+        let pt = decode_hex_array::<8>("0123456789ABCDEF");
+        let ct = decode_hex_array::<8>("7AC816D16E9B302E");
         let cipher = Cast128::with_key_bytes(&key);
         assert_eq!(cipher.encrypt_block(&pt), ct);
         assert_eq!(cipher.decrypt_block(&ct), pt);
@@ -639,14 +641,14 @@ mod tests {
     fn cast128_matches_openssl_ecb() {
         let key_hex = "0123456712345678234567893456789a";
         let pt_hex = "0123456789abcdef";
-        let pt: [u8; 8] = decode_hex(pt_hex).try_into().unwrap();
+        let pt = decode_hex_array::<8>(pt_hex);
         let Some(expected) = crate::test_utils::openssl_enc("-cast5-ecb", key_hex, None, &pt)
             .or_skip("cast128_matches_openssl_ecb")
         else {
             return;
         };
 
-        let key: [u8; 16] = decode_hex(key_hex).try_into().unwrap();
+        let key = decode_hex_array::<16>(key_hex);
         let cipher = Cast128::new(&key);
         assert_eq!(cipher.encrypt_block(&pt).as_slice(), expected.as_slice());
     }

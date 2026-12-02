@@ -447,67 +447,42 @@ mod tests {
         cipher.encrypt(&mut short);
     }
 
+    /// RFC 4269 Appendix B.1 to B.4: key, plaintext and ciphertext, through
+    /// both paths and in both directions.
     #[test]
     fn seed_kats() {
         let cases = [
             (
-                decode_hex_array::<16>("00000000000000000000000000000000"),
-                decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f"),
-                decode_hex_array::<16>("5ebac6e0054e166819aff1cc6d346cdb"),
+                "00000000000000000000000000000000",
+                "000102030405060708090a0b0c0d0e0f",
+                "5ebac6e0054e166819aff1cc6d346cdb",
             ),
             (
-                decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f"),
-                decode_hex_array::<16>("00000000000000000000000000000000"),
-                decode_hex_array::<16>("c11f22f20140505084483597e4370f43"),
+                "000102030405060708090a0b0c0d0e0f",
+                "00000000000000000000000000000000",
+                "c11f22f20140505084483597e4370f43",
             ),
             (
-                decode_hex_array::<16>("4706480851e61be85d74bfb3fd956185"),
-                decode_hex_array::<16>("83a2f8a288641fb9a4e9a5cc2f131c7d"),
-                decode_hex_array::<16>("ee54d13ebcae706d226bc3142cd40d4a"),
+                "4706480851e61be85d74bfb3fd956185",
+                "83a2f8a288641fb9a4e9a5cc2f131c7d",
+                "ee54d13ebcae706d226bc3142cd40d4a",
             ),
             (
-                decode_hex_array::<16>("28dbc3bc49ffd87dcfa509b11d422be7"),
-                decode_hex_array::<16>("b41e6be2eba84a148e2eed84593c5ec7"),
-                decode_hex_array::<16>("9b9b7bfcd1813cb95d0b3618f40f5122"),
+                "28dbc3bc49ffd87dcfa509b11d422be7",
+                "b41e6be2eba84a148e2eed84593c5ec7",
+                "9b9b7bfcd1813cb95d0b3618f40f5122",
             ),
         ];
-
         for (key, pt, ct) in cases {
-            let cipher = Seed::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
-        }
-    }
-
-    #[test]
-    fn seed_ct_kats() {
-        let cases = [
-            (
-                decode_hex_array::<16>("00000000000000000000000000000000"),
-                decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f"),
-                decode_hex_array::<16>("5ebac6e0054e166819aff1cc6d346cdb"),
-            ),
-            (
-                decode_hex_array::<16>("000102030405060708090a0b0c0d0e0f"),
-                decode_hex_array::<16>("00000000000000000000000000000000"),
-                decode_hex_array::<16>("c11f22f20140505084483597e4370f43"),
-            ),
-            (
-                decode_hex_array::<16>("4706480851e61be85d74bfb3fd956185"),
-                decode_hex_array::<16>("83a2f8a288641fb9a4e9a5cc2f131c7d"),
-                decode_hex_array::<16>("ee54d13ebcae706d226bc3142cd40d4a"),
-            ),
-            (
-                decode_hex_array::<16>("28dbc3bc49ffd87dcfa509b11d422be7"),
-                decode_hex_array::<16>("b41e6be2eba84a148e2eed84593c5ec7"),
-                decode_hex_array::<16>("9b9b7bfcd1813cb95d0b3618f40f5122"),
-            ),
-        ];
-
-        for (key, pt, ct) in cases {
-            let cipher = SeedCt::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
+            let key = decode_hex_array::<16>(key);
+            let pt = decode_hex_array::<16>(pt);
+            let ct = decode_hex_array::<16>(ct);
+            let fast = Seed::new(&key);
+            assert_eq!(fast.encrypt_block(&pt), ct);
+            assert_eq!(fast.decrypt_block(&ct), pt);
+            let slow = SeedCt::new(&key);
+            assert_eq!(slow.encrypt_block(&pt), ct, "Ct");
+            assert_eq!(slow.decrypt_block(&ct), pt, "Ct");
         }
     }
 

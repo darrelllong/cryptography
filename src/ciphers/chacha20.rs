@@ -447,6 +447,8 @@ mod tests {
     use super::*;
     use crate::test_utils::encode_hex;
 
+    /// RFC 8439 §2.3.2, the test vector for the block function: key 00..1f,
+    /// nonce 00 00 00 09 00 00 00 4a 00 00 00 00, block counter 1.
     #[test]
     fn chacha20_rfc8439_block1_vector() {
         let mut key = [0u8; 32];
@@ -467,6 +469,8 @@ mod tests {
         );
     }
 
+    /// draft-irtf-cfrg-xchacha-03 §2.2.1, the test vector for the HChaCha20
+    /// block function.
     #[test]
     fn hchacha20_draft_vector() {
         let mut key = [0u8; 32];
@@ -528,8 +532,6 @@ mod tests {
         assert_eq!(ct, msg);
     }
 
-    /// The block at counter `u32::MAX` is the last one RFC 8439's 32-bit
-    /// counter addresses, and it is produced normally.
     /// The keystream from `counter` onward, one `chacha20_block_into` block at
     /// a time: the oracle the bulk path is checked against.
     fn oracle(
@@ -626,6 +628,8 @@ mod tests {
         assert!(refused.is_err());
     }
 
+    /// The block at counter `u32::MAX` is the last one RFC 8439's 32-bit
+    /// counter addresses, and it is produced normally.
     #[test]
     fn last_counter_block_is_available() {
         let key = [0x42u8; 32];

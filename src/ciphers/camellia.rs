@@ -960,7 +960,7 @@ super::impl_block_cipher!(
 #[cfg(test)]
 mod tests {
     // Known answers: RFC 3713 Appendix A, the 128-, 192- and 256-bit key test
-    // data (`camellia*_kat` and `camellia*_ct_kat`). The random-vector test
+    // data (`camellia*_kat`, each through both paths). The random-vector test
     // checks the fast and constant-time paths against each other, and
     // `camellia_matches_openssl_ecb` is a cross-check of all three key sizes
     // against OpenSSL.
@@ -1014,44 +1014,43 @@ mod tests {
         }
     }
 
-    #[test]
-    fn camellia128_kat() {
-        let key = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("67673138549669730857065648eabe43");
-        let cipher = Camellia128::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
+    /// The plaintext of all three RFC 3713 Appendix A entries; it is also the
+    /// 128-bit key, which the 192- and 256-bit keys extend.
+    const APPENDIX_A_PLAINTEXT: &str = "0123456789abcdeffedcba9876543210";
+
+    /// One RFC 3713 Appendix A entry through the fast type and the `Ct` type
+    /// of its key size, in both directions.
+    fn appendix_a_kat<F: BlockCipher, S: BlockCipher>(fast: &F, slow: &S, ct: &str) {
+        fn one<C: BlockCipher>(name: &str, cipher: &C, ct: &str) {
+            let pt = decode_hex_array::<16>(APPENDIX_A_PLAINTEXT);
+            let mut block = pt;
+            cipher.encrypt(&mut block);
+            assert_eq!(block, decode_hex_array::<16>(ct), "{name} encrypt");
+            cipher.decrypt(&mut block);
+            assert_eq!(block, pt, "{name} decrypt");
+        }
+        one("fast", fast, ct);
+        one("Ct", slow, ct);
     }
 
     #[test]
-    fn camellia128_ct_kat() {
+    fn camellia128_kat() {
         let key = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("67673138549669730857065648eabe43");
-        let cipher = Camellia128Ct::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
+        appendix_a_kat(
+            &Camellia128::new(&key),
+            &Camellia128Ct::new(&key),
+            "67673138549669730857065648eabe43",
+        );
     }
 
     #[test]
     fn camellia192_kat() {
         let key = decode_hex_array::<24>("0123456789abcdeffedcba98765432100011223344556677");
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("b4993401b3e996f84ee5cee7d79b09b9");
-        let cipher = Camellia192::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
-    }
-
-    #[test]
-    fn camellia192_ct_kat() {
-        let key = decode_hex_array::<24>("0123456789abcdeffedcba98765432100011223344556677");
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("b4993401b3e996f84ee5cee7d79b09b9");
-        let cipher = Camellia192Ct::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
+        appendix_a_kat(
+            &Camellia192::new(&key),
+            &Camellia192Ct::new(&key),
+            "b4993401b3e996f84ee5cee7d79b09b9",
+        );
     }
 
     #[test]
@@ -1059,23 +1058,11 @@ mod tests {
         let key = decode_hex_array::<32>(
             "0123456789abcdeffedcba987654321000112233445566778899aabbccddeeff",
         );
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("9acc237dff16d76c20ef7c919e3a7509");
-        let cipher = Camellia256::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
-    }
-
-    #[test]
-    fn camellia256_ct_kat() {
-        let key = decode_hex_array::<32>(
-            "0123456789abcdeffedcba987654321000112233445566778899aabbccddeeff",
+        appendix_a_kat(
+            &Camellia256::new(&key),
+            &Camellia256Ct::new(&key),
+            "9acc237dff16d76c20ef7c919e3a7509",
         );
-        let pt = decode_hex_array::<16>("0123456789abcdeffedcba9876543210");
-        let ct = decode_hex_array::<16>("9acc237dff16d76c20ef7c919e3a7509");
-        let cipher = Camellia256Ct::new(&key);
-        assert_eq!(cipher.encrypt_block(&pt), ct);
-        assert_eq!(cipher.decrypt_block(&ct), pt);
     }
 
     /// OpenSSL `enc` as a black-box oracle for all three key sizes, on a key

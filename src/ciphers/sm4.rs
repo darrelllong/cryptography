@@ -361,54 +361,45 @@ mod tests {
     use super::*;
     use crate::test_utils::{decode_hex_array, Xorshift64Star};
 
+    /// The key of both examples, which is also their plaintext.
+    const EXAMPLE_KEY: &str = "0123456789abcdeffedcba9876543210";
+
     #[test]
     fn example_1_encrypt_decrypt() {
-        let key: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let pt: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
+        let key: [u8; 16] = decode_hex_array(EXAMPLE_KEY);
+        let pt: [u8; 16] = decode_hex_array(EXAMPLE_KEY);
         let ct: [u8; 16] = decode_hex_array("681edf34d206965e86b3e94f536e4246");
 
-        let sm4 = Sm4::new(&key);
-        assert_eq!(sm4.encrypt_block(&pt), ct, "encrypt");
-        assert_eq!(sm4.decrypt_block(&ct), pt, "decrypt");
+        let fast = Sm4::new(&key);
+        assert_eq!(fast.encrypt_block(&pt), ct, "encrypt");
+        assert_eq!(fast.decrypt_block(&ct), pt, "decrypt");
+        let slow = Sm4Ct::new(&key);
+        assert_eq!(slow.encrypt_block(&pt), ct, "Ct encrypt");
+        assert_eq!(slow.decrypt_block(&ct), pt, "Ct decrypt");
     }
 
-    #[test]
-    fn example_1_encrypt_decrypt_ct() {
-        let key: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let pt: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let ct: [u8; 16] = decode_hex_array("681edf34d206965e86b3e94f536e4246");
-
-        let sm4 = Sm4Ct::new(&key);
-        assert_eq!(sm4.encrypt_block(&pt), ct, "encrypt");
-        assert_eq!(sm4.decrypt_block(&ct), pt, "decrypt");
+    /// Example 2: the plaintext encrypted a million times under the key.
+    fn million_encryptions(encrypt_block: impl Fn(&[u8; 16]) -> [u8; 16]) {
+        let mut block: [u8; 16] = decode_hex_array(EXAMPLE_KEY);
+        for _ in 0..1_000_000 {
+            block = encrypt_block(&block);
+        }
+        assert_eq!(
+            block,
+            decode_hex_array::<16>("595298c7c6fd271f0402f804c33d3f66")
+        );
     }
 
     #[test]
     fn example_2_million_encryptions() {
-        let key: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let mut block: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let expected: [u8; 16] = decode_hex_array("595298c7c6fd271f0402f804c33d3f66");
-
-        let sm4 = Sm4::new(&key);
-        for _ in 0..1_000_000 {
-            block = sm4.encrypt_block(&block);
-        }
-
-        assert_eq!(block, expected);
+        let sm4 = Sm4::new(&decode_hex_array(EXAMPLE_KEY));
+        million_encryptions(|block| sm4.encrypt_block(block));
     }
 
     #[test]
     fn example_2_million_encryptions_ct() {
-        let key: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let mut block: [u8; 16] = decode_hex_array("0123456789abcdeffedcba9876543210");
-        let expected: [u8; 16] = decode_hex_array("595298c7c6fd271f0402f804c33d3f66");
-
-        let sm4 = Sm4Ct::new(&key);
-        for _ in 0..1_000_000 {
-            block = sm4.encrypt_block(&block);
-        }
-
-        assert_eq!(block, expected);
+        let sm4 = Sm4Ct::new(&decode_hex_array(EXAMPLE_KEY));
+        million_encryptions(|block| sm4.encrypt_block(block));
     }
 
     /// The `BlockCipher` entry points reject a wrong-length block.

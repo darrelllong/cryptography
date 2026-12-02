@@ -472,68 +472,44 @@ mod tests {
         }
     }
 
+    /// CHES 2007 Appendix I: the four PRESENT-80 test vectors, as key,
+    /// plaintext and ciphertext.
+    const APPENDIX_I: [(&str, &str, &str); 4] = [
+        (
+            "00000000000000000000",
+            "0000000000000000",
+            "5579c1387b228445",
+        ),
+        (
+            "ffffffffffffffffffff",
+            "0000000000000000",
+            "e72c46c0f5945049",
+        ),
+        (
+            "00000000000000000000",
+            "ffffffffffffffff",
+            "a112ffc72f68417b",
+        ),
+        (
+            "ffffffffffffffffffff",
+            "ffffffffffffffff",
+            "3333dcd3213210d2",
+        ),
+    ];
+
+    /// Both paths reproduce Appendix I, in both directions.
     #[test]
     fn present80_kats() {
-        // CHES 2007 Appendix I.
-        let cases = [
-            (
-                decode_hex_array::<10>("00000000000000000000"),
-                decode_hex_array::<8>("0000000000000000"),
-                decode_hex_array::<8>("5579c1387b228445"),
-            ),
-            (
-                decode_hex_array::<10>("ffffffffffffffffffff"),
-                decode_hex_array::<8>("0000000000000000"),
-                decode_hex_array::<8>("e72c46c0f5945049"),
-            ),
-            (
-                decode_hex_array::<10>("00000000000000000000"),
-                decode_hex_array::<8>("ffffffffffffffff"),
-                decode_hex_array::<8>("a112ffc72f68417b"),
-            ),
-            (
-                decode_hex_array::<10>("ffffffffffffffffffff"),
-                decode_hex_array::<8>("ffffffffffffffff"),
-                decode_hex_array::<8>("3333dcd3213210d2"),
-            ),
-        ];
-
-        for (key, pt, ct) in cases {
-            let cipher = Present80::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
-        }
-    }
-
-    #[test]
-    fn present80_ct_kats() {
-        let cases = [
-            (
-                decode_hex_array::<10>("00000000000000000000"),
-                decode_hex_array::<8>("0000000000000000"),
-                decode_hex_array::<8>("5579c1387b228445"),
-            ),
-            (
-                decode_hex_array::<10>("ffffffffffffffffffff"),
-                decode_hex_array::<8>("0000000000000000"),
-                decode_hex_array::<8>("e72c46c0f5945049"),
-            ),
-            (
-                decode_hex_array::<10>("00000000000000000000"),
-                decode_hex_array::<8>("ffffffffffffffff"),
-                decode_hex_array::<8>("a112ffc72f68417b"),
-            ),
-            (
-                decode_hex_array::<10>("ffffffffffffffffffff"),
-                decode_hex_array::<8>("ffffffffffffffff"),
-                decode_hex_array::<8>("3333dcd3213210d2"),
-            ),
-        ];
-
-        for (key, pt, ct) in cases {
-            let cipher = Present80Ct::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
+        for (key, pt, ct) in APPENDIX_I {
+            let key = decode_hex_array::<10>(key);
+            let pt = decode_hex_array::<8>(pt);
+            let ct = decode_hex_array::<8>(ct);
+            let fast = Present80::new(&key);
+            assert_eq!(fast.encrypt_block(&pt), ct);
+            assert_eq!(fast.decrypt_block(&ct), pt);
+            let slow = Present80Ct::new(&key);
+            assert_eq!(slow.encrypt_block(&pt), ct, "Ct");
+            assert_eq!(slow.decrypt_block(&ct), pt, "Ct");
         }
     }
 
@@ -542,7 +518,7 @@ mod tests {
     /// (Appendix I) and gives the 128-bit key schedule in Appendix II without
     /// vectors. These four values are pinned by two implementations that share
     /// no code: the production path and the bit-level transcription of the
-    /// paper in [`bitwise`], which `present128_matches_bitwise_transcription`
+    /// paper in [`bitwise`], which `present_matches_bitwise_transcription`
     /// also compares on random keys.
     fn present128_reference_cases() -> [([u8; 16], [u8; 8], [u8; 8]); 4] {
         [
@@ -572,19 +548,13 @@ mod tests {
     #[test]
     fn present128_kats() {
         for (key, pt, ct) in present128_reference_cases() {
-            let cipher = Present128::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
+            let fast = Present128::new(&key);
+            assert_eq!(fast.encrypt_block(&pt), ct);
+            assert_eq!(fast.decrypt_block(&ct), pt);
+            let slow = Present128Ct::new(&key);
+            assert_eq!(slow.encrypt_block(&pt), ct, "Ct");
+            assert_eq!(slow.decrypt_block(&ct), pt, "Ct");
             assert_eq!(bitwise::encrypt(&pt, &bitwise::round_keys_128(&key)), ct);
-        }
-    }
-
-    #[test]
-    fn present128_ct_kats() {
-        for (key, pt, ct) in present128_reference_cases() {
-            let cipher = Present128Ct::new(&key);
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
         }
     }
 
@@ -714,29 +684,7 @@ mod tests {
     /// PRESENT-80 known answers, which qualifies it as an oracle.
     #[test]
     fn bitwise_transcription_matches_appendix_i() {
-        let cases = [
-            (
-                "00000000000000000000",
-                "0000000000000000",
-                "5579c1387b228445",
-            ),
-            (
-                "ffffffffffffffffffff",
-                "0000000000000000",
-                "e72c46c0f5945049",
-            ),
-            (
-                "00000000000000000000",
-                "ffffffffffffffff",
-                "a112ffc72f68417b",
-            ),
-            (
-                "ffffffffffffffffffff",
-                "ffffffffffffffff",
-                "3333dcd3213210d2",
-            ),
-        ];
-        for (key, pt, ct) in cases {
+        for (key, pt, ct) in APPENDIX_I {
             let rks = bitwise::round_keys_80(&decode_hex_array::<10>(key));
             assert_eq!(
                 bitwise::encrypt(&decode_hex_array::<8>(pt), &rks),

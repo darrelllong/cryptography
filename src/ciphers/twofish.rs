@@ -841,7 +841,7 @@ mod tests {
     #[test]
     fn fast_roundtrip_and_ct_equivalence_random() {
         // Several thousand pseudorandom blocks under fresh pseudorandom keys:
-        // the FAST path must round-trip every block, and its ciphertext must
+        // the fast path must round-trip every block, and its ciphertext must
         // match the constant-time path bit-for-bit (proving the precomputed
         // keyed tables equal the direct h() evaluation).
         let mut rng = Xorshift64Star::new(0x1234_5678_9ABC_DEF1);

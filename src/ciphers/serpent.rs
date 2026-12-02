@@ -543,13 +543,9 @@ mod tests {
         let mut rng = Xorshift64Star::new(0x9e37_79b9_7f4a_7c15);
         for _ in 0..4000 {
             let mut key = [0u8; 32];
-            for b in key.iter_mut() {
-                *b = rng.next_u64() as u8;
-            }
             let mut pt = [0u8; 16];
-            for b in pt.iter_mut() {
-                *b = rng.next_u64() as u8;
-            }
+            rng.fill(&mut key);
+            rng.fill(&mut pt);
             let k16: [u8; 16] = key[..16].try_into().unwrap();
             let k24: [u8; 24] = key[..24].try_into().unwrap();
 

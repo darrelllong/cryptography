@@ -1124,47 +1124,6 @@ mod tests {
         );
     }
 
-    /// Run a DES ECB test using the single-key DES path.
-    fn des_kat(key_hex: &str, pt_hex: &str, ct_hex: &str) {
-        let key = decode_hex_array::<8>(key_hex);
-        let pt = decode_hex_array::<8>(pt_hex);
-        let ct = decode_hex_array::<8>(ct_hex);
-        let cipher = Des::new_unchecked(&key);
-        assert_eq!(
-            cipher.encrypt_block(&pt),
-            ct,
-            "encrypt mismatch: key={key_hex} pt={pt_hex}"
-        );
-        assert_eq!(
-            cipher.decrypt_block(&ct),
-            pt,
-            "decrypt mismatch: key={key_hex} ct={ct_hex}"
-        );
-    }
-
-    fn des_ct_kat(key_hex: &str, pt_hex: &str, ct_hex: &str) {
-        let key = decode_hex_array::<8>(key_hex);
-        let pt = decode_hex_array::<8>(pt_hex);
-        let ct = decode_hex_array::<8>(ct_hex);
-        let fast = Des::new_unchecked(&key);
-        let slow = DesCt::new_unchecked(&key);
-        assert_eq!(
-            slow.encrypt_block(&pt),
-            ct,
-            "encrypt mismatch: key={key_hex} pt={pt_hex}"
-        );
-        assert_eq!(
-            slow.decrypt_block(&ct),
-            pt,
-            "decrypt mismatch: key={key_hex} ct={ct_hex}"
-        );
-        assert_eq!(
-            slow.encrypt_block(&pt),
-            fast.encrypt_block(&pt),
-            "DesCt must match Des for key={key_hex} pt={pt_hex}"
-        );
-    }
-
     // ── TECBvartext.rsp — Variable Plaintext KAT ─────────────────────────────
     // Key 0101010101010101 (every key bit 0, odd parity): this is the weak
     // key whose sixteen subkeys are all zero. Each plaintext has exactly one
@@ -1409,9 +1368,9 @@ mod tests {
         }
     }
 
-    // ── Des struct — direct single-key DES ───────────────────────────────────
-    // These reuse a subset of the NIST CAVP subtab vectors through the `Des`
-    // public API (not the TDES path) to exercise the struct directly.
+    // ── Des and DesCt — direct single-key DES ────────────────────────────────
+    // A subset of the NIST CAVP subtab vectors through the `Des` and `DesCt`
+    // types themselves, not the TDES path.
 
     #[test]
     fn des_direct_subtab() {
@@ -1420,20 +1379,16 @@ mod tests {
             ("0131d9619dc1376e", "5cd54ca83def57da", "7a389d10354bd271"),
             ("07a1133e4a0b2686", "0248d43806f67172", "868ebb51cab4599a"),
         ];
-        for (k, pt, ct) in cases {
-            des_kat(k, pt, ct);
-        }
-    }
-
-    #[test]
-    fn des_ct_direct_subtab() {
-        let cases: &[(&str, &str, &str)] = &[
-            ("7ca110454a1a6e57", "01a1d6d039776742", "690f5b0d9a26939b"),
-            ("0131d9619dc1376e", "5cd54ca83def57da", "7a389d10354bd271"),
-            ("07a1133e4a0b2686", "0248d43806f67172", "868ebb51cab4599a"),
-        ];
-        for (k, pt, ct) in cases {
-            des_ct_kat(k, pt, ct);
+        for (key_hex, pt_hex, ct_hex) in cases {
+            let key = decode_hex_array::<8>(key_hex);
+            let pt = decode_hex_array::<8>(pt_hex);
+            let ct = decode_hex_array::<8>(ct_hex);
+            let fast = Des::new_unchecked(&key);
+            let slow = DesCt::new_unchecked(&key);
+            assert_eq!(fast.encrypt_block(&pt), ct, "Des encrypt: key={key_hex}");
+            assert_eq!(fast.decrypt_block(&ct), pt, "Des decrypt: key={key_hex}");
+            assert_eq!(slow.encrypt_block(&pt), ct, "DesCt encrypt: key={key_hex}");
+            assert_eq!(slow.decrypt_block(&ct), pt, "DesCt decrypt: key={key_hex}");
         }
     }
 
@@ -1443,14 +1398,16 @@ mod tests {
     /// NIST SP 800-67 Rev. 2, Appendix B: the worked TECB example with
     /// K1 = 0123456789ABCDEF, K2 = 23456789ABCDEF01, K3 = 456789ABCDEF0123 on
     /// the plaintext "The qufck brown fox jump" (sic). Pins the K1/K2/K3
-    /// ordering, which a round trip alone cannot distinguish from a swap.
+    /// ordering, which a round trip alone cannot distinguish from a swap, on
+    /// the table-driven core and on the constant-time one.
     #[test]
     fn tdes_3key_sp800_67_appendix_b_kat() {
         let key: [u8; 24] = [
             0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD,
             0xEF, 0x01, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23,
         ];
-        let cipher = TripleDes::new_3key(&key).expect("SP 800-67 keys are not weak");
+        let fast = TripleDes::new_3key(&key).expect("SP 800-67 keys are not weak");
+        let slow = TripleDesCt::new_3key(&key).expect("SP 800-67 keys are not weak");
         let vectors: [([u8; 8], [u8; 8]); 3] = [
             (
                 *b"The qufc",
@@ -1466,8 +1423,10 @@ mod tests {
             ),
         ];
         for (pt, ct) in vectors {
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
+            assert_eq!(fast.encrypt_block(&pt), ct);
+            assert_eq!(fast.decrypt_block(&ct), pt);
+            assert_eq!(slow.encrypt_block(&pt), ct, "Ct");
+            assert_eq!(slow.decrypt_block(&ct), pt, "Ct");
         }
     }
 
@@ -1745,35 +1704,6 @@ mod tests {
     }
 
     // ── TripleDesCt — constant-time core through the same TDEA composition ──
-
-    /// The SP 800-67 Appendix B vectors must also hold on the constant-time
-    /// core, pinning the K1/K2/K3 ordering there too.
-    #[test]
-    fn tdes_ct_3key_sp800_67_appendix_b_kat() {
-        let key: [u8; 24] = [
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD,
-            0xEF, 0x01, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23,
-        ];
-        let cipher = TripleDesCt::new_3key(&key).expect("SP 800-67 keys are not weak");
-        let vectors: [([u8; 8], [u8; 8]); 3] = [
-            (
-                *b"The qufc",
-                [0xA8, 0x26, 0xFD, 0x8C, 0xE5, 0x3B, 0x85, 0x5F],
-            ),
-            (
-                *b"k brown ",
-                [0xCC, 0xE2, 0x1C, 0x81, 0x12, 0x25, 0x6F, 0xE6],
-            ),
-            (
-                *b"fox jump",
-                [0x68, 0xD5, 0xC0, 0x5D, 0xD9, 0xB6, 0xB9, 0x00],
-            ),
-        ];
-        for (pt, ct) in vectors {
-            assert_eq!(cipher.encrypt_block(&pt), ct);
-            assert_eq!(cipher.decrypt_block(&ct), pt);
-        }
-    }
 
     #[test]
     fn tdes_and_tdes_ct_match_random_vectors_3key() {
