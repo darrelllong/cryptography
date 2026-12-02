@@ -4,7 +4,7 @@
 //! schemes do not have an equally universal interchange format for the exact
 //! primitive forms exposed here, so they use two deliberately simple
 //! crate-defined formats:
-//! - a binary DER `SEQUENCE` of positive `INTEGER`s
+//! - a binary DER `SEQUENCE` of non-negative `INTEGER`s
 //! - a flat XML document whose root tag is the Rust type name and whose child
 //!   elements are fixed-schema big integers rendered as uppercase hexadecimal
 //!   with no `0x` prefix
@@ -43,23 +43,23 @@
 //!
 //! ## DER, BER and the textual encoding
 //!
-//! Every decoder named for DER — the integer-sequence blobs here, the `pkix`
-//! containers (`SubjectPublicKeyInfo`, `OneAsymmetricKey`) and the key
-//! structures inside them — goes through the one [`DerReader`] below, which
-//! enforces the Distinguished Encoding Rules of X.690 §10: definite lengths
-//! only, each length in the fewest octets (no long form below 128, no leading
-//! zero length octets), strings in the primitive form, and each `INTEGER` in
-//! the fewest octets (X.690 §8.3.2: no redundant leading `0x00`), non-negative
-//! and non-empty. A component typed `ANY`, such as algorithm parameters or an
-//! attribute value, is read with [`DerReader::read_element`], which checks it
-//! and everything nested in it against the DER rules a reader can apply
-//! without the schema. A byte string is accepted only if re-encoding what it
-//! decodes to reproduces it exactly, so a key has one encoding and a signature
-//! has one encoding.
+//! Every decoder named for DER goes through the one [`DerReader`] below: the
+//! integer-sequence blobs here, the `pkix` containers
+//! (`SubjectPublicKeyInfo`, `OneAsymmetricKey`) and the key structures inside
+//! them. It enforces the Distinguished Encoding Rules of X.690 §10: definite
+//! lengths only, each length in the fewest octets (no long form below 128, no
+//! leading zero length octets), strings in the primitive form, and each
+//! `INTEGER` in the fewest octets (X.690 §8.3.2: no redundant leading
+//! `0x00`), non-negative and non-empty. A component typed `ANY`, such as
+//! algorithm parameters or an attribute value, is read with
+//! [`DerReader::read_element`], which checks it and everything nested in it
+//! against the DER rules a reader can apply without the schema. A byte string
+//! is accepted only if re-encoding what it decodes to reproduces it exactly,
+//! so a key has one encoding and a signature has one encoding.
 //!
-//! Where a specification requires a receiver to accept BER — RFC 5958 §2 for
+//! Where a specification requires a receiver to accept BER (RFC 5958 §2 for
 //! a `OneAsymmetricKey`, RFC 7468 §10 and §13 for the contents of `PRIVATE KEY`
-//! and `PUBLIC KEY` text — the input is first read by [`BerReader`], which
+//! and `PUBLIC KEY` text), the input is first read by [`BerReader`], which
 //! checks the rules X.690 clause 8 sets and brings the value to its DER
 //! encoding (clauses 10 and 11). The strict DER decoder then reads that
 //! encoding, so BER support is one conversion in front of the DER decoders and
@@ -146,14 +146,20 @@ pub(crate) fn der_octet_string(content: &[u8]) -> Vec<u8> {
     der_tlv(tag::OCTET_STRING, content)
 }
 
+/// A bit string under the identifier octet `tag`, its payload ending on a
+/// byte boundary. X.690 §8.6.2: the first contents octet counts the unused
+/// bits in the final octet, and every payload this crate wraps is a whole
+/// number of bytes.
+fn bit_string_tlv(tag: u8, payload: &[u8]) -> Vec<u8> {
+    let mut contents = Vec::with_capacity(1 + payload.len());
+    contents.push(0);
+    contents.extend_from_slice(payload);
+    der_tlv(tag, &contents)
+}
+
 /// DER `BIT STRING` whose payload ends on a byte boundary (zero unused bits).
 pub(crate) fn der_bit_string(content: &[u8]) -> Vec<u8> {
-    let mut body = Vec::with_capacity(1 + content.len());
-    // X.690 §8.6.2: the first content octet counts the unused bits in the
-    // final octet. Every payload this crate wraps is a whole number of bytes.
-    body.push(0);
-    body.extend_from_slice(content);
-    der_tlv(tag::BIT_STRING, &body)
+    bit_string_tlv(tag::BIT_STRING, content)
 }
 
 /// DER `OBJECT IDENTIFIER` over pre-encoded sub-identifier content.
@@ -187,10 +193,7 @@ pub(crate) fn der_implicit_primitive(number: u8, content: &[u8]) -> Vec<u8> {
 /// `[number] IMPLICIT BIT STRING` over a payload that ends on a byte boundary
 /// (zero unused bits, X.690 §8.6.2).
 pub(crate) fn der_implicit_bit_string(number: u8, payload: &[u8]) -> Vec<u8> {
-    let mut contents = Vec::with_capacity(1 + payload.len());
-    contents.push(0);
-    contents.extend_from_slice(payload);
-    der_implicit_primitive(number, &contents)
+    bit_string_tlv(context_tag(number, false), payload)
 }
 
 /// `[number] EXPLICIT` tagging (X.690 §8.14.3): a constructed
@@ -850,7 +853,7 @@ impl BitString {
 }
 
 /// Universal class tag numbers (X.680 Table 1) the BER reader tells apart.
-mod universal {
+pub(crate) mod universal {
     pub const BOOLEAN: u32 = 1;
     pub const INTEGER: u32 = 2;
     pub const BIT_STRING: u32 = 3;
@@ -1639,9 +1642,9 @@ fn base64_decode_canonical(symbols: &[u8]) -> Option<WipedBytes> {
 /// The type must provide two inherent methods that own the scheme-specific
 /// logic exactly once:
 ///
-/// - `fn serial_fields(&self) -> Vec<BigUint>` — the schema fields in order
+/// - `fn serial_fields(&self) -> Vec<BigUint>`: the schema fields in order
 ///   (owned values, so synthesized fields like cofactors are fine);
-/// - `fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self>` — validate
+/// - `fn from_serial_fields(fields: Vec<BigUint>) -> Option<Self>`: validate
 ///   the fields and rebuild the type (including any derived state). It is
 ///   always called with exactly the schema's field count.
 ///
@@ -1677,7 +1680,8 @@ pub(crate) use impl_xml_serialization;
 macro_rules! impl_blob_pem_serialization {
     ($ty:ident, $label:expr, [$($field:literal),+ $(,)?]) => {
         impl $ty {
-            /// Encode as the crate's bare DER `SEQUENCE` of positive `INTEGER`s.
+            /// Encode as the crate's bare DER `SEQUENCE` of non-negative
+            /// `INTEGER`s.
             #[must_use]
             pub fn to_key_blob(&self) -> ::std::vec::Vec<u8> {
                 let values = self.serial_fields();
@@ -1787,11 +1791,7 @@ pub(crate) fn xml_unwrap(root: &str, field_names: &[&str], xml: &str) -> Option<
     scanner.skip_whitespace();
     scanner.expect_end_tag(root)?;
     scanner.skip_whitespace();
-    if scanner.at_end() {
-        Some(out)
-    } else {
-        None
-    }
+    scanner.at_end().then_some(out)
 }
 
 /// Strict cursor over the crate's flat XML key documents.
@@ -1863,7 +1863,7 @@ fn hex_decode_biguint(input: &str) -> Option<BigUint> {
         return None;
     }
     // Accept the one-digit zero shorthand for hand-written XML, even though
-    // `hex_encode_upper` emits the canonical `00` form.
+    // `xml_wrap` emits the canonical `00` form.
     if input == "0" {
         return Some(BigUint::zero());
     }
@@ -1871,14 +1871,11 @@ fn hex_decode_biguint(input: &str) -> Option<BigUint> {
         return None;
     }
 
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        let hi = decode_hex_char(bytes[idx])?;
-        let lo = decode_hex_char(bytes[idx + 1])?;
+    let mut out = Vec::with_capacity(input.len() / 2);
+    for pair in input.as_bytes().chunks_exact(2) {
+        let hi = decode_hex_char(pair[0])?;
+        let lo = decode_hex_char(pair[1])?;
         out.push((hi << 4) | lo);
-        idx += 2;
     }
     let value = BigUint::from_be_bytes(&out);
     zeroize_slice(out.as_mut_slice());

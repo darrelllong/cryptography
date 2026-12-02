@@ -14,8 +14,8 @@
 //! ```
 //!
 //! It is the contents of a `OneAsymmetricKey`'s `privateKey` OCTET STRING.
-//! Both RFCs direct a parser to tell the alternatives apart by their tag —
-//! `[0]` primitive (0x80), OCTET STRING (0x04), SEQUENCE (0x30) — and not by
+//! Both RFCs direct a parser to tell the alternatives apart by their tag
+//! (`[0]` primitive, 0x80; OCTET STRING, 0x04; SEQUENCE, 0x30) and not by
 //! length, which [`PrivateKeyChoice::from_der`] does. Whether the alternatives
 //! agree (the seed consistency check of RFC 9935 §8 and RFC 9881 §8.2) is the
 //! algorithm module's to check, since only it can run key generation.
@@ -26,9 +26,12 @@ use crate::public_key::io::{
 use crate::public_key::pkix::{AlgorithmIdentifier, ObjectIdentifier, OneAsymmetricKey};
 use crate::zeroize_slice;
 
+/// The tag number of `seed [0]`.
+const SEED_TAG_NUMBER: u8 = 0;
+
 /// The identifier octet of `seed`: context-specific `[0]`, primitive, since
 /// the implicit tag replaces the OCTET STRING's own (X.690 §8.1.2, §8.14.4).
-const SEED_TAG: u8 = context_tag(0, false);
+const SEED_TAG: u8 = context_tag(SEED_TAG_NUMBER, false);
 
 /// The identifier octet of `expandedKey`: the universal OCTET STRING tag,
 /// primitive (X.690 §8.1.2).
@@ -68,7 +71,7 @@ impl<'a> PrivateKeyChoice<'a> {
     ) -> Option<Self> {
         let mut reader = DerReader::new(der);
         let choice = match reader.peek_tag()? {
-            SEED_TAG => Self::Seed(reader.read_implicit_primitive(0)?),
+            SEED_TAG => Self::Seed(reader.read_implicit_primitive(SEED_TAG_NUMBER)?),
             EXPANDED_KEY_TAG => Self::ExpandedKey(reader.read_octet_string()?),
             BOTH_TAG => {
                 let mut fields = DerReader::new(reader.read_sequence()?);
@@ -94,7 +97,7 @@ impl<'a> PrivateKeyChoice<'a> {
     /// The DER encoding. It holds the private key, so the caller wipes it.
     pub(crate) fn to_der(self) -> Vec<u8> {
         match self {
-            Self::Seed(seed) => der_implicit_primitive(0, seed),
+            Self::Seed(seed) => der_implicit_primitive(SEED_TAG_NUMBER, seed),
             Self::ExpandedKey(expanded_key) => der_octet_string(expanded_key),
             // Sized exactly, each part wiped once copied.
             Self::Both { seed, expanded_key } => {

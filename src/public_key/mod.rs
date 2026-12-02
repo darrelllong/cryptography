@@ -1,7 +1,7 @@
 //! Public-key building blocks.
 //!
-//! The multiprecision arithmetic under these schemes — limb-based big
-//! integers, the Montgomery toolkit, and the deterministic number theory —
+//! The multiprecision arithmetic under these schemes (limb-based big
+//! integers, the Montgomery toolkit, and the deterministic number theory)
 //! lives in the sibling [`rump`] crate (re-exported through [`crate::vt`]);
 //! this module keeps the cryptographic policy layered on top of it. The goal
 //! is fidelity to the published arithmetic in pure idiomatic Rust, not a
@@ -36,8 +36,8 @@
 //!   `SubjectPublicKeyInfo`, RFC 5958 `OneAsymmetricKey` (PKCS #8), and the
 //!   RFC 7468 textual encoding
 //! - internal `io` helpers for the crate-defined non-RSA key formats: a DER
-//!   `SEQUENCE` of positive `INTEGER`s, custom PEM armor, and the shared flat
-//!   XML form
+//!   `SEQUENCE` of non-negative `INTEGER`s, custom PEM armor, and the shared
+//!   flat XML form
 //!
 //! Public-key naming is normalized crate-wide:
 //! - prefer `*_with_nonce` for deterministic/external-randomness entry points
@@ -53,14 +53,14 @@
 //!
 //! ## Parse-time validation policy
 //!
-//! Every parser — `from_key_blob`, `from_pem`, `from_xml`, and the standard
-//! containers (SPKI, PKCS #8, SEC 1, PKCS #1) — validates before it returns a
-//! key, and the amount of work depends only on whether the material is private
-//! or public:
-//!
 //! Every finite-field group modulus and subgroup order is size-checked
 //! (`q ≥ 2^15`, `p ≤ 16 384` bits, `q ≤ 512` bits) before any primality test
 //! runs, so a blob cannot buy arbitrary work.
+//!
+//! Every parser (`from_key_blob`, `from_pem`, `from_xml`, and the standard
+//! containers SPKI, PKCS #8, SEC 1 and PKCS #1) validates before it returns a
+//! key, and the amount of work depends only on whether the material is private
+//! or public:
 //!
 //! - **Private keys are validated completely.** Every prime the blob carries
 //!   passes the hash-hardened Miller-Rabin test
@@ -86,8 +86,9 @@
 //!   the domain-parameter seed is present: a composite modulus that fools fixed
 //!   bases splits `Z_p^*` by the Chinese remainder theorem into components
 //!   modulo its smaller prime factors, where the discrete logarithm of *our*
-//!   freshly generated secret is far cheaper. `DhPublicKey::params` and `DsaPublicKey::params` therefore re-validate
-//!   under that rule before handing out parameters.
+//!   freshly generated secret is far cheaper. `DhPublicKey::params` and
+//!   `DsaPublicKey::params` therefore re-validate under that rule before
+//!   handing out parameters.
 //!
 //! Every check has a negative test in its module: a tampered blob that must
 //! fail to parse.

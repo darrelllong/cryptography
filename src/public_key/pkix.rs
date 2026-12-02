@@ -12,8 +12,8 @@
 //!   constant can be checked against its RFC by eye.
 //! - [`pem_encode`] and [`pem_decode`], the RFC 7468 textual encoding.
 //!
-//! The algorithm-specific contents — the parameters, the `subjectPublicKey`
-//! bits, the `privateKey` octets — are the family modules' to build and to
+//! The algorithm-specific contents (the parameters, the `subjectPublicKey`
+//! bits, the `privateKey` octets) are the family modules' to build and to
 //! check; this layer frames them in strict DER and nothing more. Decoders are
 //! borrowed views that copy no key material, so whoever owns a secret-bearing
 //! buffer wipes it. Encoders that handle a private key wipe their intermediate
@@ -43,7 +43,7 @@ use crate::public_key::curve_pkix::{ID_ED25519, ID_X25519, ID_X448};
 use crate::public_key::io::{
     ber_to_der, class, context_tag, der_bit_string, der_implicit_bit_string, der_integer_u8,
     der_octet_string, der_oid, der_sequence, der_sequence_of, pem_contents, pem_wrap, set_of_order,
-    tag, wiped_tlv, BerReader, BitString, DerReader, WipedBytes,
+    tag, universal, wiped_tlv, BerReader, BitString, DerReader, WipedBytes,
 };
 use crate::zeroize_slice;
 
@@ -95,11 +95,14 @@ impl ObjectIdentifier {
         oid
     }
 
+    /// The most seven-bit groups a `u64` component takes: `⌈64 / 7⌉`.
+    const MAX_GROUPS: usize = 10;
+
     /// Append one subidentifier (§8.19.2): base 128, most significant group
     /// first, bit 8 set on every octet but the last, in the fewest octets.
     const fn push_subidentifier(&mut self, value: u64) {
         let mut groups = 1;
-        while groups < 10 && value >> (7 * groups) != 0 {
+        while groups < Self::MAX_GROUPS && value >> (7 * groups) != 0 {
             groups += 1;
         }
         assert!(
@@ -312,6 +315,12 @@ pub(crate) struct OneAsymmetricKey<'a> {
     public_key: Option<&'a [u8]>,
 }
 
+/// The tag number of `attributes [0]` in `OneAsymmetricKey`.
+const ATTRIBUTES_TAG: u8 = 0;
+
+/// The tag number of `publicKey [1]` in `OneAsymmetricKey`.
+const PUBLIC_KEY_TAG: u8 = 1;
+
 impl<'a> OneAsymmetricKey<'a> {
     /// A private key under `algorithm`, with `private_key` the contents of the
     /// `privateKey` OCTET STRING and `public_key` the octets of the optional
@@ -339,7 +348,7 @@ impl<'a> OneAsymmetricKey<'a> {
             der_octet_string(self.private_key),
         ];
         if let Some(octets) = self.public_key {
-            parts.push(der_implicit_bit_string(1, octets));
+            parts.push(der_implicit_bit_string(PUBLIC_KEY_TAG, octets));
         }
         der_sequence_of(parts)
     }
@@ -362,13 +371,13 @@ impl<'a> OneAsymmetricKey<'a> {
         let version = fields.read_integer_small()?;
         let algorithm = AlgorithmIdentifier::read(&mut fields)?;
         let private_key = fields.read_octet_string()?;
-        if fields.peek_tag() == Some(context_tag(0, true))
-            && !attributes_are_der(fields.read_implicit_constructed(0)?)
+        if fields.peek_tag() == Some(context_tag(ATTRIBUTES_TAG, true))
+            && !attributes_are_der(fields.read_implicit_constructed(ATTRIBUTES_TAG)?)
         {
             return None;
         }
-        let public_key = if fields.peek_tag() == Some(context_tag(1, false)) {
-            Some(fields.read_implicit_bit_string(1)?)
+        let public_key = if fields.peek_tag() == Some(context_tag(PUBLIC_KEY_TAG, false)) {
+            Some(fields.read_implicit_bit_string(PUBLIC_KEY_TAG)?)
         } else {
             None
         };
@@ -596,14 +605,16 @@ pub(crate) fn one_asymmetric_key_to_der(ber: &[u8]) -> Option<WipedBytes> {
         let (algorithm, algorithm_der) = algorithm_identifier_to_der(fields)?;
         let (private_rule, public_rule) = key_contents(algorithm);
         let private_key = contents_to_der(private_rule, fields.read_octet_string()?)?;
-        let attributes = if fields.next_is(class::CONTEXT_SPECIFIC, 0) {
-            Some(fields.read_set_of(class::CONTEXT_SPECIFIC, 0)?)
+        let attributes_tag = u32::from(ATTRIBUTES_TAG);
+        let attributes = if fields.next_is(class::CONTEXT_SPECIFIC, attributes_tag) {
+            Some(fields.read_set_of(class::CONTEXT_SPECIFIC, attributes_tag)?)
         } else {
             None
         };
-        let public_key = if fields.next_is(class::CONTEXT_SPECIFIC, 1) {
-            let bits = fields.read_bit_string(class::CONTEXT_SPECIFIC, 1)?;
-            Some(bits_to_der(public_rule, bits)?.to_der(context_tag(1, false)))
+        let public_key_tag = u32::from(PUBLIC_KEY_TAG);
+        let public_key = if fields.next_is(class::CONTEXT_SPECIFIC, public_key_tag) {
+            let bits = fields.read_bit_string(class::CONTEXT_SPECIFIC, public_key_tag)?;
+            Some(bits_to_der(public_rule, bits)?.to_der(context_tag(PUBLIC_KEY_TAG, false)))
         } else {
             None
         };
@@ -631,7 +642,7 @@ pub(crate) fn subject_public_key_info_to_der(ber: &[u8]) -> Option<WipedBytes> {
     let der = reader.read_sequence(|fields| {
         let (algorithm, algorithm_der) = algorithm_identifier_to_der(fields)?;
         let (_, public_rule) = key_contents(algorithm);
-        let bits = fields.read_bit_string(class::UNIVERSAL, 3)?;
+        let bits = fields.read_bit_string(class::UNIVERSAL, universal::BIT_STRING)?;
         let subject_public_key = bits_to_der(public_rule, bits)?.to_der(tag::BIT_STRING);
         Some(wiped_tlv(
             tag::SEQUENCE,
@@ -646,7 +657,7 @@ mod tests {
     use super::{
         one_asymmetric_key_to_der, pem_decode, pem_encode, pkcs8_ber,
         subject_public_key_info_to_der, AlgorithmIdentifier, ObjectIdentifier, OneAsymmetricKey,
-        SubjectPublicKeyInfo, DH_PUBLIC_NUMBER, NULL_PARAMETERS, PRIVATE_KEY_LABEL,
+        SubjectPublicKeyInfo, DH_PUBLIC_NUMBER, ID_ED25519, NULL_PARAMETERS, PRIVATE_KEY_LABEL,
         PUBLIC_KEY_LABEL, RSA_ENCRYPTION,
     };
     use crate::public_key::io::ber_forms::{reencode, STYLES};
@@ -654,10 +665,6 @@ mod tests {
         der_integer_u8, der_octet_string, der_sequence, pem_contents, DerReader,
     };
     use crate::test_utils::openssl3_pkcs8_der;
-
-    /// RFC 8410 §9: `id-Ed25519 OBJECT IDENTIFIER ::= { 1 3 101 112 }`, used
-    /// here only as the algorithm of the RFC's container examples.
-    const ID_ED25519: ObjectIdentifier = ObjectIdentifier::from_arcs(&[1, 3, 101, 112]);
 
     /// RFC 8410 §10.3, first example: a version 1 key.
     const RFC8410_V1_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
