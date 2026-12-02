@@ -1405,7 +1405,7 @@ impl Uov {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{decode_hex, decode_hex_array, vector_fields};
+    use crate::test_utils::{decode_hex, decode_hex_array, vector_fields, Xorshift64Star};
     use crate::{CtrDrbgAes256, Sha256};
 
     const VARIANTS: [UovVariant; 3] = [UovVariant::Classic, UovVariant::Pkc, UovVariant::PkcSkc];
@@ -1539,14 +1539,15 @@ mod tests {
         check_lanes::<Gf256>();
     }
 
+    /// Seeds the systems `check_solve` draws. A random L over F_16 is
+    /// singular with probability about 1/15; 3 is the least seed for which
+    /// the fifteen L after the first are invertible over both fields.
+    const SOLVE_SEED: u64 = 3;
+
     fn check_solve<F: Field>(m: usize) {
         let width = ((m + 1) * F::BITS).div_ceil(WORD_BITS);
-        let mut drbg = CtrDrbgAes256::new(&[0x55; 48]);
-        let mut random = || {
-            let mut byte = [0];
-            drbg.fill_bytes(&mut byte);
-            byte[0] & F::ELEMENT
-        };
+        let mut rng = Xorshift64Star::new(SOLVE_SEED);
+        let mut random = || rng.below(1 << F::BITS) as u8;
         let dot = |row: &[u8], y: &[u8]| {
             row.iter()
                 .zip(y)
@@ -1590,8 +1591,6 @@ mod tests {
 
     #[test]
     fn gaussian_elimination_solves_or_refuses() {
-        // A random L over F_16 is singular with probability about 1/15, so
-        // this seed was checked to give 15 invertible ones.
         check_solve::<Gf16>(UOV_IS.m);
         check_solve::<Gf256>(UOV_IP.m);
     }

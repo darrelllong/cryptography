@@ -2058,16 +2058,24 @@ mod tests {
         );
     }
 
-    // ---- Reference-implementation known answers (all parameter sets) ----
-    //
-    // tests/vectors/ml_kem_ref_kat.txt is produced by running the
-    // pq-crystals/kyber reference as an oracle (scripts/gen_pq_ref_vectors.sh).
-
-    const REF_KAT_SETS: [(MlKemParameterSet, &str); 3] = [
+    /// Each parameter set with the prefix of its keys in the two
+    /// known-answer files below.
+    const KAT_SETS: [(MlKemParameterSet, &str); 3] = [
         (MlKemParameterSet::MlKem512, "MLKEM512"),
         (MlKemParameterSet::MlKem768, "MLKEM768"),
         (MlKemParameterSet::MlKem1024, "MLKEM1024"),
     ];
+
+    /// The bytes of the field `{prefix}_{name}` of a known-answer file.
+    fn kat(vectors: &HashMap<&str, &str>, prefix: &str, name: &str) -> Vec<u8> {
+        let key = format!("{prefix}_{name}");
+        decode_hex(vectors[key.as_str()])
+    }
+
+    // ---- Reference-implementation known answers (all parameter sets) ----
+    //
+    // tests/vectors/ml_kem_ref_kat.txt is produced by running the
+    // pq-crystals/kyber reference as an oracle (scripts/gen_pq_ref_vectors.sh).
 
     fn ref_kat_vectors() -> HashMap<&'static str, &'static str> {
         parse_vector_map(include_str!(concat!(
@@ -2076,34 +2084,29 @@ mod tests {
         )))
     }
 
-    fn ref_kat(vectors: &HashMap<&str, &str>, prefix: &str, name: &str) -> Vec<u8> {
-        let key = format!("{prefix}_{name}");
-        decode_hex(vectors[key.as_str()])
-    }
-
     fn ref_kat_seed(vectors: &HashMap<&str, &str>, prefix: &str) -> [u8; 2 * SYM_BYTES] {
         let mut seed = [0u8; 2 * SYM_BYTES];
-        seed[..SYM_BYTES].copy_from_slice(&ref_kat(vectors, prefix, "D"));
-        seed[SYM_BYTES..].copy_from_slice(&ref_kat(vectors, prefix, "Z"));
+        seed[..SYM_BYTES].copy_from_slice(&kat(vectors, prefix, "D"));
+        seed[SYM_BYTES..].copy_from_slice(&kat(vectors, prefix, "Z"));
         seed
     }
 
     #[test]
     fn ml_kem_keygen_matches_reference_kat_for_every_parameter_set() {
         let vectors = ref_kat_vectors();
-        for (params, prefix) in REF_KAT_SETS {
+        for (params, prefix) in KAT_SETS {
             let seed = ref_kat_seed(&vectors, prefix);
             let (pk, sk) = MlKem::keygen_from_seed(params, &seed);
             // Both keys byte-for-byte: this pins the decapsulation-key layout
             // dk_PKE || ek || H(ek) || z, not just its length.
             assert_eq!(
                 pk.to_wire_bytes(),
-                ref_kat(&vectors, prefix, "PK"),
+                kat(&vectors, prefix, "PK"),
                 "{params:?} ek"
             );
             assert_eq!(
                 sk.to_wire_bytes(),
-                ref_kat(&vectors, prefix, "SK"),
+                kat(&vectors, prefix, "SK"),
                 "{params:?} dk"
             );
         }
@@ -2112,18 +2115,16 @@ mod tests {
     #[test]
     fn ml_kem_encaps_and_decaps_match_reference_kat_for_every_parameter_set() {
         let vectors = ref_kat_vectors();
-        for (params, prefix) in REF_KAT_SETS {
-            let expected_ct = ref_kat(&vectors, prefix, "CT");
-            let expected_ss: [u8; SS_BYTES] = ref_kat(&vectors, prefix, "SS")
+        for (params, prefix) in KAT_SETS {
+            let expected_ct = kat(&vectors, prefix, "CT");
+            let expected_ss: [u8; SS_BYTES] = kat(&vectors, prefix, "SS")
                 .try_into()
                 .expect("32-byte shared secret");
-            let m: [u8; SYM_BYTES] = ref_kat(&vectors, prefix, "M")
-                .try_into()
-                .expect("32-byte m");
+            let m: [u8; SYM_BYTES] = kat(&vectors, prefix, "M").try_into().expect("32-byte m");
 
             // Encapsulate to the imported ek.
-            let pk = MlKemPublicKey::from_wire_bytes(params, &ref_kat(&vectors, prefix, "PK"))
-                .expect("ek");
+            let pk =
+                MlKemPublicKey::from_wire_bytes(params, &kat(&vectors, prefix, "PK")).expect("ek");
             let (ct, ss) = MlKem::encaps_with_randomness(&pk, &m);
             assert_eq!(ct.to_wire_bytes(), expected_ct, "{params:?} c");
             assert_eq!(ss.to_wire_bytes(), expected_ss, "{params:?} K");
@@ -2132,7 +2133,7 @@ mod tests {
             // crate generated from the same seed.
             let imported = MlKemPrivateKey::from_wire_bytes(
                 params,
-                &ref_kat(&vectors, prefix, "SK"),
+                &kat(&vectors, prefix, "SK"),
                 &mut test_rng(),
             )
             .expect("dk");
@@ -2158,31 +2159,31 @@ mod tests {
     #[test]
     fn ml_kem_implicit_rejection_matches_reference_kat_for_every_parameter_set() {
         let vectors = ref_kat_vectors();
-        for (params, prefix) in REF_KAT_SETS {
+        for (params, prefix) in KAT_SETS {
             let sk = MlKemPrivateKey::from_wire_bytes(
                 params,
-                &ref_kat(&vectors, prefix, "SK"),
+                &kat(&vectors, prefix, "SK"),
                 &mut test_rng(),
             )
             .expect("dk");
-            let index = usize::from(ref_kat(&vectors, prefix, "CTBAD_INDEX")[0]);
-            let mask = ref_kat(&vectors, prefix, "CTBAD_XOR")[0];
-            let expected_bad: [u8; SS_BYTES] = ref_kat(&vectors, prefix, "SSBAD")
+            let index = usize::from(kat(&vectors, prefix, "CTBAD_INDEX")[0]);
+            let mask = kat(&vectors, prefix, "CTBAD_XOR")[0];
+            let expected_bad: [u8; SS_BYTES] = kat(&vectors, prefix, "SSBAD")
                 .try_into()
                 .expect("32-byte rejection secret");
 
-            let mut bad = ref_kat(&vectors, prefix, "CT");
+            let mut bad = kat(&vectors, prefix, "CT");
             bad[index] ^= mask;
             let bad_ct = MlKemCiphertext::from_wire_bytes(params, &bad).expect("c'");
             let ss_bad = MlKem::decaps(&sk, &bad_ct).expect("decaps never fails on a well-sized c");
             assert_eq!(ss_bad.to_wire_bytes(), expected_bad, "{params:?} K-bar");
             assert_ne!(
                 ss_bad.to_wire_bytes().as_slice(),
-                ref_kat(&vectors, prefix, "SS").as_slice()
+                kat(&vectors, prefix, "SS").as_slice()
             );
 
             // FIPS 203 Algorithm 18 fixes the rejection value as J(z || c').
-            let mut z_c = ref_kat(&vectors, prefix, "Z");
+            let mut z_c = kat(&vectors, prefix, "Z");
             z_c.extend_from_slice(&bad);
             assert_eq!(hash_j(&z_c), expected_bad, "{params:?} K-bar = J(z || c')");
         }
@@ -2462,6 +2463,14 @@ mod tests {
         }
     }
 
+    /// [`test_rng`], counting the bytes drawn from it.
+    fn counting_rng() -> CountingRng {
+        CountingRng {
+            inner: test_rng(),
+            drawn: 0,
+        }
+    }
+
     /// What `import` returns, and how many bytes it drew from `rng`.
     fn drawn_by<T>(
         rng: &mut CountingRng,
@@ -2593,10 +2602,7 @@ mod tests {
         let (ek, trailer) = rest.split_at(POLY_BYTES * k + SYM_BYTES);
         assert!(modulus_check(k, ek) && dk_pke_is_canonical(dk_pke));
         assert_eq!(hash_h(ek).as_slice(), &trailer[..SYM_BYTES]);
-        let mut counting = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
+        let mut counting = counting_rng();
         for (path, (imported, drawn)) in import_expanded(params, &second, &mut counting) {
             assert!(imported.is_none(), "{path}");
             assert_eq!(drawn, SYM_BYTES, "{path} ran the pair-wise test");
@@ -2626,11 +2632,7 @@ mod tests {
     /// with itself under a fresh encapsulation.
     #[test]
     fn keygen_runs_the_pair_wise_consistency_test_on_the_new_pair() {
-        for params in [
-            MlKemParameterSet::MlKem512,
-            MlKemParameterSet::MlKem768,
-            MlKemParameterSet::MlKem1024,
-        ] {
+        for params in ALL_PARAMS {
             let mut rng = CountingRng {
                 inner: crate::CtrDrbgAes256::new(&[0x2e; 48]),
                 drawn: 0,
@@ -2664,10 +2666,7 @@ mod tests {
     #[test]
     fn expanded_keys_get_the_pair_wise_consistency_test_on_every_import_path() {
         let mut keygen_rng = crate::CtrDrbgAes256::new(&[0x71; 48]);
-        let mut rng = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
+        let mut rng = counting_rng();
         for (params, name, _) in NAMED_PARAMS {
             let (_, generated) = MlKem::keygen(params, &mut keygen_rng).expect("keygen");
             let dk = generated.to_wire_bytes();
@@ -3026,10 +3025,7 @@ mod tests {
     /// keys of different parameter sets fail before anything is drawn.
     #[test]
     fn pair_wise_consistency_tells_a_matched_pair_from_a_mismatched_one() {
-        let mut rng = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
+        let mut rng = counting_rng();
         for params in ALL_PARAMS {
             let (pk_a, sk_a) = MlKem::keygen_from_seed(params, &[0xa1; 64]);
             let (pk_b, sk_b) = MlKem::keygen_from_seed(params, &[0xb2; 64]);
@@ -3064,10 +3060,7 @@ mod tests {
     /// private-key constructor refuses them before drawing its test message.
     #[test]
     fn wire_constructors_refuse_every_wrong_length() {
-        let mut rng = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
+        let mut rng = counting_rng();
         for params in ALL_PARAMS {
             let (pk, sk) = MlKem::keygen_from_seed(params, &[0x5a; 64]);
             let (ct, ss) = MlKem::encaps_with_randomness(&pk, &[0x3c; 32]);
@@ -3157,10 +3150,7 @@ mod tests {
         let params = MlKemParameterSet::MlKem512;
         let (pk, sk) = MlKem::keygen_from_seed(params, &[0x1d; 64]);
         let (ek, dk) = (pk.to_wire_bytes(), sk.to_wire_bytes());
-        let mut rng = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
+        let mut rng = counting_rng();
         assert!(MlKemPublicKey::from_key_blob(&[]).is_none());
         let (imported, drawn) = drawn_by(&mut rng, |rng| MlKemPrivateKey::from_key_blob(&[], rng));
         assert!(imported.is_none() && drawn == 0);
@@ -3203,12 +3193,6 @@ mod tests {
     // ACVP-Server repository; its header names the files, commit and each
     // case's tgId and tcId.
 
-    const ACVP_SETS: [(MlKemParameterSet, &str); 3] = [
-        (MlKemParameterSet::MlKem512, "MLKEM512"),
-        (MlKemParameterSet::MlKem768, "MLKEM768"),
-        (MlKemParameterSet::MlKem1024, "MLKEM1024"),
-    ];
-
     fn acvp_vectors() -> HashMap<&'static str, &'static str> {
         parse_vector_map(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -3216,13 +3200,8 @@ mod tests {
         )))
     }
 
-    fn acvp(vectors: &HashMap<&str, &str>, prefix: &str, name: &str) -> Vec<u8> {
-        let key = format!("{prefix}_{name}");
-        decode_hex(vectors[key.as_str()])
-    }
-
     fn acvp_secret(vectors: &HashMap<&str, &str>, prefix: &str, name: &str) -> [u8; SS_BYTES] {
-        acvp(vectors, prefix, name)
+        kat(vectors, prefix, name)
             .try_into()
             .expect("a 32-byte shared key")
     }
@@ -3230,14 +3209,14 @@ mod tests {
     #[test]
     fn ml_kem_keygen_matches_nist_acvp_for_every_parameter_set() {
         let vectors = acvp_vectors();
-        for (params, prefix) in ACVP_SETS {
+        for (params, prefix) in KAT_SETS {
             let mut seed = [0u8; 2 * SYM_BYTES];
-            seed[..SYM_BYTES].copy_from_slice(&acvp(&vectors, prefix, "KEYGEN_D"));
-            seed[SYM_BYTES..].copy_from_slice(&acvp(&vectors, prefix, "KEYGEN_Z"));
+            seed[..SYM_BYTES].copy_from_slice(&kat(&vectors, prefix, "KEYGEN_D"));
+            seed[SYM_BYTES..].copy_from_slice(&kat(&vectors, prefix, "KEYGEN_Z"));
             let (pk, sk) = MlKem::keygen_from_seed(params, &seed);
             let (ek, dk) = (
-                acvp(&vectors, prefix, "KEYGEN_EK"),
-                acvp(&vectors, prefix, "KEYGEN_DK"),
+                kat(&vectors, prefix, "KEYGEN_EK"),
+                kat(&vectors, prefix, "KEYGEN_DK"),
             );
             assert_eq!(pk.to_wire_bytes(), ek, "{params:?} ek");
             assert_eq!(sk.to_wire_bytes(), dk, "{params:?} dk");
@@ -3253,16 +3232,16 @@ mod tests {
     #[test]
     fn ml_kem_encapsulation_matches_nist_acvp_for_every_parameter_set() {
         let vectors = acvp_vectors();
-        for (params, prefix) in ACVP_SETS {
-            let pk = MlKemPublicKey::from_wire_bytes(params, &acvp(&vectors, prefix, "ENCAP_EK"))
+        for (params, prefix) in KAT_SETS {
+            let pk = MlKemPublicKey::from_wire_bytes(params, &kat(&vectors, prefix, "ENCAP_EK"))
                 .expect("NIST's ek passes the §7.2 checks");
-            let m: [u8; SYM_BYTES] = acvp(&vectors, prefix, "ENCAP_M")
+            let m: [u8; SYM_BYTES] = kat(&vectors, prefix, "ENCAP_M")
                 .try_into()
                 .expect("a 32-byte m");
             let (ct, ss) = MlKem::encaps_with_randomness(&pk, &m);
             assert_eq!(
                 ct.to_wire_bytes(),
-                acvp(&vectors, prefix, "ENCAP_C"),
+                kat(&vectors, prefix, "ENCAP_C"),
                 "{params:?} c"
             );
             assert_eq!(
@@ -3279,10 +3258,10 @@ mod tests {
     #[test]
     fn ml_kem_decapsulation_matches_nist_acvp_for_every_parameter_set() {
         let vectors = acvp_vectors();
-        for (params, prefix) in ACVP_SETS {
+        for (params, prefix) in KAT_SETS {
             for (case, rejects) in [("DECAP_VALID", false), ("DECAP_MODIFIED", true)] {
-                let dk = acvp(&vectors, prefix, &format!("{case}_DK"));
-                let c = acvp(&vectors, prefix, &format!("{case}_C"));
+                let dk = kat(&vectors, prefix, &format!("{case}_DK"));
+                let c = kat(&vectors, prefix, &format!("{case}_C"));
                 let expected = acvp_secret(&vectors, prefix, &format!("{case}_K"));
                 let sk = MlKemPrivateKey::from_wire_bytes(params, &dk, &mut test_rng())
                     .expect("NIST's dk passes the §7 checks");
@@ -3309,13 +3288,10 @@ mod tests {
     #[test]
     fn ml_kem_key_checks_refuse_nist_acvp_invalid_keys() {
         let vectors = acvp_vectors();
-        let mut rng = CountingRng {
-            inner: test_rng(),
-            drawn: 0,
-        };
-        for (params, prefix) in ACVP_SETS {
+        let mut rng = counting_rng();
+        for (params, prefix) in KAT_SETS {
             let k = params.k();
-            let dk = acvp(&vectors, prefix, "DKCHECK_MODIFIED_H_DK");
+            let dk = kat(&vectors, prefix, "DKCHECK_MODIFIED_H_DK");
             assert_eq!(dk.len(), params.private_key_len());
             let (dk_pke, rest) = dk.split_at(POLY_BYTES * k);
             let (ek, trailer) = rest.split_at(POLY_BYTES * k + SYM_BYTES);
@@ -3330,7 +3306,7 @@ mod tests {
                 );
             }
 
-            let ek = acvp(&vectors, prefix, "EKCHECK_TOO_LARGE_EK");
+            let ek = kat(&vectors, prefix, "EKCHECK_TOO_LARGE_EK");
             assert_eq!(ek.len(), params.public_key_len());
             assert!(!modulus_check(k, &ek), "{params:?}");
             assert!(MlKemPublicKey::from_wire_bytes(params, &ek).is_none());

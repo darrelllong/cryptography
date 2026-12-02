@@ -1442,6 +1442,14 @@ mod tests {
         (HqcParameterSet::Hqc5, "hqc-5"),
     ];
 
+    /// The parameter set the vector files call `name`.
+    fn set_named(name: &str) -> HqcParameterSet {
+        SETS.iter()
+            .find(|(_, set)| *set == name)
+            .unwrap_or_else(|| panic!("unknown set {name}"))
+            .0
+    }
+
     #[test]
     fn sizes_match_table_9() {
         // (|ek|, |dk|, |c|) of Table 9; |K| = 32.
@@ -1600,12 +1608,7 @@ mod tests {
             "/tests/vectors/hqc_rs.txt"
         ))) {
             match key {
-                "set" => {
-                    params = SETS
-                        .iter()
-                        .find(|(_, name)| *name == value)
-                        .map(|(p, _)| *p)
-                }
+                "set" => params = Some(set_named(value)),
                 "scenario" => scenario = value,
                 _ => {
                     sample.insert(key, decode_hex(value));
@@ -1656,7 +1659,7 @@ mod tests {
         ))) {
             match field {
                 "set" => {
-                    let params = SETS.iter().find(|(_, name)| *name == value).unwrap().0;
+                    let params = set_named(value);
                     let first = records
                         .iter()
                         .find(|r| r.params == params && r.count == 0)
@@ -1788,12 +1791,7 @@ mod tests {
             "/tests/vectors/hqc_kat.txt"
         ))) {
             match key {
-                "set" => {
-                    params = SETS
-                        .iter()
-                        .find(|(_, name)| *name == value)
-                        .map(|(p, _)| *p)
-                }
+                "set" => params = Some(set_named(value)),
                 "count" => records.push(KatRecord {
                     params: params.expect("set first"),
                     count: value.parse().expect("count"),

@@ -2641,7 +2641,7 @@ mod tests {
     use super::*;
     use crate::public_key::io::der_octet_string;
     use crate::public_key::pkix::NULL_PARAMETERS;
-    use crate::test_utils::{decode_hex, openssl3, parse_vector_map, ScratchFile};
+    use crate::test_utils::{decode_hex, openssl3, parse_vector_map, ScratchFile, Xorshift64Star};
     use std::collections::HashMap;
 
     const ALL_PARAMS: [MlDsaParameterSet; 3] = [
@@ -2669,11 +2669,7 @@ mod tests {
 
     #[test]
     fn wire_and_key_blob_roundtrip_shapes() {
-        for params in [
-            MlDsaParameterSet::MlDsa44,
-            MlDsaParameterSet::MlDsa65,
-            MlDsaParameterSet::MlDsa87,
-        ] {
+        for params in ALL_PARAMS {
             let pk_bytes = vec![0x11u8; params.public_key_len()];
             let (_, generated) = MlDsa::keygen_from_seed(params, &[0x22; 32]);
             let sk_bytes = generated.to_wire_bytes();
@@ -2710,11 +2706,7 @@ mod tests {
 
     #[test]
     fn sign_verify_roundtrip_each_parameter() {
-        for params in [
-            MlDsaParameterSet::MlDsa44,
-            MlDsaParameterSet::MlDsa65,
-            MlDsaParameterSet::MlDsa87,
-        ] {
+        for params in ALL_PARAMS {
             let seed = [0x42u8; 32];
             let (pk, sk) = MlDsa::keygen_from_seed(params, &seed);
             let message = b"ml-dsa-roundtrip";
@@ -3239,24 +3231,24 @@ mod tests {
         assert_eq!(integer_to_bytes::<2>(65_537), [1, 0]);
     }
 
+    // ---- Test inputs ----
+
+    /// An arbitrary nonzero seed for the differential tests' inputs.
+    const SEED: u64 = 0x0123_4567_89ab_cdef;
+
+    /// A polynomial with coefficients drawn from [0, q).
+    fn random_poly(rng: &mut Xorshift64Star) -> Poly {
+        core::array::from_fn(|_| rng.below(Q as u64) as i32)
+    }
+
+    /// `LEN` bytes drawn from `rng`.
+    fn random_bytes<const LEN: usize>(rng: &mut Xorshift64Star) -> [u8; LEN] {
+        let mut bytes = [0; LEN];
+        rng.fill(&mut bytes);
+        bytes
+    }
+
     // ---- Test oracles: FIPS 204 algorithms transcribed as written ----
-
-    /// Deterministic test data: SHAKE256 of a label.
-    fn test_bytes(label: &[u8], len: usize) -> Vec<u8> {
-        let mut out = vec![0u8; len];
-        hash_h(&[label], &mut out);
-        out
-    }
-
-    fn test_poly(label: &[u8]) -> Poly {
-        let bytes = test_bytes(label, 4 * N);
-        let mut poly = [0; N];
-        for (coefficient, chunk) in poly.iter_mut().zip(bytes.chunks_exact(4)) {
-            let value = u32::from_le_bytes(chunk.try_into().expect("four bytes"));
-            *coefficient = (value % Q as u32) as i32;
-        }
-        poly
-    }
 
     /// Algorithm 9.
     fn spec_integer_to_bits(x: u32, alpha: u32) -> Vec<u8> {
@@ -3430,8 +3422,9 @@ mod tests {
             samples.push(1u64 << shift);
             samples.push((1u64 << shift).wrapping_sub(1));
         }
-        for chunk in test_bytes(b"barrett", 8 * 50_000).chunks_exact(8) {
-            let x = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
+        let mut rng = Xorshift64Star::new(SEED);
+        for _ in 0..50_000 {
+            let x = rng.next_u64();
             samples.push(x);
             // Multiples of q are where a quotient estimate is off by one.
             let multiple = (x >> 23) * q;
@@ -3459,7 +3452,7 @@ mod tests {
         // The two-argument ones on every pair drawn from edge values and 256
         // pseudorandom residues.
         let mut values = vec![0, 1, 2, Q / 2, Q / 2 + 1, Q - 2, Q - 1];
-        values.extend(test_poly(b"residue pairs"));
+        values.extend(random_poly(&mut Xorshift64Star::new(SEED)));
         for &a in &values {
             for &b in &values {
                 assert_eq!(add_mod_q(a, b), (a + b) % Q);
@@ -3532,13 +3525,13 @@ mod tests {
             let mut rs = vec![0, 1, g - 1, g, g + 1, 2 * g - 1, 2 * g, 2 * g + 1];
             rs.extend([Q - g - 2, Q - g - 1, Q - g, Q - g + 1, Q - 2, Q - 1]);
             let mut zs = vec![0, 1, Q - 1, g - 1, g, Q - g, Q - g + 1];
-            let bytes = test_bytes(b"hints", 8 * 4000);
-            for chunk in bytes.chunks_exact(8) {
-                let a = u32::from_le_bytes(chunk[..4].try_into().expect("four bytes"));
-                let b = u32::from_le_bytes(chunk[4..].try_into().expect("four bytes"));
-                rs.push((a % Q as u32) as i32);
-                zs.push((b % (2 * g as u32 + 1)) as i32 - g);
-                zs.push((b % Q as u32) as i32);
+            let mut rng = Xorshift64Star::new(SEED);
+            for _ in 0..4000 {
+                rs.push(rng.below(Q as u64) as i32);
+                // One z in [−γ2, γ2], where the hint must recover the high
+                // bits, and one anywhere in [0, q).
+                zs.push(rng.below(2 * g as u64 + 1) as i32 - g);
+                zs.push(rng.below(Q as u64) as i32);
             }
             for &r in &rs {
                 for &z in &zs {
@@ -3566,9 +3559,8 @@ mod tests {
             basis[i] = 1;
             samples.push(basis);
         }
-        for label in 0..16u8 {
-            samples.push(test_poly(&[b'n', label]));
-        }
+        let mut rng = Xorshift64Star::new(SEED);
+        samples.extend((0..16).map(|_| random_poly(&mut rng)));
         for original in samples {
             let mut w = original;
             ntt(&mut w);
@@ -3585,7 +3577,7 @@ mod tests {
     #[test]
     fn ml_dsa_ntt_evaluates_at_odd_powers_of_zeta() {
         // Equation (7.1): NTT(w) = (w(ζ^(2·BitRev8(i) + 1)))_i.
-        let w = test_poly(b"evaluation");
+        let w = random_poly(&mut Xorshift64Star::new(SEED));
         let mut w_hat = w;
         ntt(&mut w_hat);
         for (i, &w_hat_i) in w_hat.iter().enumerate() {
@@ -3600,8 +3592,9 @@ mod tests {
 
     #[test]
     fn ml_dsa_multiply_ntt_is_multiplication_in_r_q() {
-        let a = test_poly(b"factor a");
-        let b = test_poly(b"factor b");
+        let mut rng = Xorshift64Star::new(SEED);
+        let a = random_poly(&mut rng);
+        let b = random_poly(&mut rng);
         let mut product = [0; N];
         for (i, &a_i) in a.iter().enumerate() {
             for (j, &b_j) in b.iter().enumerate() {
@@ -3624,13 +3617,14 @@ mod tests {
 
     #[test]
     fn ml_dsa_matrix_vector_ntt_equals_algorithm_48_as_written() {
+        let mut rng = Xorshift64Star::new(SEED);
         for p in [ML_DSA_44, ML_DSA_65, ML_DSA_87] {
             let random = expand_a(p, &[7u8; SEED_BYTES]);
             let mut largest = MatrixNtt::zero(p);
             largest.entries.fill([Q - 1; N]);
             let mut random_v = PolyVec::zero(p.l);
-            for (j, v_j) in random_v.polys_mut().iter_mut().enumerate() {
-                *v_j = test_poly(&[b'v', j as u8]);
+            for v_j in random_v.polys_mut() {
+                *v_j = random_poly(&mut rng);
             }
             let mut largest_v = PolyVec::zero(p.l);
             for v_j in largest_v.polys_mut() {
@@ -3656,10 +3650,8 @@ mod tests {
 
     #[test]
     fn ml_dsa_bit_string_codec_matches_algorithms_9_to_13() {
-        let values: Vec<u32> = test_bytes(b"bit strings", 4 * N)
-            .chunks_exact(4)
-            .map(|chunk| u32::from_le_bytes(chunk.try_into().expect("four bytes")))
-            .collect();
+        let mut rng = Xorshift64Star::new(SEED);
+        let values: [u32; N] = core::array::from_fn(|_| u32::from_le_bytes(random_bytes(&mut rng)));
         for width in 1..=32u32 {
             let mut bits = Vec::new();
             for &x in &values {
@@ -3691,29 +3683,31 @@ mod tests {
 
     #[test]
     fn ml_dsa_samplers_match_algorithms_29_to_31_as_written() {
+        let mut rng = Xorshift64Star::new(SEED);
         for p in [ML_DSA_44, ML_DSA_65, ML_DSA_87] {
-            for label in 0..32u8 {
-                let rho = test_bytes(&[b'c', label], p.ctilde_bytes);
+            for trial in 0..32 {
+                let mut rho = vec![0u8; p.ctilde_bytes];
+                rng.fill(&mut rho);
                 let mut c = [0; N];
                 sample_in_ball(p, &rho, &mut c);
-                assert_eq!(c, spec_sample_in_ball(p.tau, &rho), "{p:?} seed {label}");
+                assert_eq!(c, spec_sample_in_ball(p.tau, &rho), "{p:?} trial {trial}");
                 assert_eq!(c.iter().filter(|&&c_j| c_j != 0).count(), p.tau);
 
-                let seed: [u8; CRH_BYTES + 2] = test_bytes(&[b's', label], CRH_BYTES + 2)
-                    .try_into()
-                    .expect("66 bytes");
+                let seed: [u8; CRH_BYTES + 2] = random_bytes(&mut rng);
                 let mut a = [0; N];
                 rej_bounded_poly(p, &seed, &mut a);
-                assert_eq!(a, spec_rej_bounded_poly(p.eta, &seed), "{p:?} seed {label}");
+                assert_eq!(
+                    a,
+                    spec_rej_bounded_poly(p.eta, &seed),
+                    "{p:?} trial {trial}"
+                );
             }
         }
-        for label in 0..8u8 {
-            let seed: [u8; SEED_BYTES + 2] = test_bytes(&[b'a', label], SEED_BYTES + 2)
-                .try_into()
-                .expect("34 bytes");
+        for trial in 0..8 {
+            let seed: [u8; SEED_BYTES + 2] = random_bytes(&mut rng);
             let mut a_hat = [0; N];
             rej_ntt_poly(&seed, &mut a_hat);
-            assert_eq!(a_hat, spec_rej_ntt_poly(&seed), "seed {label}");
+            assert_eq!(a_hat, spec_rej_ntt_poly(&seed), "trial {trial}");
         }
     }
 
@@ -4109,20 +4103,14 @@ mod tests {
         let (_, generated) = MlDsa::keygen_from_seed(params, &[0x33; 32]);
         let expanded_only =
             MlDsaPrivateKey::from_wire_bytes(params, &generated.to_wire_bytes()).expect("sk");
-        // The first octet of the privateKey contents names the alternative.
-        let alternative = |der: &[u8]| {
-            OneAsymmetricKey::from_der(der)
-                .expect("OneAsymmetricKey")
-                .private_key()[0]
-        };
-        assert_eq!(alternative(&generated.to_pkcs8_der()), 0x80);
-        assert_eq!(alternative(&expanded_only.to_pkcs8_der()), 0x04);
+        assert_eq!(private_key_alternative(&generated.to_pkcs8_der()), 0x80);
+        assert_eq!(private_key_alternative(&expanded_only.to_pkcs8_der()), 0x04);
 
         // Either form reads back as the same key, and an expanded key does not
         // gain a seed on the way.
         let reread = MlDsaPrivateKey::from_pkcs8_der(&expanded_only.to_pkcs8_der()).expect("sk");
         assert_eq!(reread, generated);
-        assert_eq!(alternative(&reread.to_pkcs8_der()), 0x04);
+        assert_eq!(private_key_alternative(&reread.to_pkcs8_der()), 0x04);
         assert_eq!(
             MlDsaPrivateKey::from_pkcs8_der(&generated.to_pkcs8_der()).as_ref(),
             Some(&generated)
@@ -4131,7 +4119,7 @@ mod tests {
         // Random key generation keeps the seed too; the crate's own forms are
         // unchanged by it.
         let (_, random) = MlDsa::keygen(params, &mut crate::CtrDrbgAes256::new(&[0x44; 48]));
-        assert_eq!(alternative(&random.to_pkcs8_der()), 0x80);
+        assert_eq!(private_key_alternative(&random.to_pkcs8_der()), 0x80);
         assert_eq!(random.to_key_blob()[1..], random.to_wire_bytes());
         assert_eq!(
             MlDsaPrivateKey::from_key_blob(&random.to_key_blob()).as_ref(),
