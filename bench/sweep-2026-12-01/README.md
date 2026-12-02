@@ -39,9 +39,9 @@ documentation checks.
 `<host>/host.txt` has the kernel, the scaling settings, the commits and the
 SHA-256 of each binary, and `<host>/frequency.txt` is what
 [`frequency_summary.py`](frequency_summary.py) prints for the frequency log
-of that run; the log itself stays on the host. `singerie` has a resident llama.cpp server, which used no processor time
-while sampled; the other two hosts were idle. The scaling settings were left
-as found.
+of that run; the log itself stays on the host. `singerie` has a resident
+llama.cpp server, which used no processor time while sampled; the other two
+hosts were idle. The scaling settings were left as found.
 
 | Host | Start | Symmetric | Hash | Public key | Benchmark core while a suite ran |
 |---|---|---:|---:|---:|---|
@@ -62,7 +62,10 @@ first run's 50 rounds lies between 63.68 and 64.46 MB/s and every one of
 the second's 54 between 84.40 and 85.42
 (`singerie-first/seed-readings.csv`, `singerie/seed-readings.csv`), and the
 benchmark core did not fall below 5.000 GHz during the first run's symmetric
-suite, so the reading is not a frequency fault. Its cause was not found. The
+suite, so the reading is not a frequency fault. `singerie-37e6fb8/` is a
+third run of the same `pilot_cipher`, at 20:57 from a commit whose cipher and
+hash binaries are byte for byte the release's: `seed` read 85.07 MB/s there.
+The cause of the first run's reading was not found. The
 other 230 cases of the two runs differ by a median of 0.12% and by at most
 4.9% (`dsa_keygen_1024`). `singerie-first/` keeps the first run.
 
