@@ -44,21 +44,18 @@
 //! machine, did not find a difference.
 //!
 //! The experiment must also control what happens *around* the timed span,
-//! or it measures its own preparation. Four rules follow, and `RESULTS.md`
+//! or it measures its own preparation. Three rules follow, and `RESULTS.md`
 //! records the measurements behind them:
 //!
-//! - Both classes run the same instructions before the span. An experiment's
-//!   two fixtures are a pair, the class indexes the pair, and the preparation
-//!   is handed the fixture and never the class, so it has nothing to branch
-//!   on. A branch steered by the class separates two identical classes even
-//!   when both arms build the same value.
-//! - Both classes do the same work before the span: they copy the same
-//!   buffers, and a key schedule is built outside the span.
-//! - Every fixture is built once, and an iteration copies one of them whole
-//!   into the slot the span reads. Altering a byte inside the loop would
-//!   store to a class-dependent offset immediately before the operation
-//!   reads the array, and two fixtures read in place would differ in where
-//!   they sit as well as in what they hold.
+//! - Before the span the classes differ in data and in nothing else. An
+//!   experiment's two fixtures are byte strings of one length, built once.
+//!   Every iteration reads both and keeps one under a mask, and the
+//!   preparation is handed the kept copy and never the class. So no
+//!   instruction and no address before the span depends on the class. A
+//!   branch steered by the class separates two identical classes, and so
+//!   does copying one of two fixtures chosen by address.
+//! - Both classes do the same work before the span: a key schedule is built
+//!   outside the span, from the kept copy.
 //! - Both classes are *fixed* values, not one fixed value against fresh
 //!   random ones. A class that repeats one input leaves the machine in the
 //!   same state every time (same cache contents, same operands), which a
@@ -123,6 +120,16 @@ const MESSAGE_SEARCH_BYTES: usize = 32;
 /// The AEAD experiments' message length: sixteen ChaCha20 blocks, long
 /// enough that the keystream and the MAC outweigh the fixed cost of a call.
 const AEAD_MESSAGE_BYTES: usize = 1024;
+/// A ChaCha20-Poly1305 tag and key (RFC 8439 §2.8).
+const AEAD_TAG_BYTES: usize = 16;
+const AEAD_KEY_BYTES: usize = 32;
+/// A fixture of the AEAD experiments: `body || tag || key`.
+const SEALED_BYTES: usize = AEAD_MESSAGE_BYTES + AEAD_TAG_BYTES + AEAD_KEY_BYTES;
+/// An AES-128 key and a block; a fixture of the AES experiment is
+/// `key || block`.
+const AES_BYTES: usize = 16;
+/// An ML-KEM-768 ciphertext (FIPS 203 Table 3).
+const ML_KEM_768_CIPHERTEXT_BYTES: usize = 1088;
 
 /// A point of small order on Curve25519: `u = 1`, whose ladder output is the
 /// all-zero shared secret RFC 7748 §6.1 names.
@@ -252,22 +259,30 @@ impl Coin {
 }
 
 /// Run one experiment: `fixtures` holds the two classes' inputs, the coin
-/// picks one, `prepare` builds the span's input from it outside the timed
-/// span, and `run` is what gets timed. `prepare` is handed the fixture and
-/// never the class, so no instruction before the span can branch on the
-/// class. Prints the experiment's row and returns whether it was flagged.
-fn experiment<F, T>(
+/// picks the class, `prepare` builds the span's input outside the timed
+/// span, and `run` is what gets timed. Prints the experiment's row and
+/// returns whether it was flagged.
+///
+/// Both fixtures are read on every iteration and one is kept under a mask
+/// the optimizer cannot see through, so the class reaches the preparation as
+/// data and never as a branch or an address.
+fn experiment<const N: usize, T>(
     name: &str,
     classes: [&str; 2],
     coin: &mut Coin,
-    fixtures: &[F; 2],
-    mut prepare: impl FnMut(&F) -> T,
+    fixtures: &[[u8; N]; 2],
+    mut prepare: impl FnMut(&[u8; N]) -> T,
     mut run: impl FnMut(&mut T),
 ) -> bool {
     let mut samples = Samples::new();
     for i in 0..MEASUREMENTS {
         let class = coin.class();
-        let mut input = prepare(&fixtures[class]);
+        let second = black_box((class as u8).wrapping_neg());
+        let mut kept = [0u8; N];
+        for ((out, &a), &b) in kept.iter_mut().zip(&fixtures[0]).zip(&fixtures[1]) {
+            *out = a ^ (second & (a ^ b));
+        }
+        let mut input = prepare(&kept);
         let start = Instant::now();
         run(black_box(&mut input));
         let elapsed = start.elapsed().as_nanos() as f64;
@@ -291,15 +306,6 @@ fn experiment<F, T>(
         classes[0], classes[1]
     );
     flagged
-}
-
-/// One sealed AEAD message with the key that opens it: a fixture of the two
-/// `ChaCha20Poly1305::open` experiments.
-#[derive(Clone)]
-struct Sealed {
-    body: [u8; AEAD_MESSAGE_BYTES],
-    tag: [u8; 16],
-    key: [u8; 32],
 }
 
 /// The positive control: a comparison that stops at the first differing byte.
@@ -333,11 +339,7 @@ fn main() {
     let reference: [u8; 32] = Hmac::<Sha256>::compute(&key, &message)
         .try_into()
         .expect("HMAC-SHA-256 is 32 bytes");
-    // The two classes' tags are built once, here, and each iteration copies
-    // one of them whole. Flipping a byte inside the timed loop would store to
-    // a different offset per class immediately before the comparison reads
-    // the array, and that store, not the comparison, is what the measurement
-    // would then see.
+    // The two classes' tags, built once.
     let tag_first = {
         let mut tag = reference;
         tag[0] ^= 0xff;
@@ -404,15 +406,21 @@ fn main() {
 
     // Two fixed keys and blocks, one all-zero and one dense: the bitsliced AES
     // claims the same work whatever the secret is.
-    let dense_aes_key: [u8; 16] = FIXED_KEY[..16].try_into().expect("sixteen bytes");
+    let mut dense_aes = [0u8; 2 * AES_BYTES];
+    dense_aes[..AES_BYTES].copy_from_slice(&FIXED_KEY[..AES_BYTES]);
+    dense_aes[AES_BYTES..].copy_from_slice(&FIXED_BLOCK);
     let aes = experiment(
         "Aes128Ct::encrypt_block",
         ["all-zero key and block", "dense key and block"],
         &mut coin,
-        &[([0u8; 16], [0u8; 16]), (dense_aes_key, FIXED_BLOCK)],
+        &[[0u8; 2 * AES_BYTES], dense_aes],
         // The key schedule is built here, so what is timed is the block
         // function alone.
-        |(key, block)| (Aes128Ct::new(key), *block),
+        |fixture| {
+            let key: [u8; AES_BYTES] = fixture[..AES_BYTES].try_into().expect("key");
+            let block: [u8; AES_BYTES] = fixture[AES_BYTES..].try_into().expect("block");
+            (Aes128Ct::new(&key), block)
+        },
         |(cipher, block)| {
             black_box(cipher.encrypt_block(block));
         },
@@ -522,27 +530,35 @@ fn main() {
     for (index, byte) in aead_message.iter_mut().enumerate() {
         *byte = (index % 251) as u8;
     }
-    let seal = |key: [u8; 32]| {
+    let seal = |key: [u8; AEAD_KEY_BYTES]| {
         let mut body = aead_message;
         let tag = ChaCha20Poly1305::new(&key).encrypt_in_place(&aead_nonce, &aead_aad, &mut body);
-        Sealed { body, tag, key }
+        let mut sealed = [0u8; SEALED_BYTES];
+        sealed[..AEAD_MESSAGE_BYTES].copy_from_slice(&body);
+        sealed[AEAD_MESSAGE_BYTES..][..AEAD_TAG_BYTES].copy_from_slice(&tag);
+        sealed[AEAD_MESSAGE_BYTES + AEAD_TAG_BYTES..].copy_from_slice(&key);
+        sealed
     };
     let sealed = seal(FIXED_KEY);
     let wrong_tag_at = |index: usize| {
-        let mut wrong = sealed.clone();
-        wrong.tag[index] ^= 0xff;
+        let mut wrong = sealed;
+        wrong[AEAD_MESSAGE_BYTES + index] ^= 0xff;
         wrong
     };
-    // The body is copied into the span's input by value, onto the stack: a
-    // heap clone's address would come from the allocator's state. The cipher
-    // is built here from the fixture's key, by both classes alike.
-    let open_input =
-        |sealed: &Sealed| (sealed.body, sealed.tag, ChaCha20Poly1305::new(&sealed.key));
+    // The cipher is built here from the fixture's key, by both classes alike.
+    let open_input = |sealed: &[u8; SEALED_BYTES]| {
+        let (body, rest) = sealed.split_at(AEAD_MESSAGE_BYTES);
+        let (tag, key) = rest.split_at(AEAD_TAG_BYTES);
+        let body: [u8; AEAD_MESSAGE_BYTES] = body.try_into().expect("body");
+        let tag: [u8; AEAD_TAG_BYTES] = tag.try_into().expect("tag");
+        let key: [u8; AEAD_KEY_BYTES] = key.try_into().expect("key");
+        (body, tag, ChaCha20Poly1305::new(&key))
+    };
     let reject = experiment(
         "ChaCha20Poly1305::open (reject)",
         ["tag differs at byte 0", "tag differs at byte 7"],
         &mut coin,
-        &[wrong_tag_at(0), wrong_tag_at(sealed.tag.len() / 2 - 1)],
+        &[wrong_tag_at(0), wrong_tag_at(AEAD_TAG_BYTES / 2 - 1)],
         open_input,
         |(body, tag, cipher)| {
             black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, body, tag));
@@ -558,7 +574,7 @@ fn main() {
         "ChaCha20Poly1305::open (accept)",
         ["one fixed key", "another fixed key"],
         &mut coin,
-        &[sealed.clone(), seal(OTHER_KEY)],
+        &[sealed, seal(OTHER_KEY)],
         open_input,
         |(body, tag, cipher)| {
             black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, body, tag));
@@ -691,8 +707,11 @@ fn main() {
     let (public_key, private_key) =
         MlKem::keygen(MlKemParameterSet::MlKem768, &mut drbg).expect("key pair");
     let (ciphertext, _) = MlKem::encaps(&public_key, &mut drbg);
-    let good_wire = ciphertext.to_wire_bytes();
-    let mut tampered_wire = good_wire.clone();
+    let good_wire: [u8; ML_KEM_768_CIPHERTEXT_BYTES] = ciphertext
+        .to_wire_bytes()
+        .try_into()
+        .expect("an ML-KEM-768 ciphertext");
+    let mut tampered_wire = good_wire;
     tampered_wire[0] ^= 1;
     let kem = experiment(
         "MlKem::decaps",
