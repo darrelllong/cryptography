@@ -8,12 +8,12 @@ procedure. The public-key suite includes HQC and UOV.
 
 ## Instruments
 
-```
-PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300 \
-PILOT_OUTPUT_ROOT=<run>/pilot \
-  taskset -c <core> bash scripts/bench_all.sh         > <host>/symmetric.md
-  taskset -c <core> bash scripts/bench_all_hash.sh    > <host>/hash.md
-  taskset -c <core> bash scripts/bench_all_pk_full.sh > <host>/pk.md
+```bash
+export PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300
+export PILOT_OUTPUT_ROOT=<run>/pilot
+taskset -c <core> bash scripts/bench_all.sh         > <host>/symmetric.md
+taskset -c <core> bash scripts/bench_all_hash.sh    > <host>/hash.md
+taskset -c <core> bash scripts/bench_all_pk_full.sh > <host>/pk.md
 ```
 
 Pilot `a6e6e77` on all three hosts, with the preset, confidence level and
@@ -54,23 +54,41 @@ core rises from 3.5 GHz to 5.03 GHz over its first quarter second of work,
 which is what the two seconds before each suite are for. `darby` reported
 64 °C at its start and 59 °C at its end, and no throttling.
 
+`singerie` ran the whole procedure twice at `dc10608`, at 21:20 and at
+22:40, and the published tables are the second run's. In the first run
+`seed` read 64.3 MB/s and in the second 85.13 MB/s, from the same
+`pilot_cipher` (the SHA-256 in the two `host.txt` files). Every one of the
+first run's 50 rounds lies between 63.68 and 64.46 MB/s and every one of
+the second's 54 between 84.40 and 85.42
+(`singerie-first/seed-readings.csv`, `singerie/seed-readings.csv`), and the
+benchmark core did not fall below 5.000 GHz during the first run's symmetric
+suite, so the reading is not a frequency fault. Its cause was not found. The
+other 230 cases of the two runs differ by a median of 0.12% and by at most
+4.9% (`dsa_keygen_1024`). `singerie-first/` keeps the first run.
+
 ## The CI column
 
-Pilot prints the full width of the confidence interval, and the `normal`
-preset stops when that width is at most 10% of the mean. A rate (MB/s) is
-averaged as its harmonic mean, the total work over the total time, and its
-interval is found from the reciprocals of the readings, so it is not
-symmetric about the mean. A time (ms/op) is averaged arithmetically, and its
-interval is the mean plus or minus half of the width.
+Pilot prints the full width $W$ of the confidence interval, and the `normal`
+preset stops when that width is at most 10% of the mean. A time (ms/op) is
+averaged arithmetically, and its interval is the mean plus or minus $W/2$. A
+rate (MB/s) is averaged as its harmonic mean $H$, the total work over the
+total time, and its interval is found from the reciprocals of the readings,
+so it is not symmetric about $H$. Its ends are $1/(y + d)$ and $1/(y - d)$
+with $y = 1/H$ and $d = W y^2 / (1 + \sqrt{1 + W^2 y^2})$, as Pilot's
+`libpilot.h` gives them.
 
 ## The merge
 
-```
-python3 scripts/merge_pilot_tables.py --mode {sym,hash,pk} \
-  --input "Cortex-A76=bench/sweep-2026-12-01/darby/<file>.md" \
-  --input "Cortex-X925=bench/sweep-2026-12-01/hathor/<file>.md" \
-  --input "Ryzen AI Max+ 395=bench/sweep-2026-12-01/singerie/<file>.md" \
-  --out bench/sweep-2026-12-01/merged/<file>.md
+```bash
+D=bench/sweep-2026-12-01
+for pair in "sym symmetric" "hash hash" "pk pk"; do
+    set -- $pair
+    python3 scripts/merge_pilot_tables.py --mode "$1" \
+        --input "Cortex-A76=$D/darby/$2.md" \
+        --input "Cortex-X925=$D/hathor/$2.md" \
+        --input "Ryzen AI Max+ 395=$D/singerie/$2.md" \
+        --out "$D/merged/$2.md"
+done
 python3 scripts/build_radar_csvs.py --sweep sweep-2026-12-01 \
   --platforms "Cortex-A76,Cortex-X925,Ryzen AI Max+ 395" \
   --columns   "Cortex-A76,Cortex-X925,Ryzen AI Max+ 395"
@@ -100,8 +118,9 @@ beside its 0.8.2 reading.
 Two runs of the same binaries differ by a median of 0.11% over the symmetric
 cases, 0.23% over the hashes and 0.15% over the public-key cases. The largest
 differences are 2.9% (`zuc128`), 0.9% (`sha1`) and 6.2% (`dsa_keygen_1024`,
-a prime search). Pilot's interval for a case describes one run: in 39 of
-the 231 cases the second run's interval does not overlap the first's.
+a prime search). Pilot's interval for a case describes one run: in 38 of
+the 231 cases the second run's interval does not overlap the first's, with
+the ends of each interval found as above.
 
 From 0.8.1 to 0.8.2, 64 of the 67 symmetric cases, 11 of the 15 hashes and 91
 of the 149 public-key cases are within 2%. Four changes follow from the

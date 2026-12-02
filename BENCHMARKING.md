@@ -130,11 +130,12 @@ Pilot's presets:
   declared to Pilot as a rate, which it averages by the harmonic mean: the
   total work over the total time. A latency is declared as an ordinary value
   and averaged arithmetically.
-- **CI width** is the full width of the confidence interval at the level in
-  the header. For a latency the interval is the mean plus or minus half of
-  the width. For a throughput Pilot finds the interval from the reciprocals
-  of the readings, so it is not symmetric about the mean and the width alone
-  does not give its two ends.
+- **CI width** is the full width $W$ of the confidence interval at the level
+  in the header. For a latency the interval is the mean plus or minus $W/2$.
+  For a throughput Pilot finds the interval from the reciprocals of the
+  readings, so it is not symmetric about the harmonic mean $H$: its ends are
+  $1/(y + d)$ and $1/(y - d)$, with $y = 1/H$ and
+  $d = W y^2 / (1 + \sqrt{1 + W^2 y^2})$ (Pilot's `libpilot.h`).
 - **Runs** is the number of rounds Pilot ran before it stopped.
 - **`(limit)`** after the run count marks a case that reached
   `PILOT_SESSION_LIMIT` before its interval reached the preset's target. The
@@ -179,8 +180,9 @@ Before a run is published:
 - no row carries `(limit)`, and the three `.stderr` files are empty;
 - the frequency log is flat while each suite ran;
 - a case that differs from the previous record by more than the
-  [spread between runs](#how-far-two-numbers-differ) is run again, to tell a
-  change from a disturbed round.
+  [spread between runs](#how-far-two-numbers-differ) is looked at before it
+  is printed. If the whole suite is run again on that host, both runs go
+  into the record and the record says which one the tables are.
 
 ## From the hosts' tables to the documents
 
@@ -245,7 +247,7 @@ both on the Ryzen AI Max+ 395.
 
 **A second run of the same binaries.** Over the 231 cases the two runs differ
 by a median of 0.11% (symmetric), 0.23% (hash) and 0.15% (public key), and by
-at most 2.9% for a symmetric case and 6.2% for a prime search. In 39 of the
+at most 2.9% for a symmetric case and 6.2% for a prime search. In 38 of the
 231 cases the two runs' intervals do not overlap.
 
 **A build of nearly the same source.** The release profile compiles the crate
