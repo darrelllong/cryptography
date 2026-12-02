@@ -114,10 +114,7 @@ impl EcdhPublicKey {
     /// point off the curve, or a point outside the prime-order subgroup.
     #[must_use]
     pub fn from_wire_bytes(curve: CurveParams, bytes: &[u8]) -> Option<Self> {
-        let q = curve.decode_point(bytes)?;
-        if !curve.is_valid_public_point(&q) {
-            return None;
-        }
+        let q = curve.decode_public_point(bytes)?;
         Some(Self { curve, q })
     }
 }

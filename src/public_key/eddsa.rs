@@ -46,7 +46,7 @@ use core::fmt;
 
 use crate::hash::Digest;
 use crate::public_key::ec_edwards::{EdwardsMulTable, EdwardsPoint, TwistedEdwardsCurve};
-use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::MAX_NONCE_DRAWS;
 use crate::Csprng;
 use rump::BigUint;
@@ -347,11 +347,8 @@ impl EdDsaSignature {
     /// Decode a signature from the crate-defined binary format.
     #[must_use]
     pub fn from_key_blob(blob: &[u8], curve: &TwistedEdwardsCurve) -> Option<Self> {
-        let mut fields = decode_biguints(blob)?.into_iter();
-        let rx = fields.next()?;
-        let ry = fields.next()?;
-        let s = fields.next()?;
-        if fields.next().is_some() || s.is_zero() || s >= curve.n {
+        let [rx, ry, s] = decode_biguint_array(blob)?;
+        if s.is_zero() || s >= curve.n {
             return None;
         }
         // `R` must be a canonical point of the curve (coordinates below `p`,

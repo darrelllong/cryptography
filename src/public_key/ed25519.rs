@@ -69,7 +69,7 @@ use std::sync::OnceLock;
 
 use super::{ed25519_group, sc25519};
 use crate::public_key::curve_pkix::{self, ID_ED25519};
-use crate::public_key::ec_edwards::{ed25519, EdwardsMulTable, EdwardsPoint, TwistedEdwardsCurve};
+use crate::public_key::ec_edwards::{cached_ed25519, EdwardsMulTable, EdwardsPoint};
 use crate::public_key::io::{pem_unwrap, pem_wrap};
 use crate::public_key::pkix::{pem_decode, pem_encode, PRIVATE_KEY_LABEL, PUBLIC_KEY_LABEL};
 use crate::Csprng;
@@ -168,7 +168,7 @@ impl Ed25519PublicKey {
     /// Standard 32-byte compressed public key.
     #[must_use]
     pub fn to_key_blob(&self) -> Vec<u8> {
-        curve().encode_point(&self.point)
+        cached_ed25519().encode_point(&self.point)
     }
 
     /// Preferred explicit name for the standard 32-byte compressed public key.
@@ -278,7 +278,7 @@ impl Ed25519PublicKey {
         // Step 1. Every `Ed25519Signature` already has S < L; the check keeps
         // the step where the section puts it.
         let s = signature.response();
-        if s >= curve().n {
+        if s >= cached_ed25519().n {
             return false;
         }
         // Step 2. §5.1.3 decodes exactly one 32-octet string to each point
@@ -289,17 +289,18 @@ impl Ed25519PublicKey {
         let r_point = signature.nonce_point();
         let k = challenge_scalar(&r_point, &self.point, message);
         // Step 3, with [8]R + [8][k]A' taken as [8](R + [k]A').
-        let s_b = curve().scalar_mul_base(&s);
-        let r_plus_k_a = curve().add(&r_point, &self.mul_public_point(&k));
-        curve().mul_by_pow2(&s_b, COFACTOR_LOG2) == curve().mul_by_pow2(&r_plus_k_a, COFACTOR_LOG2)
+        let s_b = cached_ed25519().scalar_mul_base(&s);
+        let r_plus_k_a = cached_ed25519().add(&r_point, &self.mul_public_point(&k));
+        cached_ed25519().mul_by_pow2(&s_b, COFACTOR_LOG2)
+            == cached_ed25519().mul_by_pow2(&r_plus_k_a, COFACTOR_LOG2)
     }
 
     /// `[k]A` through the cached window table, built on first use.
     fn mul_public_point(&self, k: &BigUint) -> EdwardsPoint {
         let table = self
             .point_table
-            .get_or_init(|| curve().precompute_mul_table(&self.point));
-        curve().scalar_mul_cached(table, k)
+            .get_or_init(|| cached_ed25519().precompute_mul_table(&self.point));
+        cached_ed25519().scalar_mul_cached(table, k)
     }
 
     /// Verify a standard 64-byte signature.
@@ -538,7 +539,7 @@ impl Ed25519Signature {
     pub fn nonce_point(&self) -> EdwardsPoint {
         self.point
             .get_or_init(|| {
-                curve()
+                cached_ed25519()
                     .decode_point(&self.encoded_r)
                     .expect("a signature holds an R that decodes")
             })
@@ -576,7 +577,7 @@ impl Ed25519Signature {
         // kept, so verifying a parsed signature decodes nothing further.
         let r_point = decode_point(&bytes[..SEED_LEN])?;
         let s = BigUint::from_le_bytes(&bytes[SEED_LEN..]);
-        if s >= curve().n {
+        if s >= cached_ed25519().n {
             return None;
         }
         let mut encoded_r = [0u8; SEED_LEN];
@@ -621,12 +622,6 @@ impl Ed25519 {
         let public = private.to_public_key();
         (public, private)
     }
-}
-
-/// Shared Ed25519 curve parameters, cached once for the process.
-fn curve() -> &'static TwistedEdwardsCurve {
-    static CURVE: OnceLock<TwistedEdwardsCurve> = OnceLock::new();
-    CURVE.get_or_init(ed25519)
 }
 
 /// Expand a 32-byte RFC 8032 secret seed into signing state.
@@ -695,10 +690,10 @@ fn challenge_digest(
 
 /// Compute the Ed25519 challenge scalar `k = H(R || A || M) mod n`.
 fn challenge_scalar(r_point: &EdwardsPoint, a_point: &EdwardsPoint, message: &[u8]) -> BigUint {
-    let mut transcript = curve().encode_point(r_point);
-    transcript.extend_from_slice(&curve().encode_point(a_point));
+    let mut transcript = cached_ed25519().encode_point(r_point);
+    transcript.extend_from_slice(&cached_ed25519().encode_point(a_point));
     transcript.extend_from_slice(message);
-    BigUint::from_le_bytes(&Sha512::digest(&transcript)).rem(&curve().n)
+    BigUint::from_le_bytes(&Sha512::digest(&transcript)).rem(&cached_ed25519().n)
 }
 
 /// `c` for Ed25519 (RFC 8032 §5.1): the cofactor is `2^c = 8`.
@@ -712,7 +707,7 @@ const COFACTOR_LOG2: u32 = 3;
 /// root of `(y² − 1)/(d·y² + 1)` (steps 2 and 3), and `x = 0` with `x_0 = 1`
 /// (step 4). Every other string yields its point, of whatever order.
 fn decode_point(bytes: &[u8]) -> Option<EdwardsPoint> {
-    curve().decode_point(bytes)
+    cached_ed25519().decode_point(bytes)
 }
 
 /// `value` as exactly `len` big-endian octets, or `None` if it needs more.
@@ -736,7 +731,8 @@ fn hex_encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        challenge_scalar, curve, Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519Signature,
+        cached_ed25519, challenge_scalar, Ed25519, Ed25519PrivateKey, Ed25519PublicKey,
+        Ed25519Signature,
     };
     use crate::public_key::curve_pkix::{
         private_key_to_pkcs8, public_key_to_spki, ID_ED25519, ID_X25519,
@@ -959,7 +955,7 @@ mod tests {
     /// The 64-octet signature `R ‖ S`.
     fn signature_octets(r: &EdwardsPoint, s: &BigUint) -> Vec<u8> {
         [
-            curve().encode_point(r),
+            cached_ed25519().encode_point(r),
             s.to_le_bytes_padded(super::SEED_LEN),
         ]
         .concat()
@@ -969,7 +965,7 @@ mod tests {
     /// forces `x = 0`), so the part of the group of order 8 is cyclic, and
     /// `[L]P` has order 8 for half of all points `P`.
     fn point_of_order_eight() -> EdwardsPoint {
-        let curve = curve();
+        let curve = cached_ed25519();
         let t = (0u64..64)
             .filter_map(|y| curve.decode_point(&BigUint::from_u64(y).to_le_bytes_padded(32)))
             .map(|point| curve.scalar_mul(&point, &curve.n))
@@ -988,7 +984,7 @@ mod tests {
     fn decoding_refuses_exactly_what_section_5_1_3_refuses() {
         use rump::modular::MontgomeryContext;
 
-        let curve = curve();
+        let curve = cached_ed25519();
         let p = &curve.p;
         let octets = |value: &BigUint, sign: bool| -> [u8; 32] {
             let mut bytes: [u8; 32] = value.to_le_bytes_padded(32).try_into().expect("32 octets");
@@ -1061,7 +1057,7 @@ mod tests {
     /// for any message.
     #[test]
     fn small_order_keys_decode_and_verify_as_section_5_1_7_defines() {
-        let curve = curve();
+        let curve = cached_ed25519();
         let t = point_of_order_eight();
         let torsion: Vec<EdwardsPoint> = (0u64..8)
             .map(|j| curve.scalar_mul(&t, &BigUint::from_u64(j)))
@@ -1092,7 +1088,7 @@ mod tests {
     /// `[k]T` is not neutral, which is always so for the nonce point.
     #[test]
     fn mixed_order_key_and_nonce_verify_by_the_cofactored_equation() {
-        let curve = curve();
+        let curve = cached_ed25519();
         let n = &curve.n;
         let t = point_of_order_eight();
         let (public, private) = Ed25519::from_seed([0x6d; 32]);
@@ -1168,7 +1164,7 @@ mod tests {
     fn signature_rejects_non_canonical_s() {
         let (_, private) = Ed25519::generate(&mut CtrDrbgAes256::new(&[0x91; 48]));
         let mut signature = private.sign_message_bytes(b"non-canonical-s");
-        signature[32..].copy_from_slice(&curve().n.to_le_bytes_padded(32));
+        signature[32..].copy_from_slice(&cached_ed25519().n.to_le_bytes_padded(32));
         assert!(Ed25519Signature::from_key_blob(&signature).is_none());
     }
 

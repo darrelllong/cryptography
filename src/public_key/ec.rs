@@ -1421,6 +1421,15 @@ impl CurveParams {
             && self.is_in_prime_subgroup(point)
     }
 
+    /// The public key a SEC 1 point encoding holds: [`Self::decode_point`],
+    /// then [`Self::is_valid_public_point`], so the point at infinity and
+    /// every invalid point are refused.
+    #[must_use]
+    pub(crate) fn decode_public_point(&self, bytes: &[u8]) -> Option<AffinePoint> {
+        let point = self.decode_point(bytes)?;
+        self.is_valid_public_point(&point).then_some(point)
+    }
+
     /// The public point `Q = d·G` for a private scalar `d` handed in from
     /// outside, or `None` unless `1 ≤ d ≤ n − 1` (SEC 1 §3.2.1) and `Q` is a
     /// valid public key ([`Self::is_valid_public_point`]).

@@ -18,7 +18,7 @@ use core::fmt;
 use crate::public_key::ec_edwards::{EdwardsMulTable, EdwardsPoint, TwistedEdwardsCurve};
 use crate::public_key::ec_elgamal::{define_bsgs_dlog, MAX_DLOG_BOUND};
 use crate::public_key::io::{
-    decode_biguints, encode_biguints, pem_unwrap, pem_wrap, xml_unwrap, xml_wrap,
+    decode_biguint_array, encode_biguints, pem_unwrap, pem_wrap, xml_unwrap, xml_wrap,
 };
 use crate::Csprng;
 use rump::BigUint;
@@ -264,14 +264,14 @@ impl EdwardsElGamalCiphertext {
     /// Decode from the crate-defined binary format.
     #[must_use]
     pub fn from_key_blob(curve: &TwistedEdwardsCurve, blob: &[u8]) -> Option<Self> {
-        Self::from_coordinates(curve, decode_biguints(blob)?)
+        Self::from_coordinates(curve, decode_biguint_array(blob)?)
     }
 
-    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when there
-    /// are exactly four and each pair is a valid public point of `curve`
+    /// The ciphertext with the coordinates `[C1x, C1y, C2x, C2y]`, when each
+    /// pair is a valid public point of `curve`
     /// ([`TwistedEdwardsCurve::is_valid_public_point`]).
-    fn from_coordinates(curve: &TwistedEdwardsCurve, coordinates: Vec<BigUint>) -> Option<Self> {
-        let [c1x, c1y, c2x, c2y]: [BigUint; 4] = coordinates.try_into().ok()?;
+    fn from_coordinates(curve: &TwistedEdwardsCurve, coordinates: [BigUint; 4]) -> Option<Self> {
+        let [c1x, c1y, c2x, c2y] = coordinates;
         let c1 = EdwardsPoint::new(c1x, c1y);
         let c2 = EdwardsPoint::new(c2x, c2y);
         (curve.is_valid_public_point(&c1) && curve.is_valid_public_point(&c2))
@@ -325,7 +325,7 @@ impl EdwardsElGamalCiphertext {
             &["c1x", "c1y", "c2x", "c2y"],
             xml,
         )?;
-        Self::from_coordinates(curve, coordinates)
+        Self::from_coordinates(curve, coordinates.try_into().ok()?)
     }
 }
 

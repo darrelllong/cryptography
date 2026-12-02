@@ -80,7 +80,7 @@ use core::fmt;
 
 use crate::hash::Digest;
 use crate::public_key::ec::{AffinePoint, CurveParams};
-use crate::public_key::io::{decode_biguints, encode_biguints};
+use crate::public_key::io::{decode_biguint_array, encode_biguints};
 use crate::public_key::primes::{random_nonzero_below, MAX_NONCE_DRAWS};
 use crate::public_key::rfc6979::{bits_to_int, NonceGenerator};
 use crate::Csprng;
@@ -163,10 +163,7 @@ impl EcdsaPublicKey {
     /// `u₁·G + u₂·∞ = u₁·G`, which anyone can satisfy from public data.
     #[must_use]
     pub fn from_wire_bytes(curve: CurveParams, bytes: &[u8]) -> Option<Self> {
-        let q = curve.decode_point(bytes)?;
-        if !curve.is_valid_public_point(&q) {
-            return None;
-        }
+        let q = curve.decode_public_point(bytes)?;
         Some(Self { curve, q })
     }
 
@@ -534,13 +531,8 @@ impl EcdsaSignature {
     /// structure does not carry the curve.
     #[must_use]
     pub fn from_der(der: &[u8]) -> Option<Self> {
-        let mut fields = decode_biguints(der)?.into_iter();
-        let r = fields.next()?;
-        let s = fields.next()?;
-        if fields.next().is_some() || r.is_zero() || s.is_zero() {
-            return None;
-        }
-        Some(Self { r, s })
+        let [r, s] = decode_biguint_array(der)?;
+        (!r.is_zero() && !s.is_zero()).then_some(Self { r, s })
     }
 
     /// The crate-defined signature blob. For ECDSA this is byte-identical to

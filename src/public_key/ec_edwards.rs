@@ -528,7 +528,8 @@ fn scalar_mul_with_table(
     result.to_affine(fld)
 }
 
-fn cached_ed25519() -> &'static TwistedEdwardsCurve {
+/// The Ed25519 curve, built once for the process.
+pub(crate) fn cached_ed25519() -> &'static TwistedEdwardsCurve {
     static CURVE: OnceLock<TwistedEdwardsCurve> = OnceLock::new();
     CURVE.get_or_init(ed25519)
 }
