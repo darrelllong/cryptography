@@ -145,7 +145,7 @@ classify() {
         /^[._A-Za-z0-9$]+:/ { label[substr($0, 1, index($0, ":") - 1)] = FNR }
         # A function label, as against a local one: the symbol a body
         # was extracted for, or a callee appended after it.
-        /^_/ { owner_name = substr($0, 1, index($0, ":") - 1); sub(/17h[0-9a-f]+E$/, "", owner_name); within[FNR] = owner_name }
+        /^[_A-Za-z][._A-Za-z0-9$]*:/ && !/^L/ { owner_name = substr($0, 1, index($0, ":") - 1); sub(/17h[0-9a-f]+E$/, "", owner_name); within[FNR] = owner_name }
         END {
             for (i = 1; i <= lines; i++) {
                 if (!(i in branch)) continue

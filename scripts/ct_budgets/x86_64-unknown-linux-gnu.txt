@@ -43,13 +43,22 @@
 # and depends on the decapsulation key alone. No ring word, syndrome, locator
 # coefficient, Reed-Muller sum or decoded byte selects a branch or an address.
 # hqc-decaps is 237.
+# tag-comparison is 5 and des-ct is 1 under rustc 1.100.1, with the callees
+# LLVM emits as aliases followed to the function that carries their code:
+# SHA-256's update is an alias of SHA-224's, and DesCt::new of Des::new. The
+# two conditions in update test the message length, at entry and after each
+# block; the other three of tag-comparison are the key length against the
+# block, the tag length against the digest and SHA-256's padding position.
+# The condition in Des::new tests is_weak_or_semi_weak_key's result, which
+# compares the key with all sixteen listed keys without short-circuit and is
+# what the constructor returns.
 #
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
-tag-comparison 3
+tag-comparison 5
 aes128-ct 0
 camellia128-ct 0
 cast128-ct 22
-des-ct 0
+des-ct 1
 grasshopper-ct 0
 magma-ct 0
 present80-ct 0
