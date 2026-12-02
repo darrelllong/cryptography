@@ -66,7 +66,6 @@ fn length_prefixed(blob: &[u8], rest: &[u8]) -> Vec<u8> {
     out
 }
 
-
 /// `fuzz_hpke` reads each field as a length byte followed by that many bytes.
 /// The first byte selects the AEAD and the mode: `selector % 3` the AEAD,
 /// `(selector / 3) % 4` the mode.
@@ -78,7 +77,6 @@ fn hpke_input(selector: u8, fields: &[&[u8]]) -> Vec<u8> {
     }
     out
 }
-
 
 /// `fuzz_explicit_curve` reads `[selector][u16 len][value]`. A selector whose
 /// `which` field is 7 replaces nothing, so the named curve the low bits pick
@@ -95,7 +93,6 @@ fn explicit_curve_input(selector: u8, value: &[u8]) -> Vec<u8> {
     out
 }
 
-
 /// `fuzz_key_pair` reads `[selector][48-byte seed][48-byte seed][message]`.
 /// The two seeds must differ in their first 32 bytes, which is all Ed25519
 /// takes of them.
@@ -106,7 +103,6 @@ fn key_pair_input(selector: u8, message: &[u8]) -> Vec<u8> {
     out.extend_from_slice(message);
     out
 }
-
 
 /// `fuzz_counter_reuse` reads
 /// `[selector][32-byte key][24-byte nonce][4-byte counter][data]`.
@@ -125,7 +121,10 @@ fn main() {
     // Finite-field groups: toy sizes keep the seeds small and the fuzzer fast.
     let dsa_params = Dsa::generate_toy_params(&mut rng, 512).expect("toy DSA group");
     let (dsa_pk, dsa_sk) = Dsa::generate(&dsa_params, &mut rng);
-    let (_, dsa_sk2) = Dsa::generate(&dsa_params, &mut rng);
+    // A second key pair is drawn and dropped: every later key comes from the
+    // same DRBG stream, so the seeds kept under `fuzz/seeds/` are reproduced
+    // only with this draw in its place.
+    let _ = Dsa::generate(&dsa_params, &mut rng);
     let dh_params = Dh::generate_toy_params(&mut rng, 512).expect("toy DH group");
     let (dh_pk, dh_sk) = Dh::generate(&dh_params, &mut rng);
     let (_, dh_sk2) = Dh::generate(&dh_params, &mut rng);
@@ -144,7 +143,6 @@ fn main() {
         "toy_pair",
         &length_prefixed(&dh_sk.to_key_blob(), &dh_sk2.to_key_blob()),
     );
-    let _ = dsa_sk2;
 
     // fuzz_ecies: [48-byte seed][at][bit][u16 len][blob][plaintext].
     let (_, ecies_sk) = Ecies::generate(p256(), &mut rng);
@@ -410,13 +408,21 @@ fn main() {
         b"",
     ];
     write("fuzz_hpke", "aes128gcm_base", &hpke_input(0, &hpke_fields));
-    write("fuzz_hpke", "chacha20poly1305_psk", &hpke_input(5, &hpke_fields));
+    write(
+        "fuzz_hpke",
+        "chacha20poly1305_psk",
+        &hpke_input(5, &hpke_fields),
+    );
     write("fuzz_hpke", "aes256gcm_auth", &hpke_input(7, &hpke_fields));
-    write("fuzz_hpke", "aes128gcm_authpsk", &hpke_input(9, &hpke_fields));
+    write(
+        "fuzz_hpke",
+        "aes128gcm_authpsk",
+        &hpke_input(9, &hpke_fields),
+    );
 
     // fuzz_explicit_curve: one selector byte carries both fields the target
-    // reads — `(selector >> 3) % 8` picks which parameter is replaced, and
-    // `selector % 6` picks the curve — so each seed's byte is the value that
+    // reads. `(selector >> 3) % 8` picks which parameter is replaced and
+    // `selector % 6` picks the curve, so each seed's byte is the value that
     // satisfies both. A `which` of 7 replaces nothing, which is the case that
     // requires a named curve to pass its own validation.
     for (name, selector) in [

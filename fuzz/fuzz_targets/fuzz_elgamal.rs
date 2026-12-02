@@ -2,7 +2,7 @@
 //! construction succeeds, verify encrypt/decrypt roundtrip.
 //!
 //! from_secret_exponent checks primality internally, so most inputs return
-//! None — that is fine; we are primarily testing no-panic on arbitrary inputs.
+//! None, and for those the target only checks that nothing panics.
 //! When construction succeeds the roundtrip invariant is enforced:
 //!   decrypt_raw(encrypt_with_nonce(m, r)) == m
 #![no_main]

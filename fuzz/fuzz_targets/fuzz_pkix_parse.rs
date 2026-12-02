@@ -80,22 +80,9 @@ fn pem(label: &str, payload: &[u8]) -> String {
 macro_rules! container {
     ($name:literal, $payload:expr, $label:literal,
      der: $der:expr, ber: $ber:expr, pem: $pem:expr, to_der: $to_der:expr, to_pem: $to_pem:expr) => {{
-        idempotent(concat!($name, " DER"), $payload, $der, $to_der);
         idempotent(concat!($name, " BER"), $payload, $ber, $to_der);
-        let hostile = String::from_utf8_lossy($payload).into_owned();
-        idempotent(
-            concat!($name, " PEM text"),
-            hostile.as_bytes(),
-            |b| $pem(std::str::from_utf8(b).ok()?),
-            $to_pem,
-        );
-        let wrapped = pem($label, $payload);
-        idempotent(
-            concat!($name, " PEM"),
-            wrapped.as_bytes(),
-            |b| $pem(std::str::from_utf8(b).ok()?),
-            $to_pem,
-        );
+        container!($name, $payload, $label,
+            der: $der, pem: $pem, to_der: $to_der, to_pem: $to_pem);
     }};
     ($name:literal, $payload:expr, $label:literal,
      der: $der:expr, pem: $pem:expr, to_der: $to_der:expr, to_pem: $to_pem:expr) => {{

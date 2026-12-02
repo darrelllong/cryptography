@@ -1,12 +1,19 @@
 //! Explicit elliptic-curve domain parameters, the invalid-curve surface.
 //!
 //! `CurveParams::from_explicit` is what accepts parameters this crate did not
-//! choose, so it is the gate an invalid-curve attack has to pass. Layout:
-//! `[selector][u16 len][value]...` — seven values in the order `p`/`f(x)`,
-//! `a`, `b`, `n`, `h`, `Gx`, `Gy`, with the selector picking the field kind
-//! and, when the input is short, a named curve whose parameters are perturbed
-//! instead. Perturbing a real curve is what reaches the deep checks: random
-//! bytes almost never give a field size the security-level step admits.
+//! choose, so it is the gate an invalid-curve attack has to pass. The top bit
+//! of the selector byte picks one of two layouts.
+//!
+//! Clear, `[selector][u16 len][value]`: a named curve, `selector % 6`, with
+//! one parameter replaced by the value. `(selector >> 3) % 8` picks which of
+//! `p`, `a`, `b`, `n`, `Gx`, `Gy`, `h`; 7 replaces nothing. Perturbing a real
+//! curve is what reaches the deep checks: random bytes almost never give a
+//! field size the security-level step admits.
+//!
+//! Set, `[selector][u16 len][value]...`: six values in the order `p` or
+//! `f(x)`, `a`, `b`, `n`, `Gx`, `Gy`. Bit 6 of the selector picks a binary
+//! field of degree `16 * (selector & 0x3f)`, and the cofactor is the
+//! selector byte itself.
 //!
 //! What must hold of an accepted curve: the base point lies on it and in the
 //! prime-order subgroup, so it is a valid public point; the order is what
@@ -111,8 +118,7 @@ fuzz_target!(|data: &[u8]| {
             // come back as the curve it names.
             _ => (p, a, b, n, gx, gy),
         };
-        let curve =
-            CurveParams::from_explicit(ExplicitField::Prime(p), a, b, n, cofactor, gx, gy);
+        let curve = CurveParams::from_explicit(ExplicitField::Prime(p), a, b, n, cofactor, gx, gy);
         if which == 7 {
             let curve = curve.expect("a named curve failed its own validation");
             assert!(
@@ -126,7 +132,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
 
-    // Seven values straight from the input, over a prime or a binary field.
+    // Six values straight from the input, over a prime or a binary field,
+    // and the selector as the cofactor.
     let modulus = BigUint::from_be_bytes(take(&mut data, 80));
     let a = BigUint::from_be_bytes(take(&mut data, 80));
     let b = BigUint::from_be_bytes(take(&mut data, 80));

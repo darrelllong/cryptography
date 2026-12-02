@@ -1,7 +1,8 @@
 //! Fuzz EdDSA (generic twisted-Edwards) on the ed25519 curve using SHA-512.
 //!
-//! Invariants match fuzz_ecdsa: sign-verify roundtrip and wrong-message
-//! rejection.
+//! Layout: `[32-byte secret scalar][32-byte nonce][message]`. A signature
+//! made with an accepted scalar and nonce verifies under its message, and
+//! does not verify once the message's first bit is flipped.
 #![no_main]
 
 use cryptography::{

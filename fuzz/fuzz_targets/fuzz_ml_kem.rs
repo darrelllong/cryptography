@@ -12,6 +12,9 @@
 //! the same randomness.
 #![no_main]
 
+mod common;
+
+use common::flipped;
 use cryptography::public_key::ml_kem::{
     MlKem, MlKemCiphertext, MlKemParameterSet, MlKemPrivateKey, MlKemPublicKey,
 };
@@ -21,13 +24,6 @@ use libfuzzer_sys::fuzz_target;
 const SEED: usize = 64;
 const RAND: usize = 32;
 const MIN: usize = 3 + SEED + RAND;
-
-fn flipped(bytes: &[u8], at: usize, bit: u8) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    let index = at % out.len();
-    out[index] ^= 1 << (bit % 8);
-    out
-}
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < MIN {

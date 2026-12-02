@@ -3,15 +3,13 @@
 //! Uses hardcoded primes p ≡ q ≡ 3 (mod 4) so encryption is always
 //! exercisable.  The message is arbitrary bytes from the corpus.
 //!
-//! Invariant: decrypt(encrypt(msg)) == msg
+//! Invariant: decrypt(encrypt(msg)) == msg as integers. `encrypt` reads the
+//! message as a big-endian integer and `decrypt` returns that integer's
+//! minimal encoding, so leading zero bytes of the message do not come back.
 #![no_main]
 
 use cryptography::public_key::cocks::{Cocks, CocksPrivateKey, CocksPublicKey};
 use cryptography::vt::BigUint;
-// Note: encrypt(msg) converts msg bytes to a BigUint (strips leading zeros).
-// decrypt returns the canonical big-endian bytes of that BigUint (also no
-// leading zeros).  The roundtrip therefore preserves the *integer* value, not
-// the original byte string.  We compare BigUint values, not byte slices.
 use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
 
@@ -33,9 +31,6 @@ fuzz_target!(|data: &[u8]| {
 
     if let Some(ct) = pk.encrypt(data) {
         let recovered = sk.decrypt(&ct);
-        // Compare the integer values: leading-zero bytes in `data` are stripped
-        // by from_be_bytes, so the byte slices may differ even on a correct
-        // roundtrip.
         let msg_int = BigUint::from_be_bytes(data);
         let rec_int = BigUint::from_be_bytes(&recovered);
         assert_eq!(

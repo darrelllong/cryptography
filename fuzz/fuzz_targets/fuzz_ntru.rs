@@ -12,6 +12,9 @@
 //! ciphertexts re-encode to the bytes they were parsed from.
 #![no_main]
 
+mod common;
+
+use common::flipped;
 use cryptography::vt::{
     NtruEes1087Ep1, NtruEes1087Ep1Ciphertext, NtruEes1087Ep1PrivateKey, NtruEes1087Ep1PublicKey,
     NtruEes1087Ep2, NtruEes1087Ep2Ciphertext, NtruEes1087Ep2PrivateKey, NtruEes1087Ep2PublicKey,
@@ -33,13 +36,6 @@ use std::sync::OnceLock;
 
 const SETS: u8 = 13;
 const SEED: usize = 48;
-
-fn flipped(bytes: &[u8], at: usize, bit: u8) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    let index = at % out.len();
-    out[index] ^= 1 << (bit % 8);
-    out
-}
 
 macro_rules! ees {
     ($name:literal, $scheme:ty, $pk:ty, $sk:ty, $ct:ty, $rng:expr, $msg:expr, $at:expr, $bit:expr) => {{

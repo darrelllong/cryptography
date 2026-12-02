@@ -1,13 +1,14 @@
 //! HPKE (RFC 9180) setup, sealing and opening on arbitrary inputs.
 //!
-//! Layout: `[selector][ikmR][ikmS][psk][info][aad][message][enc][ciphertext]`,
-//! each variable-length field taken from the remaining bytes by a length byte.
-//! The selector picks the AEAD and the mode.
+//! Layout: `[selector][ikmR][ikmS][psk][psk_id][info][aad][message][enc]
+//! [ciphertext]`, each field but the last taken from the remaining bytes by
+//! a length byte, and the ciphertext being what is left. The selector picks
+//! the AEAD (`selector % 3`) and the mode (`(selector / 3) % 4`).
 //!
 //! What must hold: a context opens what the matching context sealed, and
 //! nothing else. So the round trip is checked, and then the fuzzer's own `enc`
-//! and ciphertext are handed to a receiver, which must either refuse or — in
-//! the vanishing case where the fuzzer found a valid pair — return a plaintext
+//! and ciphertext are handed to a receiver, which must either refuse or, in
+//! the vanishing case where the fuzzer found a valid pair, return a plaintext
 //! without the sealed one's associated data being reused. A refused `open`
 //! must not advance the sequence number, or the next legitimate message would
 //! be opened under the wrong nonce.
@@ -99,7 +100,9 @@ fuzz_target!(|data: &[u8]| {
         0 => Hpke::setup_receiver(aead, enc, &recipient, info),
         1 => Hpke::setup_receiver_psk(aead, enc, &recipient, info, psk, psk_id),
         2 => Hpke::setup_receiver_auth(aead, enc, &recipient, info, &sender_public),
-        _ => Hpke::setup_receiver_auth_psk(aead, enc, &recipient, info, psk, psk_id, &sender_public),
+        _ => {
+            Hpke::setup_receiver_auth_psk(aead, enc, &recipient, info, psk, psk_id, &sender_public)
+        }
     };
 
     let Some(mut receiver_context) = receiver(&enc) else {
@@ -122,7 +125,11 @@ fuzz_target!(|data: &[u8]| {
         receiver_context.open(aad, &altered).is_none(),
         "a tampered ciphertext opened"
     );
-    assert_eq!(receiver_context.sequence(), 0, "a refusal moved the sequence");
+    assert_eq!(
+        receiver_context.sequence(),
+        0,
+        "a refusal moved the sequence"
+    );
 
     let opened = receiver_context.open(aad, &sealed).expect("open");
     assert_eq!(opened, message, "the round trip lost the message");

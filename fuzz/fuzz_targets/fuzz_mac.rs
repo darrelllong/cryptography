@@ -10,19 +10,13 @@
 //! probability over uniform keys, not a property of every key.
 #![no_main]
 
+mod common;
+
+use common::flip;
 use cryptography::{Aes128, Aes256, Cmac, Gmac, GmacVt, Hmac, Poly1305, Sha256};
 use libfuzzer_sys::fuzz_target;
 
 const MACS: u8 = 6;
-
-fn flip(buf: &mut [u8], at: usize, bit: u8) -> bool {
-    if buf.is_empty() {
-        return false;
-    }
-    let index = at % buf.len();
-    buf[index] ^= 1 << (bit % 8);
-    true
-}
 
 /// `verify` must accept `tag` for `message` and refuse one flipped bit in
 /// either.

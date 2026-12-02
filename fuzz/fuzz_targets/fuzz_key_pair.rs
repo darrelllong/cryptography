@@ -9,10 +9,10 @@
 //! than the encapsulated secret.
 //!
 //! ML-KEM also has an import to exercise. FIPS 203 §7.1 step 4 requires a
-//! decapsulation key to be checked against the encapsulation key inside it,
-//! so a key spliced from one pair's secret and another's public part — with
-//! the §7.2 modulus check, the §7.3 hash check and canonical packing all
-//! intact — must be refused by that test and nothing else.
+//! decapsulation key to be checked against the encapsulation key inside it.
+//! A key spliced from one pair's secret and another's public part keeps the
+//! §7.2 modulus check, the §7.3 hash check and canonical packing intact, so
+//! it must be refused by that test and nothing else.
 #![no_main]
 
 use cryptography::public_key::ec::p256;

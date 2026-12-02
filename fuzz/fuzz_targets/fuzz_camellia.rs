@@ -1,50 +1,22 @@
 //! Fuzz Camellia-128/192/256: roundtrip and regular-vs-Ct consistency.
+//!
+//! Layout: `[key size selector][key][16-byte block]`.
 #![no_main]
 
+mod common;
+
 use cryptography::{
-    BlockCipher, Camellia128, Camellia128Ct, Camellia192, Camellia192Ct, Camellia256, Camellia256Ct,
+    Camellia128, Camellia128Ct, Camellia192, Camellia192Ct, Camellia256, Camellia256Ct,
 };
 use libfuzzer_sys::fuzz_target;
 
-macro_rules! roundtrip_pair {
-    ($data:expr, $key_len:expr, $blk_len:expr, $C:ty, $CCt:ty) => {{
-        const K: usize = $key_len;
-        const B: usize = $blk_len;
-        if $data.len() >= K + B {
-            let key: [u8; K] = $data[..K].try_into().unwrap();
-            let pt: [u8; B] = $data[K..K + B].try_into().unwrap();
-
-            let c = <$C>::new(&key);
-            let cct = <$CCt>::new(&key);
-
-            let mut blk = pt;
-            c.encrypt(&mut blk);
-            let ct = blk;
-            c.decrypt(&mut blk);
-            assert_eq!(blk, pt, "{} roundtrip failed", stringify!($C));
-
-            let mut blk2 = pt;
-            cct.encrypt(&mut blk2);
-            assert_eq!(
-                blk2,
-                ct,
-                "{} vs {} encrypt differ",
-                stringify!($C),
-                stringify!($CCt)
-            );
-            cct.decrypt(&mut blk2);
-            assert_eq!(blk2, pt, "{} roundtrip failed", stringify!($CCt));
-        }
-    }};
-}
-
 fuzz_target!(|data: &[u8]| {
-    if data.is_empty() {
+    let Some((&selector, rest)) = data.split_first() else {
         return;
-    }
-    match data[0] % 3 {
-        0 => roundtrip_pair!(&data[1..], 16, 16, Camellia128, Camellia128Ct),
-        1 => roundtrip_pair!(&data[1..], 24, 16, Camellia192, Camellia192Ct),
-        _ => roundtrip_pair!(&data[1..], 32, 16, Camellia256, Camellia256Ct),
+    };
+    match selector % 3 {
+        0 => common::keyed_fast_and_ct("Camellia-128", rest, Camellia128::new, Camellia128Ct::new),
+        1 => common::keyed_fast_and_ct("Camellia-192", rest, Camellia192::new, Camellia192Ct::new),
+        _ => common::keyed_fast_and_ct("Camellia-256", rest, Camellia256::new, Camellia256Ct::new),
     }
 });

@@ -14,6 +14,9 @@
 //! parsed as key blobs, which must not panic.
 #![no_main]
 
+mod common;
+
+use common::flipped;
 use cryptography::public_key::hqc::{
     Hqc, HqcCiphertext, HqcParameterSet, HqcPrivateKey, HqcPublicKey,
 };
@@ -24,13 +27,6 @@ const SEED: usize = 32;
 const MESSAGE: usize = 32;
 const SALT: usize = 16;
 const MIN: usize = 4 + SEED + MESSAGE + SALT;
-
-fn flipped(bytes: &[u8], at: usize, bit: u8) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    let index = at % out.len();
-    out[index] ^= 1 << (bit % 8);
-    out
-}
 
 fuzz_target!(|data: &[u8]| {
     let _ = HqcPublicKey::from_key_blob(data);

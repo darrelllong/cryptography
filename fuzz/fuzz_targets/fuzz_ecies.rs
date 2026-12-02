@@ -6,6 +6,8 @@
 //! [private-key blob][plaintext]`. `fuzz/seeds/fuzz_ecies` seeds the blob.
 #![no_main]
 
+mod common;
+
 use cryptography::{
     public_key::ecies::{EciesPrivateKey, EciesSetup},
     CtrDrbgAes256,
@@ -44,9 +46,7 @@ fuzz_target!(|data: &[u8]| {
         Some(plaintext),
         "ECIES: the honest ciphertext decrypts"
     );
-    let mut bad = ciphertext.clone();
-    let index = at % bad.len();
-    bad[index] ^= 1 << (bit % 8);
+    let bad = common::flipped(&ciphertext, at, bit);
     assert!(
         sk.decrypt(EciesSetup::RECOMMENDED, &bad, &[], &[])
             .is_none(),

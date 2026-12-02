@@ -8,29 +8,22 @@
 //! Layout: `[curve][48-byte seed][48-byte seed][hostile public key bytes]`.
 #![no_main]
 
+mod common;
+
+use common::NAMED_CURVES;
 use cryptography::{
-    public_key::{
-        ec::{
-            b163, b233, b283, b409, b571, k163, k233, k283, k409, k571, p192, p224, p256, p384,
-            p521, secp256k1, CurveParams,
-        },
-        ecdh::{Ecdh, EcdhPublicKey},
-    },
+    public_key::ecdh::{Ecdh, EcdhPublicKey},
     CtrDrbgAes256,
 };
 use libfuzzer_sys::fuzz_target;
 
-const CURVES: [fn() -> CurveParams; 16] = [
-    p192, p224, p256, p384, p521, secp256k1, b163, k163, b233, k233, b283, k283, b409, k409, b571,
-    k571,
-];
 const SEED: usize = 48;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 1 + 2 * SEED {
         return;
     }
-    let curve = CURVES[usize::from(data[0]) % CURVES.len()];
+    let curve = NAMED_CURVES[usize::from(data[0]) % NAMED_CURVES.len()];
     let s1: [u8; SEED] = data[1..1 + SEED].try_into().expect("48 bytes");
     let s2: [u8; SEED] = data[1 + SEED..1 + 2 * SEED].try_into().expect("48 bytes");
     let hostile = &data[1 + 2 * SEED..];

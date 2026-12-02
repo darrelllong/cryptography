@@ -17,6 +17,9 @@
 //! `false` cannot read a decryption that was never authenticated.
 #![no_main]
 
+mod common;
+
+use common::flip;
 use cryptography::{
     Aead, Aes128, Aes128GcmSiv, Aes256, Ccm, ChaCha20Poly1305, Eax, Gcm, GcmVt, Ocb, Siv,
 };
@@ -31,15 +34,6 @@ struct Input<'a> {
     aad: &'a [u8],
     plaintext: &'a [u8],
     hostile_tag: [u8; 16],
-}
-
-fn flip(buf: &mut [u8], at: usize, bit: u8) -> bool {
-    if buf.is_empty() {
-        return false;
-    }
-    let index = at % buf.len();
-    buf[index] ^= 1 << (bit % 8);
-    true
 }
 
 fn exercise<A: Aead>(name: &str, aead: &A, input: &Input<'_>)
@@ -96,7 +90,10 @@ where
     let mut wrong_tag = tag.clone();
     flip(wrong_tag.as_mut(), flip_at, flip_bit);
     let opened = aead.decrypt_in_place(nonce, aad, &mut in_place, &wrong_tag);
-    assert!(!opened, "{name}: accepted a tag with one flipped bit in place");
+    assert!(
+        !opened,
+        "{name}: accepted a tag with one flipped bit in place"
+    );
     assert_eq!(
         in_place, ciphertext,
         "{name}: a refused decryption changed the caller's buffer"

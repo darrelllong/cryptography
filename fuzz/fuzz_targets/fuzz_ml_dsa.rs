@@ -11,6 +11,9 @@
 //! flipped bit (or the parser refuses that).
 #![no_main]
 
+mod common;
+
+use common::flipped;
 use cryptography::public_key::ml_dsa::{
     MlDsa, MlDsaParameterSet, MlDsaPrivateKey, MlDsaPublicKey, MlDsaSignature,
 };
@@ -19,13 +22,6 @@ use libfuzzer_sys::fuzz_target;
 const SEED: usize = 32;
 const RAND: usize = 32;
 const MIN: usize = 3 + SEED + RAND + 1;
-
-fn flipped(bytes: &[u8], at: usize, bit: u8) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    let index = at % out.len();
-    out[index] ^= 1 << (bit % 8);
-    out
-}
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < MIN {
@@ -57,12 +53,9 @@ fuzz_target!(|data: &[u8]| {
         "{params:?}: the honest signature verifies"
     );
 
-    let mut bad_message = message.to_vec();
-    if !bad_message.is_empty() {
-        let index = at % bad_message.len();
-        bad_message[index] ^= 1 << (bit % 8);
+    if !message.is_empty() {
         assert!(
-            !verify(&pk, &bad_message, &sig),
+            !verify(&pk, &flipped(message, at, bit), &sig),
             "{params:?}: a flipped message verified"
         );
     }

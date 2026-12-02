@@ -12,6 +12,9 @@
 //! parsed as a key blob and a signature blob, which must not panic.
 #![no_main]
 
+mod common;
+
+use common::flipped;
 use cryptography::public_key::uov::{
     Uov, UovParameterSet, UovPrivateKey, UovPublicKey, UovSignature, UovVariant,
 };
@@ -21,13 +24,6 @@ const SEED: usize = 32;
 const SALT: usize = 16;
 const PK_SEED: usize = 16;
 const MIN: usize = 4 + SEED + SALT;
-
-fn flipped(bytes: &[u8], at: usize, bit: u8) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    let index = at % out.len();
-    out[index] ^= 1 << (bit % 8);
-    out
-}
 
 fuzz_target!(|data: &[u8]| {
     let _ = UovPublicKey::from_key_blob(data);
@@ -63,7 +59,11 @@ fuzz_target!(|data: &[u8]| {
     };
     assert!(Uov::verify(&pk, message, &sig), "{label}: honest signature");
     assert!(Uov::verify(&epk, message, &sig), "{label}: under epk");
-    let other_form = if sk.is_compact() { sk.expand() } else { sk.compact() };
+    let other_form = if sk.is_compact() {
+        sk.expand()
+    } else {
+        sk.compact()
+    };
     assert_eq!(
         Uov::sign_with_salt(&other_form, message, &salt),
         Some(sig.clone()),
@@ -87,8 +87,8 @@ fuzz_target!(|data: &[u8]| {
             "{label}: a flipped message verified"
         );
     }
-    let bad_sig = UovSignature::from_wire_bytes(params, &flipped(&sig_bytes, at, bit))
-        .expect("same length");
+    let bad_sig =
+        UovSignature::from_wire_bytes(params, &flipped(&sig_bytes, at, bit)).expect("same length");
     assert!(
         !Uov::verify(&pk, message, &bad_sig),
         "{label}: a flipped signature verified"
