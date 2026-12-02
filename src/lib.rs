@@ -431,7 +431,9 @@ pub mod vt {
     pub use crate::public_key::primes::{FfcHash, FfcParameterSize, FfcSeed};
     pub use crate::public_key::rabin::{Rabin, RabinPrivateKey, RabinPublicKey};
     pub use crate::public_key::rsa::{Rsa, RsaPrivateKey, RsaPublicKey};
-    pub use crate::public_key::rsa_pkcs1::{RsaOaep, RsaPss};
+    pub use crate::public_key::rsa_pkcs1::{
+        Pkcs1v15Digest, RsaOaep, RsaPkcs1v15Encrypt, RsaPkcs1v15Sign, RsaPss,
+    };
     pub use crate::public_key::schmidt_samoa::{
         SchmidtSamoa, SchmidtSamoaPrivateKey, SchmidtSamoaPublicKey,
     };

@@ -18,7 +18,8 @@ fixtures.
 | Scheme | Types | Source | Specification followed | Not implemented |
 |---|---|---|---|---|
 | RSA primitive | `Rsa`, `RsaPublicKey`, `RsaPrivateKey` | `rsa.rs` | RFC 8017 §3 (keys) and the maps of §5.1; key generation by FIPS 186-4 B.3.3 under B.3.1 | multi-prime keys, the range checks of §5.1 on the raw maps |
-| RSAES-OAEP, RSASSA-PSS | `RsaOaep<H>`, `RsaPss<H>` | `rsa_pkcs1.rs` | RFC 8017 §7.1, §8.1, §9.1, B.2.1 | RSAES-PKCS1-v1_5, RSASSA-PKCS1-v1_5, an MGF1 hash that differs from the scheme hash |
+| RSAES-OAEP, RSASSA-PSS | `RsaOaep<H>`, `RsaPss<H>` | `rsa_pkcs1.rs` | RFC 8017 §7.1, §8.1, §9.1, B.2.1 | an MGF1 hash that differs from the scheme hash |
+| RSAES-PKCS1-v1_5, RSASSA-PKCS1-v1_5 | `RsaPkcs1v15Encrypt`, `RsaPkcs1v15Sign<H>`, `Pkcs1v15Digest` | `rsa_pkcs1.rs` | RFC 8017 §7.2, §8.2, §9.2 | MD2, a verifier that reads a `DigestInfo` in BER (§9.2 Note 2) or without `NULL` parameters |
 | DSA | `Dsa`, `DsaParams`, `DsaPublicKey`, `DsaPrivateKey`, `DsaSignature` | `dsa.rs`, `primes.rs` | FIPS 186-4 §4.6, §4.7, A.1.1.2, A.1.1.3, A.2.3, A.2.4; RFC 6979 §3.2 | SHA-1 domain parameters, the provable-prime construction of A.1.2 |
 | Finite-field Diffie-Hellman | `Dh`, `DhParams`, `DhPublicKey`, `DhPrivateKey` | `dh.rs`, `primes.rs` | SP 800-56A Rev. 3 §5.7.1.1, §5.6.2.3.1, §5.5.1.1 | the key-agreement schemes of §6, a KDF, key confirmation, the safe-prime groups of Appendix D |
 | ElGamal encryption | `ElGamal`, `ElGamalPublicKey`, `ElGamalPrivateKey`, `ElGamalCiphertext` | `elgamal.rs` | ElGamal (1985), the encryption map | the signature scheme of the same paper, any padding |
@@ -293,16 +294,19 @@ two-class timing experiments on `X25519::scalar_mult` and
 classes and the runs that did not. For X25519 it records one processor that
 separates scalars by how often the ladder's conditional swap fires.
 
-Two smaller pieces use masks: OAEP decoding folds its three failure conditions
-into one mask over a full scan of the data block (RFC 8017 §7.1.2 step 3g),
-and the ECIES tag check uses `ct::constant_time_eq_mask`, the comparison the
-script's `tag-comparison` claim reads.
+Three smaller pieces use masks: OAEP decoding folds its three failure
+conditions into one mask over a full scan of the data block (RFC 8017 §7.1.2
+step 3g), RSAES-PKCS1-v1_5 decoding folds its four into one mask over a full
+scan of the encoded message (§7.2.2 step 3), and the ECIES tag check uses
+`ct::constant_time_eq_mask`, the comparison the script's `tag-comparison`
+claim reads.
 
 ### Variable-time operations
 
 | Operation | Secret | What the running time and memory access depend on |
 |---|---|---|
 | RSA private operation | $d_P$, $d_Q$, and $d$ on the fault fallback | rump's windowed exponentiation: the sequence of squarings and multiplications follows the exponent. `decrypt_raw_blinded` hides the ciphertext from that exponentiation, not the exponent |
+| RSAES-PKCS1-v1_5 decryption | the encoded message | the private operation; the limb count of its result, one fewer for each leading 64-bit limb of the encoded message that is zero (for $k \equiv 1 \pmod 8$ that limb is the first byte alone, the first condition of §7.2.2 step 3); whether the decoding succeeds; the length of the message returned |
 | RSA, Paillier, Rabin, Cocks, Schmidt-Samoa key generation | the primes | the number of candidates the prime search rejects |
 | DSA signing | $k$ | the exponentiation $g^k$ (bit length and Hamming weight of $k$) and the inversion $k^{-1} \bmod q$ |
 | DH agreement | $x$ | the exponentiation $y^x$ with a peer-chosen base |
@@ -340,8 +344,9 @@ are not entries.
 - The ladder wipes its clamped scalar and final-step intermediates. Ed25519
   signing wipes the nonce, its digest and the reduced scalars. The RFC 6979
   generator wipes its HMAC key, state and candidates. OAEP wipes the encoded
-  message, seed, masks and data block. ECIES holds $Z$, the keying data and
-  the recomputed tag in buffers that wipe on drop.
+  message, seed, masks and data block. RSAES-PKCS1-v1_5 wipes the encoded
+  message and the padding string `encrypt_rng` draws. ECIES holds $Z$, the
+  keying data and the recomputed tag in buffers that wipe on drop.
 - Encoders of private keys wipe their intermediate buffers.
 
 What an operation returns belongs to the caller and is not wiped: a shared
@@ -359,9 +364,10 @@ Weierstrass, Edwards-DH and Edwards-ElGamal private keys do not implement
 
 ### RSA
 
-Source: `rsa.rs` (primitive), `rsa_pkcs1.rs` (OAEP, PSS), `rsa_io.rs`
-(encodings). Specifications: [RFC 8017](pubs/rfc8017-pkcs1-v2_2.pdf) and, for
-key generation, [FIPS 186-4](pubs/fips186-4.pdf) Appendix B.3.
+Source: `rsa.rs` (primitive), `rsa_pkcs1.rs` (OAEP, PSS, PKCS #1 v1.5),
+`rsa_io.rs` (encodings). Specifications:
+[RFC 8017](pubs/rfc8017-pkcs1-v2_2.pdf) and, for key generation,
+[FIPS 186-4](pubs/fips186-4.pdf) Appendix B.3.
 
 ```math
 n = pq,\qquad d \equiv e^{-1} \pmod{\lambda(n)},\qquad \lambda(n) = \mathrm{lcm}(p-1,\ q-1)
@@ -408,8 +414,9 @@ $n$, which is always the case for $n \le 65537$.
 **The raw operations** are RSAEP and RSADP without their range checks.
 `encrypt_raw` computes `mod_pow(message, e, n)` and `decrypt_raw` reduces its
 input modulo $p$ and $q$, so an integer at or above $n$ is reduced, not
-refused. Neither enforces a byte-message shape or adds padding. `RsaOaep` and
-`RsaPss` check the ranges RFC 8017 requires.
+refused. Neither enforces a byte-message shape or adds padding. `RsaOaep`,
+`RsaPss`, `RsaPkcs1v15Encrypt` and `RsaPkcs1v15Sign` check the ranges RFC 8017
+requires.
 
 `decrypt_raw` uses the Chinese remainder theorem with cached Montgomery
 contexts for $p$ and $q$:
@@ -461,6 +468,80 @@ signature made with another salt length does not verify. `decrypt` and `sign`
 use the unblinded private operation; `decrypt_rng` and `sign_rng` use
 `decrypt_raw_blinded`.
 
+#### RSAES-PKCS1-v1_5 and RSASSA-PKCS1-v1_5
+
+```math
+EM = \mathtt{00} \parallel \mathtt{02} \parallel PS \parallel \mathtt{00} \parallel M,\qquad C = \mathrm{I2OSP}(\mathrm{OS2IP}(EM)^e \bmod n,\ k)
+```
+
+```math
+EM = \mathtt{00} \parallel \mathtt{01} \parallel PS \parallel \mathtt{00} \parallel T,\qquad T = \mathit{prefix}_H \parallel \mathrm{Hash}(M),\qquad S = \mathrm{I2OSP}(\mathrm{OS2IP}(EM)^d \bmod n,\ k)
+```
+
+```text
+RsaPkcs1v15Encrypt::encrypt(public: &RsaPublicKey, message: &[u8], padding: &[u8]) -> Option<Vec<u8>>
+RsaPkcs1v15Encrypt::encrypt_rng<R: Csprng>(public: &RsaPublicKey, message: &[u8], rng: &mut R) -> Option<Vec<u8>>
+RsaPkcs1v15Encrypt::decrypt(private: &RsaPrivateKey, ciphertext: &[u8]) -> Option<Vec<u8>>
+RsaPkcs1v15Encrypt::decrypt_rng<R: Csprng>(private: &RsaPrivateKey, ciphertext: &[u8], rng: &mut R) -> Option<Vec<u8>>
+
+RsaPkcs1v15Sign::<H>::sign(private: &RsaPrivateKey, message: &[u8]) -> Option<Vec<u8>>
+RsaPkcs1v15Sign::<H>::sign_rng<R: Csprng>(private: &RsaPrivateKey, message: &[u8], rng: &mut R) -> Option<Vec<u8>>
+RsaPkcs1v15Sign::<H>::verify(public: &RsaPublicKey, message: &[u8], signature: &[u8]) -> bool
+
+<H as Pkcs1v15Digest>::DIGEST_INFO_PREFIX: &'static [u8]                 // prefix_H
+```
+
+These are the schemes of RFC 8017 §7.2 and §8.2, with the encoding of §9.2 for
+signatures. RFC 8017 includes both only for compatibility with existing
+applications: §7 requires new applications to support RSAES-OAEP, and §8
+requires RSASSA-PSS in them.
+
+In encryption $PS$ is nonzero bytes. `encrypt_rng` draws them, drawing a zero
+byte again; `encrypt` takes them from the caller, for fixed vectors. In a
+signature $PS$ is bytes `ff` and $T$ is the DER `DigestInfo` that §9.2 Note 1
+prints for the hash function, `DIGEST_INFO_PREFIX` followed by the hash value.
+`H` is a `Pkcs1v15Digest`, a sealed trait implemented for the hash functions
+of that note which the crate has:
+
+| `H` | Prefix | $tLen$ | Smallest $k$, $tLen + 11$ |
+|---|---|---|---|
+| `Md5` | 18 bytes | 34 | 45 |
+| `Sha1` | 15 bytes | 35 | 46 |
+| `Sha224`, `Sha512_224` | 19 bytes | 47 | 58 |
+| `Sha256`, `Sha512_256` | 19 bytes | 51 | 62 |
+| `Sha384` | 19 bytes | 67 | 78 |
+| `Sha512` | 19 bytes | 83 | 94 |
+
+| Quantity | Value |
+|---|---|
+| Ciphertext, signature | $k$ bytes |
+| Encryption $PS$ | $k - mLen - 3$ bytes, at least 8 |
+| Maximum message | $k - 11$ bytes: 245 for a 2048-bit key, 117 for a 1024-bit key |
+| Signature $PS$ | $k - tLen - 3$ bytes, at least 8 |
+
+| Operation | Refuses |
+|---|---|
+| `encrypt`, `encrypt_rng` | a message longer than $k - 11$ bytes (§7.2.1 step 1); `encrypt` also a padding string that is not $k - mLen - 3$ bytes or holds a zero byte |
+| `decrypt`, `decrypt_rng` | a ciphertext that is not $k$ bytes, a modulus with $k < 11$, a representative $c \ge n$ (§7.2.2 steps 1 and 2b), and each decoding failure of step 3: a first byte that is not `00`, a second that is not `02`, no `00` after $PS$, a $PS$ shorter than 8 bytes |
+| `sign`, `sign_rng` | a modulus with $k < tLen + 11$ (§9.2 step 3) |
+| `verify` | a signature that is not $k$ bytes, a representative $s \ge n$ (§8.2.2 steps 1 and 2b), a modulus `sign` refuses, and every encoded message but the one §9.2 gives for the message |
+
+`verify` builds the encoded message again and compares all $k$ bytes (§8.2.2
+steps 3 and 4). It parses nothing: a signature whose `DigestInfo` is BER that
+is not DER (§9.2 Note 2), or is followed by further bytes, does not verify.
+Neither does one whose `DigestInfo` omits the `NULL` parameters. Appendix B.1
+has implementations accept the SHA identifiers with and without parameters
+where an `AlgorithmIdentifier` is read; the comparison reads none, and B.1's
+exception fixes `NULL` in the `DigestInfo` of this encoding.
+
+A key and a message have one signature, which `sign` and `sign_rng` both
+return. `decrypt` and `decrypt_rng` return the same `None` for every refusal.
+`decrypt` and `sign` use the unblinded private operation; `decrypt_rng` and
+`sign_rng` use `decrypt_raw_blinded`. `encrypt_rng` panics when one byte of
+$PS$ is drawn as zero 32 times in a row. A working generator does that to one
+byte with probability $2^{-256}$, so to a $PS$ of $k - mLen - 3$ bytes with
+probability at most $(k - mLen - 3) \cdot 2^{-256}$.
+
 #### RSA key encodings
 
 ```text
@@ -486,8 +567,11 @@ The encoders return `Vec<u8>` or `String`; every decoder returns
 - A version 2 PKCS #8 `publicKey` must match the private key's $(n, e)$.
 
 ```rust
-use cryptography::vt::{BigUint, Rsa, RsaOaep, RsaPrivateKey, RsaPss, RsaPublicKey};
-use cryptography::{CtrDrbgAes256, Sha256};
+use cryptography::vt::{
+    BigUint, Rsa, RsaOaep, RsaPkcs1v15Encrypt, RsaPkcs1v15Sign, RsaPrivateKey, RsaPss,
+    RsaPublicKey,
+};
+use cryptography::{CtrDrbgAes256, Sha1, Sha256};
 
 let mut rng = CtrDrbgAes256::new(&[0x11; 48]);
 let (public, private) = Rsa::generate(&mut rng, 1024).expect("even size of at least 32 bits");
@@ -511,6 +595,22 @@ let signature = RsaPss::<Sha256>::sign_rng(&private, b"message", 32, &mut rng).u
 assert!(RsaPss::<Sha256>::verify(&public, b"message", &signature, 32));
 assert!(!RsaPss::<Sha256>::verify(&public, b"message", &signature, 20));
 assert!(!RsaPss::<Sha256>::verify(&public, b"changed", &signature, 32));
+
+// PKCS #1 v1.5 encryption: at most k - 11 = 117 message bytes.
+let ciphertext = RsaPkcs1v15Encrypt::encrypt_rng(&public, b"attack at dawn", &mut rng).unwrap();
+assert_eq!(ciphertext.len(), 128);
+let opened = RsaPkcs1v15Encrypt::decrypt_rng(&private, &ciphertext, &mut rng);
+assert_eq!(opened.as_deref(), Some(&b"attack at dawn"[..]));
+assert!(RsaPkcs1v15Encrypt::encrypt_rng(&public, &[0; 117], &mut rng).is_some());
+assert!(RsaPkcs1v15Encrypt::encrypt_rng(&public, &[0; 118], &mut rng).is_none());
+
+// PKCS #1 v1.5 signatures: one signature per key and message, and the hash
+// function is part of what is signed.
+let signature = RsaPkcs1v15Sign::<Sha256>::sign_rng(&private, b"message", &mut rng).unwrap();
+assert_eq!(RsaPkcs1v15Sign::<Sha256>::sign(&private, b"message"), Some(signature.clone()));
+assert!(RsaPkcs1v15Sign::<Sha256>::verify(&public, b"message", &signature));
+assert!(!RsaPkcs1v15Sign::<Sha256>::verify(&public, b"changed", &signature));
+assert!(!RsaPkcs1v15Sign::<Sha1>::verify(&public, b"message", &signature));
 
 // Standard containers. Strict DER: one trailing byte is refused.
 let pkcs8 = private.to_pkcs8_pem();

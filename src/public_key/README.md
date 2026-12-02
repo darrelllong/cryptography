@@ -133,7 +133,7 @@ tabulated in `pkix.rs`.
 | File | Scheme | Specification |
 |------|--------|---------------|
 | `rsa.rs` | RSA primitive with CRT decryption | RFC 8017 |
-| `rsa_pkcs1.rs` | RSAES-OAEP and RSASSA-PSS | RFC 8017 |
+| `rsa_pkcs1.rs` | RSAES-OAEP, RSASSA-PSS, RSAES-PKCS1-v1_5 and RSASSA-PKCS1-v1_5 | RFC 8017 |
 | `dh.rs` | Finite-field Diffie-Hellman over a prime-order subgroup | NIST SP 800-56A |
 | `dsa.rs` | DSA with FIPS 186-4 Appendix A domain parameters | FIPS 186-4 |
 | `elgamal.rs` | ElGamal encryption over a safe-prime full group or prime-order subgroup | ElGamal 1985 |

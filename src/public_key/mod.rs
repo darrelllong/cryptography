@@ -28,7 +28,8 @@
 //!
 //! The arithmetic primitives remain directly accessible, and the wrapper layer
 //! adds:
-//! - `rsa_pkcs1` for OAEP encryption and PSS signatures
+//! - `rsa_pkcs1` for OAEP encryption, PSS signatures and the PKCS #1 v1.5
+//!   encryption and signature schemes
 //! - `rsa_io` for standard RSA key serialization (`PKCS #1`, `PKCS #8`,
 //!   `SPKI`) plus an optional flat XML export for symmetry with the other
 //!   schemes

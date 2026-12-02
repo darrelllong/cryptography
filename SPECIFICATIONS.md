@@ -82,6 +82,7 @@ provenance in their headers. The round-3 NTRU response files live in `kat/`;
 |---|---|---|---|---|
 | RSA primitive | keygen, encrypt, decrypt | Rivest–Shamir–Adleman (1978); RFC 8017 §3 key shapes | key derivation and CRT checks in `rsa::tests` | RFC 8017 exponent ranges, CRT fault check, blinding |
 | RSAES-OAEP, RSASSA-PSS | encrypt, decrypt, sign, verify | RFC 8017 §7.1, §8.1 | NIST ACVP KTS-OAEP and CAVP PSS sigver vectors in `rsa_pkcs1::tests` | modulus floors, salt and label rules, decoding refusals |
+| RSAES-PKCS1-v1_5, RSASSA-PKCS1-v1_5 | encrypt, decrypt, sign, verify | RFC 8017 §7.2, §8.2, §9.2 | RFC 8017 prints none. In `rsa_pkcs1::tests`: the encoded messages built by hand from §7.2.1 and §9.2 Note 1, and the installed `openssl` as oracle (`dgst -sign` and `-verify` for each hash function, `pkeyutl -encrypt` and `-decrypt`) | the `k - 11` message bound, modulus floors, one `None` for every decryption error, whole-block comparison on verify |
 | DSA | keygen, sign, verify, domain-parameter validation | FIPS 186-4 | `tests/kat_fips186_dsa.rs` (CAVP key pairs, siggen, sigver), `tests/kat_rfc6979.rs`; CAVP domain parameters accepted and a wrong generator refused in `dsa::tests` | domain-parameter validation, nonce draw bound, refusal of `r` or `s` = 0 |
 | Diffie-Hellman | keygen, agree | SP 800-56A Rev. 3 §5.7.1.1 | `tests/kat_kas_ffc.rs` (CAVP KAS FFC) | partial public-key validation, small-subgroup refusal |
 | ECDSA | keygen, sign, verify | FIPS 186-5 (SEC 1 v2.0 arithmetic) | `tests/kat_rfc6979.rs` (deterministic vectors), CAVP-style checks in `ecdsa::tests` | identity and off-curve keys refused, high-`s` accepted on verify, strict and BER DER decoders |
@@ -121,6 +122,11 @@ signed, is listed once and said to do both.
 | RSAES-OAEP | decrypt refusals | `oaep_decrypt_rejects_each_step_3g_condition`, `oaep_rejects_wrong_label` |
 | RSASSA-PSS | sign, verify | `pss_sign_and_verify`; `nist_cavp_pss_sigver_sha1_vector_passes` (known answer) |
 | RSASSA-PSS | verify refusals | `pss_verify_rejects_trailer_top_bits_and_separator_tampering` |
+| RSAES-PKCS1-v1_5 | encrypt, decrypt | `pkcs1v15_ciphertext_carries_the_section_7_2_1_block_built_by_hand`, `pkcs1v15_encrypt_and_decrypt_round_trip_at_1024_and_2048_bits`; `pkcs1v15_encryption_interoperates_with_openssl_pkeyutl` (oracle) |
+| RSAES-PKCS1-v1_5 | encrypt refusals, padding | `pkcs1v15_encrypt_accepts_k_minus_11_octets_and_refuses_one_more`, `pkcs1v15_encrypt_refuses_padding_of_another_length_or_with_a_zero_octet`, `pkcs1v15_encrypt_rng_draws_a_zero_padding_octet_again`, `pkcs1v15_encrypt_rng_reports_a_source_stuck_at_zero` |
+| RSAES-PKCS1-v1_5 | decrypt refusals | `pkcs1v15_decrypt_rejects_each_step_3_condition_with_the_same_none`, `pkcs1v15_decrypt_rejects_a_ciphertext_of_the_wrong_length_or_out_of_range`, `pkcs1v15_modulus_of_eleven_octets_is_the_smallest_that_encrypts` |
+| RSASSA-PKCS1-v1_5 | sign, verify | `pkcs1v15_signature_carries_the_section_9_2_block_built_by_hand`, `pkcs1v15_digest_info_prefixes_are_note_1_and_the_der_of_appendix_a_2_4`, `pkcs1v15_sign_and_verify_round_trip_at_1024_and_2048_bits`; `pkcs1v15_md5_signature_matches_openssl` … `pkcs1v15_sha512_256_signature_matches_openssl` (oracle, one test for each of the eight hash functions) |
+| RSASSA-PKCS1-v1_5 | verify refusals | `pkcs1v15_verify_rejects_every_changed_octet_of_the_encoded_message`, `pkcs1v15_verify_rejects_other_encodings_of_the_same_hash`, `pkcs1v15_verify_rejects_a_signature_made_with_another_hash`, `pkcs1v15_verify_rejects_a_signature_that_is_not_k_octets`, `pkcs1v15_verify_rejects_a_representative_at_or_above_the_modulus`, `pkcs1v15_refuses_a_modulus_too_short_for_the_hash` |
 | DSA | keygen | `keypair_1024_160`, `keypair_every_size` |
 | DSA | sign | `siggen_every_group_every_record`, `a2_1_dsa_1024` and `a2_2_dsa_2048` (RFC 6979) |
 | DSA | verify | `sigver_every_group_every_record` |

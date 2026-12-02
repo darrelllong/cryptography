@@ -826,6 +826,8 @@ Primary root types:
 - `Rsa`
 - `RsaOaep<H>`
 - `RsaPss<H>`
+- `RsaPkcs1v15Encrypt`
+- `RsaPkcs1v15Sign<H>`
 - `Dh`
 - `Dsa`
 - `ElGamal`
@@ -861,6 +863,17 @@ Standards-based wrappers:
 - `RsaPss::<H>::sign_rng(private, message, salt_len, rng)`
 - `RsaPss::<H>::verify(public, message, signature, salt_len)` — `salt_len` is
   RFC 8017's `sLen`; a signature made with another salt length does not verify
+- `RsaPkcs1v15Encrypt::encrypt(public, message, padding)` — for fixed
+  vectors: the caller supplies the `k - mLen - 3` nonzero padding bytes that
+  RFC 8017 §7.2.1 step 2a has generated pseudo-randomly
+- `RsaPkcs1v15Encrypt::encrypt_rng(public, message, rng)` — draws the padding
+- `RsaPkcs1v15Encrypt::decrypt(private, ciphertext)`
+- `RsaPkcs1v15Encrypt::decrypt_rng(private, ciphertext, rng)` — the blinded
+  private operation
+- `RsaPkcs1v15Sign::<H>::sign(private, message)`
+- `RsaPkcs1v15Sign::<H>::sign_rng(private, message, rng)` — the blinded
+  private operation; the signature is the one `sign` returns
+- `RsaPkcs1v15Sign::<H>::verify(public, message, signature)`
 
 RSA serialization:
 
@@ -877,17 +890,27 @@ PSS requires `emLen >= H::OUTPUT_LEN + salt_len + 2`, where
 length. Blinding the private operation does not make the underlying
 big-integer implementation constant-time.
 
-Example: RSA OAEP and PSS. The 1024-bit modulus here keeps the executable
-example small; it is an interoperability fixture, not a deployment-size
-recommendation. Use the size and hash profile specified by the application
-protocol. Raw RSA methods compute modular exponentiation (including reducing
-out-of-range integer inputs); they do not enforce the RFC byte-message shape
-or supply OAEP/PSS encoding. Use the encoded wrappers for their length and
-representative checks.
+`RsaPkcs1v15Encrypt` is RSAES-PKCS1-v1_5 (RFC 8017 §7.2). Its maximum
+plaintext is `k - 11` bytes, and decryption returns the same `None` for every
+error. `RsaPkcs1v15Sign<H>` is RSASSA-PKCS1-v1_5 (§8.2). `H` is `Md5`, `Sha1`,
+`Sha224`, `Sha256`, `Sha384`, `Sha512`, `Sha512_224` or `Sha512_256`, and the
+modulus must satisfy `k >= tLen + 11`, where `tLen` is the length of the DER
+`DigestInfo`: 51 bytes with SHA-256, 83 with SHA-512. The verifier accepts
+only the encoding of §9.2. RFC 8017 includes both schemes only for
+compatibility with existing applications: §7 requires new applications to
+support OAEP, and §8 requires PSS in them.
+
+Example: RSA OAEP, PSS and PKCS #1 v1.5. The 1024-bit modulus here keeps the
+executable example small; it is an interoperability fixture, not a
+deployment-size recommendation. Use the size and hash profile specified by
+the application protocol. Raw RSA methods compute modular exponentiation
+(including reducing out-of-range integer inputs); they do not enforce the RFC
+byte-message shape or supply an encoding. Use the encoded wrappers for their
+length and representative checks.
 
 ```rust
 use cryptography::{CtrDrbgAes256, Sha256, Sha512};
-use cryptography::vt::{Rsa, RsaOaep, RsaPss};
+use cryptography::vt::{Rsa, RsaOaep, RsaPkcs1v15Encrypt, RsaPkcs1v15Sign, RsaPss};
 
 // Fixed seed for a deterministic example only.
 let mut rng = CtrDrbgAes256::new(&[7u8; 48]);
@@ -905,6 +928,19 @@ assert!(RsaOaep::<Sha256>::decrypt_rng(&private, b"wrong label", &ciphertext, &m
 let signature = RsaPss::<Sha512>::sign_rng(&private, b"hello", 32, &mut rng)
     .expect("pss sign");
 assert!(RsaPss::<Sha512>::verify(&public, b"hello", &signature, 32));
+
+// PKCS #1 v1.5: at most k - 11 = 117 message bytes.
+let ciphertext = RsaPkcs1v15Encrypt::encrypt_rng(&public, b"hello", &mut rng)
+    .expect("v1.5 encrypt");
+let plaintext = RsaPkcs1v15Encrypt::decrypt_rng(&private, &ciphertext, &mut rng)
+    .expect("v1.5 decrypt");
+assert_eq!(plaintext, b"hello");
+
+// A key and a message have one v1.5 signature, and it names its hash function.
+let signature = RsaPkcs1v15Sign::<Sha256>::sign_rng(&private, b"hello", &mut rng)
+    .expect("v1.5 sign");
+assert!(RsaPkcs1v15Sign::<Sha256>::verify(&public, b"hello", &signature));
+assert!(!RsaPkcs1v15Sign::<Sha512>::verify(&public, b"hello", &signature));
 ```
 
 #### Diffie-Hellman over finite fields
