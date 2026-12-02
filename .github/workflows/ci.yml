@@ -225,11 +225,11 @@ jobs:
         working-directory: entropy
         run: cargo test --no-default-features
 
-  # The twelve release-only tests (million-iteration RFC 7748 ladders, every
-  # CAVP prime-generation case, FIPS parameter generation at every approved
-  # size, the full NTRU KATs). They take about 8 minutes on a 128-core host,
-  # where each runs on its own core; a 4-core runner shares the cores among
-  # them, so expect roughly 30 to 45 minutes there, the compile included.
+  # Every test a debug run leaves `#[ignore]`d, in release: the
+  # million-iteration RFC 7748 ladders, every CAVP prime-generation case,
+  # FIPS parameter generation at every approved size, the full NTRU, UOV and
+  # HQC replays, the CAST-128 maintenance test, the NTRUEncrypt refusal-rate
+  # experiments and the timing experiments that print rather than assert.
   # Runs weekly and on request, never on a push.
   release-ignored:
     name: release-only ignored tests
