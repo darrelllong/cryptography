@@ -119,18 +119,34 @@ fn increment_le32(block: &mut [u8; 16]) {
     block[..4].copy_from_slice(&ctr.to_le_bytes());
 }
 
-/// RFC 8452 §6 length limits, checked before any plaintext is produced so a
+/// Longest plaintext and longest additional data, in bytes: RFC 8452 §4
+/// fails an encryption `if bytelen(plaintext) > 2^36` or
+/// `bytelen(additional_data) > 2^36`, the `P_MAX` and `A_MAX` of §6. A
+/// `u64`, since 2^36 does not fit a 32-bit `usize`.
+const MAX_INPUT_BYTES: u64 = 1 << 36;
+
+/// The RFC 8452 length limits, checked before any plaintext is produced so a
 /// panic never unwinds past an unwiped buffer.
 fn assert_gcm_siv_lengths(aad_len: usize, text_len: usize) {
-    // Compare as u64 so the `1 << 36` constant does not overflow `usize` on
-    // 32-bit targets (where it would be a compile-time error). On such targets
-    // the RFC 8452 limit is unreachable anyway since `len` maxes out at 2^32-1.
-    assert!(aad_len as u64 <= (1u64 << 36), "AAD exceeds RFC 8452 limit");
     assert!(
-        text_len as u64 <= (1u64 << 36),
+        aad_len as u64 <= MAX_INPUT_BYTES,
+        "AAD exceeds RFC 8452 limit"
+    );
+    assert!(
+        text_len as u64 <= MAX_INPUT_BYTES,
         "plaintext exceeds RFC 8452 limit"
     );
 }
+
+/// Blocks of the key-generating AES output that make up the 16-byte POLYVAL
+/// key, and the bytes each block contributes: RFC 8452 §4 keeps the first
+/// eight bytes of every block and discards the rest.
+const AUTH_KEY_BLOCKS: usize = 2;
+const DERIVED_BYTES_PER_BLOCK: usize = 8;
+
+/// The most significant bit of the tag's last byte: cleared before the tag
+/// is encrypted and set in the initial counter block (RFC 8452 §4).
+const TAG_MSB: u8 = 0x80;
 
 /// RFC 8452 §4 key derivation into caller-owned buffers: `auth_key` receives
 /// the POLYVAL key and `enc_key` (16 or 32 bytes) the message-encryption key.
@@ -145,15 +161,18 @@ fn derive_key_bytes<C: BlockCipher>(
 ) {
     debug_assert!(enc_key.len() == 16 || enc_key.len() == 32);
     let mut block = [0u8; 16];
-    for i in 0..2 + enc_key.len() / 8 {
+    for i in 0..AUTH_KEY_BLOCKS + enc_key.len() / DERIVED_BYTES_PER_BLOCK {
         let i_u32 = u32::try_from(i).expect("counter fits u32");
         block[..4].copy_from_slice(&i_u32.to_le_bytes());
         block[4..].copy_from_slice(nonce);
         keygen.encrypt(&mut block);
-        if i < 2 {
-            auth_key[8 * i..8 * i + 8].copy_from_slice(&block[..8]);
+        let derived = &block[..DERIVED_BYTES_PER_BLOCK];
+        if i < AUTH_KEY_BLOCKS {
+            let at = DERIVED_BYTES_PER_BLOCK * i;
+            auth_key[at..at + DERIVED_BYTES_PER_BLOCK].copy_from_slice(derived);
         } else {
-            enc_key[8 * (i - 2)..8 * (i - 2) + 8].copy_from_slice(&block[..8]);
+            let at = DERIVED_BYTES_PER_BLOCK * (i - AUTH_KEY_BLOCKS);
+            enc_key[at..at + DERIVED_BYTES_PER_BLOCK].copy_from_slice(derived);
         }
     }
     crate::ct::zeroize_slice(block.as_mut_slice());
@@ -206,7 +225,7 @@ fn gcm_siv_tag<C: BlockCipher>(
     for i in 0..12 {
         tag[i] ^= nonce[i];
     }
-    tag[15] &= 0x7f;
+    tag[BLOCK_BYTES - 1] &= !TAG_MSB;
     keys.enc.encrypt(&mut tag);
     tag
 }
@@ -216,7 +235,7 @@ fn gcm_siv_tag<C: BlockCipher>(
 /// blocks are wiped before returning.
 fn aes_ctr_le32_apply<C: BlockCipher>(enc: &C, tag: &[u8; 16], data: &mut [u8]) {
     let mut counter = *tag;
-    counter[15] |= 0x80;
+    counter[BLOCK_BYTES - 1] |= TAG_MSB;
     let mut stream = [0u8; 16];
     for chunk in data.chunks_mut(BLOCK_BYTES) {
         stream = counter;

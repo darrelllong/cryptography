@@ -10,11 +10,17 @@ use crate::BlockCipher;
 /// Block length of the 128-bit block ciphers EAX uses here, in bytes.
 const BLOCK_BYTES: usize = 16;
 
+/// EAX's three OMAC tweaks: `OMAC^0` is taken over the nonce, `OMAC^1` over
+/// the header and `OMAC^2` over the ciphertext.
+const NONCE_TWEAK: u8 = 0;
+const HEADER_TWEAK: u8 = 1;
+const CIPHERTEXT_TWEAK: u8 = 2;
+
 /// `OMAC^t_K(data)`: CMAC over the one-block domain prefix `[t]_16 || data`.
-fn eax_omac<C: BlockCipher>(cmac: &Cmac<C>, domain: u8, data: &[u8]) -> [u8; BLOCK_BYTES] {
+fn eax_omac<C: BlockCipher>(cmac: &Cmac<C>, tweak: u8, data: &[u8]) -> [u8; BLOCK_BYTES] {
     let mut prefixed = Vec::with_capacity(BLOCK_BYTES + data.len());
     prefixed.extend_from_slice(&[0u8; BLOCK_BYTES - 1]);
-    prefixed.push(domain);
+    prefixed.push(tweak);
     prefixed.extend_from_slice(data);
     let mut omac = [0u8; BLOCK_BYTES];
     cmac.compute_into(&prefixed, &mut omac);
@@ -41,7 +47,7 @@ fn ctr_apply<C: BlockCipher>(cipher: &C, initial_counter: &[u8; BLOCK_BYTES], da
 #[inline]
 fn xor3(a: &[u8; BLOCK_BYTES], b: &[u8; BLOCK_BYTES], c: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
     let mut out = [0u8; BLOCK_BYTES];
-    for i in 0..16 {
+    for i in 0..BLOCK_BYTES {
         out[i] = a[i] ^ b[i] ^ c[i];
     }
     out
@@ -87,10 +93,10 @@ impl<C: BlockCipher> Eax<C> {
             "EAX requires a 128-bit block cipher"
         );
 
-        let mut n_tag = eax_omac(&self.cmac, 0, nonce);
-        let mut h_tag = eax_omac(&self.cmac, 1, aad);
+        let mut n_tag = eax_omac(&self.cmac, NONCE_TWEAK, nonce);
+        let mut h_tag = eax_omac(&self.cmac, HEADER_TWEAK, aad);
         ctr_apply(self.cmac.cipher(), &n_tag, data);
-        let mut c_tag = eax_omac(&self.cmac, 2, data);
+        let mut c_tag = eax_omac(&self.cmac, CIPHERTEXT_TWEAK, data);
 
         let tag = xor3(&n_tag, &h_tag, &c_tag);
         // `N` is the CTR start block, and the three OMACs separately would let
@@ -117,9 +123,9 @@ impl<C: BlockCipher> Eax<C> {
             "EAX requires a 128-bit block cipher"
         );
 
-        let mut n_tag = eax_omac(&self.cmac, 0, nonce);
-        let mut h_tag = eax_omac(&self.cmac, 1, aad);
-        let mut c_tag = eax_omac(&self.cmac, 2, data);
+        let mut n_tag = eax_omac(&self.cmac, NONCE_TWEAK, nonce);
+        let mut h_tag = eax_omac(&self.cmac, HEADER_TWEAK, aad);
+        let mut c_tag = eax_omac(&self.cmac, CIPHERTEXT_TWEAK, data);
         let mut expected = xor3(&n_tag, &h_tag, &c_tag);
 
         let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;

@@ -14,6 +14,7 @@
 
 use super::{
     assert_block_128, dbl_block, increment_be32, xor_block16_in_place, xor_in_place, Cmac,
+    PAD_ONE_BIT,
 };
 use crate::BlockCipher;
 
@@ -74,7 +75,7 @@ fn s2v<C: BlockCipher>(mac: &Cmac<C>, components: &[&[u8]], plaintext: &[u8]) ->
         // T = dbl(D) xor pad(S_n).
         let mut t = [0u8; BLOCK_BYTES];
         t[..plaintext.len()].copy_from_slice(plaintext);
-        t[plaintext.len()] = 0x80;
+        t[plaintext.len()] = PAD_ONE_BIT;
         xor_block16_in_place(&mut t, &dbl_block(d));
         mac.compute_into(&t, &mut v);
         crate::ct::zeroize_slice(t.as_mut_slice());

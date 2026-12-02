@@ -75,11 +75,16 @@ const CCM_MIN_TAG_BYTES: usize = 4;
 /// Longest CCM tag, in bytes.
 const CCM_MAX_TAG_BYTES: usize = 16;
 
-/// Shortest key AES key wrap accepts, in bytes (RFC 3394 §2: two 64-bit
-/// blocks), and so the shortest wrapped output is one block longer.
-const KEY_WRAP_MIN_KEY_BYTES: usize = 16;
-/// Shortest wrapped key, in bytes: the integrity block and two data blocks.
-const KEY_WRAP_MIN_WRAPPED_BYTES: usize = 24;
+/// Key wrap works on 64-bit semiblocks, half an AES block each (RFC 3394
+/// §2.1), in bytes.
+const SEMIBLOCK: usize = 8;
+/// Passes the wrap makes over the semiblocks: `For j = 0 to 5` (RFC 3394
+/// §2.2.1 and §2.2.2).
+const KEY_WRAP_PASSES: usize = 6;
+/// Shortest key AES key wrap accepts, in bytes: two semiblocks (RFC 3394 §2).
+const KEY_WRAP_MIN_KEY_BYTES: usize = 2 * SEMIBLOCK;
+/// Shortest wrapped key, in bytes: the integrity semiblock and two of data.
+const KEY_WRAP_MIN_WRAPPED_BYTES: usize = SEMIBLOCK + KEY_WRAP_MIN_KEY_BYTES;
 
 /// Block length of a 64-bit block cipher, in bytes.
 const BLOCK_64_BYTES: usize = 8;
@@ -88,9 +93,15 @@ const BLOCK_64_BYTES: usize = 8;
 /// polynomial for 64-bit blocks (SP 800-38B §5.3).
 const RB_64: u8 = 0x1b;
 
-/// The low coefficients of `u^128 + u^7 + u^2 + u + 1`, CMAC's reduction
-/// polynomial for 128-bit blocks (SP 800-38B §5.3).
+/// The low coefficients of `u^128 + u^7 + u^2 + u + 1`, the reduction
+/// polynomial of CMAC for 128-bit blocks (SP 800-38B §5.3) and of the XTS
+/// tweak field (SP 800-38E).
 const RB_128: u8 = 0x87;
+
+/// The first byte of `10^j` padding, a single 1 bit and then zeros: CMAC's
+/// `Mn* || 10^j` (SP 800-38B §6.2 step 4), `pad(X)` of SIV (RFC 5297 §2.1)
+/// and OCB's `1 || zeros(...)` (RFC 7253 §4.1 to §4.3).
+const PAD_ONE_BIT: u8 = 0x80;
 
 #[inline]
 fn rb_for(block_len: usize) -> u8 {
@@ -212,8 +223,8 @@ fn assert_gcm_aad_and_iv_len(aad: &[u8], iv: &[u8]) {
 fn gf_mul_x_xts(tweak: &mut [u8; BLOCK_128_BYTES]) {
     // SP 800-38E treats tweaks as elements of GF(2^128) encoded little-endian.
     // Multiplication by x is a one-bit left shift across bytes; when a carry
-    // leaves the top bit, reduce by x^128 + x^7 + x^2 + x + 1, which is `0x87`
-    // in this byte order, so the xor lands in `tweak[0]`.
+    // leaves the top bit, reduce by x^128 + x^7 + x^2 + x + 1, whose low
+    // coefficients `RB_128` land in `tweak[0]` in this byte order.
     let mut carry = 0u8;
     for b in tweak.iter_mut() {
         let next = *b >> 7;
@@ -222,7 +233,7 @@ fn gf_mul_x_xts(tweak: &mut [u8; BLOCK_128_BYTES]) {
     }
     // Branch-free reduction: `mask` is 0xFF iff a carry left the top bit.
     let mask = 0u8.wrapping_sub(carry);
-    tweak[0] ^= 0x87 & mask;
+    tweak[0] ^= RB_128 & mask;
 }
 
 #[inline]
@@ -284,7 +295,7 @@ fn ghash_iv<K: HashSubkey>(key: &K, iv: &[u8]) -> [u8; BLOCK_128_BYTES] {
     // SP 800-38D §7.1 fast path: for 96-bit IVs, J0 = IV || 0^31 || 1.
     if iv.len() == GCM_SHORT_IV_BYTES {
         let mut j0 = [0u8; BLOCK_128_BYTES];
-        j0[..12].copy_from_slice(iv);
+        j0[..GCM_SHORT_IV_BYTES].copy_from_slice(iv);
         j0[BLOCK_128_BYTES - 1] = 1;
         return j0;
     }
@@ -430,6 +441,21 @@ fn gcm_decrypt<C: BlockCipher, K: HashSubkey>(
     authentic
 }
 
+/// Shared body of `Gmac::verify` and `GmacVt::verify`.
+///
+/// The genuine tag is wiped: for attacker-chosen `aad` it is a forgery.
+fn gmac_verify<C: BlockCipher, K: HashSubkey>(
+    cipher: &C,
+    nonce: &[u8],
+    aad: &[u8],
+    tag: &[u8],
+) -> bool {
+    let mut expected = gcm_compute_tag::<_, K>(cipher, nonce, aad, &[]);
+    let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
+    crate::ct::zeroize_slice(expected.as_mut_slice());
+    authentic
+}
+
 #[inline]
 fn ccm_l_from_nonce(nonce: &[u8]) -> usize {
     assert!(
@@ -447,17 +473,22 @@ fn assert_ccm_tag_len(tag_len: usize) {
     );
 }
 
+/// Does `value` fit an `l`-octet field? SP 800-38C A.2.1 and A.3 give the
+/// payload length `Q` and the counter `l` octets each (its `q`).
+#[inline]
+fn ccm_fits_field(l: usize, value: u64) -> bool {
+    l >= size_of::<u64>() || value < (1u64 << (8 * l))
+}
+
+/// Write `value` big-endian into the last `l` octets of `block`.
 #[inline]
 fn ccm_pack_len(block: &mut [u8; BLOCK_128_BYTES], l: usize, value: u64) {
-    let needed_bits = l * 8;
     assert!(
-        needed_bits >= 64 || value < (1u64 << needed_bits),
+        ccm_fits_field(l, value),
         "CCM length/counter does not fit in L bytes"
     );
-    for i in 0..l {
-        block[BLOCK_128_BYTES - 1 - i] =
-            u8::try_from((value >> (8 * i)) & 0xff).expect("single byte");
-    }
+    let octets = value.to_be_bytes();
+    block[BLOCK_128_BYTES - l..].copy_from_slice(&octets[octets.len() - l..]);
 }
 
 #[inline]
@@ -486,6 +517,19 @@ fn ccm_counter_block(nonce: &[u8], counter: u64) -> [u8; BLOCK_128_BYTES] {
     ctr
 }
 
+/// SP 800-38C A.2.2: an associated-data length `a` below 2^16 − 2^8 is
+/// encoded as `[a]_16`, two octets.
+const CCM_AAD_TWO_OCTET_LIMIT: u64 = (1 << 16) - (1 << 8);
+/// What precedes `[a]_32` in the six-octet encoding, for a length from
+/// 2^16 − 2^8 up to 2^32 − 1.
+const CCM_AAD_SIX_OCTET_PREFIX: [u8; 2] = [0xff, 0xfe];
+/// What precedes `[a]_64` in the ten-octet encoding, for a length of 2^32 or
+/// more.
+const CCM_AAD_TEN_OCTET_PREFIX: [u8; 2] = [0xff, 0xff];
+
+/// The associated data as CBC-MAC input (SP 800-38C A.2.2): the encoding of
+/// its length, the data, and zeros to a block boundary. No blocks at all when
+/// there is no associated data.
 fn ccm_encode_aad(aad: &[u8]) -> Vec<u8> {
     if aad.is_empty() {
         return Vec::new();
@@ -493,23 +537,18 @@ fn ccm_encode_aad(aad: &[u8]) -> Vec<u8> {
 
     let mut out = Vec::with_capacity(aad.len() + BLOCK_128_BYTES);
     let aad_len = aad.len() as u64;
-    if aad_len < ((1u64 << 16) - (1u64 << 8)) {
-        out.extend_from_slice(
-            &u16::try_from(aad_len)
-                .expect("length range checked")
-                .to_be_bytes(),
-        );
-    } else if aad_len < (1u64 << 32) {
-        out.extend_from_slice(&[0xff, 0xfe]);
-        out.extend_from_slice(&(aad_len as u32).to_be_bytes());
+    if aad_len < CCM_AAD_TWO_OCTET_LIMIT {
+        let short = u16::try_from(aad_len).expect("below 2^16 - 2^8");
+        out.extend_from_slice(&short.to_be_bytes());
+    } else if let Ok(medium) = u32::try_from(aad_len) {
+        out.extend_from_slice(&CCM_AAD_SIX_OCTET_PREFIX);
+        out.extend_from_slice(&medium.to_be_bytes());
     } else {
-        out.extend_from_slice(&[0xff, 0xff]);
+        out.extend_from_slice(&CCM_AAD_TEN_OCTET_PREFIX);
         out.extend_from_slice(&aad_len.to_be_bytes());
     }
     out.extend_from_slice(aad);
-    if !out.len().is_multiple_of(BLOCK_128_BYTES) {
-        out.resize(out.len().next_multiple_of(BLOCK_128_BYTES), 0);
-    }
+    out.resize(out.len().next_multiple_of(BLOCK_128_BYTES), 0);
     out
 }
 
@@ -558,15 +597,8 @@ fn ccm_apply_ctr<C: BlockCipher>(cipher: &C, nonce: &[u8], data: &mut [u8]) {
     crate::ct::zeroize_slice(stream.as_mut_slice());
 }
 
-const AES_KEY_WRAP_DEFAULT_IV: [u8; 8] = [0xA6; 8];
-
-#[inline]
-fn xor_aes_kw_t(a: &mut [u8; 8], t: u64) {
-    let t_be = t.to_be_bytes();
-    for i in 0..8 {
-        a[i] ^= t_be[i];
-    }
-}
+/// The default initial value `A6A6A6A6A6A6A6A6` (RFC 3394 §2.2.3.1).
+const AES_KEY_WRAP_DEFAULT_IV: [u8; SEMIBLOCK] = [0xA6; SEMIBLOCK];
 
 /// AES Key Wrap (RFC 3394) over 64-bit semiblocks with the default IV.
 ///
@@ -603,34 +635,36 @@ impl<C: BlockCipher> AesKeyWrap<C> {
     /// shorter than 16 bytes.
     pub fn wrap_key_with_iv(&self, key_data: &[u8], iv: &[u8; 8]) -> Option<Vec<u8>> {
         assert_block_128::<C>();
-        if !key_data.len().is_multiple_of(8) || key_data.len() < KEY_WRAP_MIN_KEY_BYTES {
+        if !key_data.len().is_multiple_of(SEMIBLOCK) || key_data.len() < KEY_WRAP_MIN_KEY_BYTES {
             return None;
         }
 
-        let n = key_data.len() / 8;
-        // The register chain runs directly inside the output buffer: byte 0..8
-        // is A, and the semiblocks R[1..=n] follow it. Working in place means
-        // the plaintext key material exists in exactly one heap buffer, the
-        // one that becomes ciphertext, instead of a second `Vec` of semiblocks
-        // that would be freed still holding the key.
-        let mut wrapped = vec![0u8; (n + 1) * 8];
-        wrapped[..8].copy_from_slice(iv);
-        wrapped[8..].copy_from_slice(key_data);
+        let n = key_data.len() / SEMIBLOCK;
+        // The register chain runs directly inside the output buffer: the
+        // first semiblock is A, and the semiblocks R[1..=n] follow it.
+        // Working in place means the plaintext key material exists in exactly
+        // one heap buffer, the one that becomes ciphertext, instead of a
+        // second `Vec` of semiblocks that would be freed still holding the
+        // key.
+        let mut wrapped = vec![0u8; (n + 1) * SEMIBLOCK];
+        wrapped[..SEMIBLOCK].copy_from_slice(iv);
+        wrapped[SEMIBLOCK..].copy_from_slice(key_data);
 
         let mut b = [0u8; BLOCK_128_BYTES];
-        for j in 0..6usize {
+        for j in 0..KEY_WRAP_PASSES {
             for i in 0..n {
-                let (a, rest) = wrapped.split_at_mut(8);
-                let ri = &mut rest[i * 8..i * 8 + 8];
-                b[..8].copy_from_slice(a);
-                b[8..].copy_from_slice(ri);
+                let (a, rest) = wrapped.split_at_mut(SEMIBLOCK);
+                let ri = &mut rest[i * SEMIBLOCK..(i + 1) * SEMIBLOCK];
+                b[..SEMIBLOCK].copy_from_slice(a);
+                b[SEMIBLOCK..].copy_from_slice(ri);
                 self.cipher.encrypt(&mut b);
 
-                a.copy_from_slice(&b[..8]);
+                // A = MSB(64, B) ^ t with t = (n*j)+i, and R[i] = LSB(64, B).
+                a.copy_from_slice(&b[..SEMIBLOCK]);
                 let t =
                     u64::try_from(j * n + i + 1).expect("AES-KW step index must fit in 64 bits");
-                xor_aes_kw_t(a.try_into().expect("A is eight bytes"), t);
-                ri.copy_from_slice(&b[8..]);
+                xor_in_place(a, &t.to_be_bytes());
+                ri.copy_from_slice(&b[SEMIBLOCK..]);
             }
         }
         // Every cipher input `A || R[i]` of the chain passed through `b`; the
@@ -654,11 +688,11 @@ impl<C: BlockCipher> AesKeyWrap<C> {
     /// fails.
     pub fn unwrap_key_with_iv(&self, wrapped: &[u8], iv: &[u8; 8]) -> Option<Vec<u8>> {
         assert_block_128::<C>();
-        if !wrapped.len().is_multiple_of(8) || wrapped.len() < KEY_WRAP_MIN_WRAPPED_BYTES {
+        if !wrapped.len().is_multiple_of(SEMIBLOCK) || wrapped.len() < KEY_WRAP_MIN_WRAPPED_BYTES {
             return None;
         }
 
-        let mut key_data = vec![0u8; wrapped.len() - 8];
+        let mut key_data = vec![0u8; wrapped.len() - SEMIBLOCK];
         if self.unwrap_into(wrapped, iv, &mut key_data) {
             Some(key_data)
         } else {
@@ -675,24 +709,26 @@ impl<C: BlockCipher> AesKeyWrap<C> {
     /// before `false` is returned: the speculative key of a rejected unwrap
     /// must not survive it.
     fn unwrap_into(&self, wrapped: &[u8], iv: &[u8; 8], out: &mut [u8]) -> bool {
-        debug_assert_eq!(out.len() + 8, wrapped.len());
-        let n = out.len() / 8;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(&wrapped[..8]);
-        out.copy_from_slice(&wrapped[8..]);
+        debug_assert_eq!(out.len() + SEMIBLOCK, wrapped.len());
+        let n = out.len() / SEMIBLOCK;
+        let mut a = [0u8; SEMIBLOCK];
+        a.copy_from_slice(&wrapped[..SEMIBLOCK]);
+        out.copy_from_slice(&wrapped[SEMIBLOCK..]);
 
         let mut b = [0u8; BLOCK_128_BYTES];
-        for j in (0..6usize).rev() {
+        for j in (0..KEY_WRAP_PASSES).rev() {
             for i in (0..n).rev() {
+                let ri = &mut out[i * SEMIBLOCK..(i + 1) * SEMIBLOCK];
                 let t =
                     u64::try_from(j * n + i + 1).expect("AES-KW step index must fit in 64 bits");
-                b[..8].copy_from_slice(&a);
-                xor_aes_kw_t((&mut b[..8]).try_into().expect("A is eight bytes"), t);
-                b[8..].copy_from_slice(&out[i * 8..i * 8 + 8]);
+                // B = AES-1(K, (A ^ t) | R[i]) with t = n*j+i.
+                b[..SEMIBLOCK].copy_from_slice(&a);
+                xor_in_place(&mut b[..SEMIBLOCK], &t.to_be_bytes());
+                b[SEMIBLOCK..].copy_from_slice(ri);
                 self.cipher.decrypt(&mut b);
 
-                a.copy_from_slice(&b[..8]);
-                out[i * 8..i * 8 + 8].copy_from_slice(&b[8..]);
+                a.copy_from_slice(&b[..SEMIBLOCK]);
+                ri.copy_from_slice(&b[SEMIBLOCK..]);
             }
         }
         // `b` holds the last decrypted `A || R[1]`: plaintext key material.
@@ -771,6 +807,8 @@ impl<C> Cbc<C> {
 }
 
 impl<C: BlockCipher> Cbc<C> {
+    /// Encrypt block-aligned data in place without padding, chaining from `iv`.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size, or if `data.len()`
@@ -787,6 +825,8 @@ impl<C: BlockCipher> Cbc<C> {
         }
     }
 
+    /// Decrypt block-aligned data in place without padding, chaining from `iv`.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size, or if `data.len()`
@@ -825,6 +865,9 @@ impl<C> Cfb<C> {
 }
 
 impl<C: BlockCipher> Cfb<C> {
+    /// Encrypt block-aligned data in place: `iv` is the first cipher input
+    /// and each ciphertext block is the next.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size, or if `data.len()`
@@ -846,6 +889,8 @@ impl<C: BlockCipher> Cfb<C> {
         crate::ct::zeroize_slice(keystream.as_mut_slice());
     }
 
+    /// Decrypt block-aligned data in place.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size, or if `data.len()`
@@ -889,6 +934,8 @@ impl<C> Cfb8<C> {
 }
 
 impl<C: BlockCipher> Cfb8<C> {
+    /// Encrypt `data` in place one byte per cipher call, starting from `iv`.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size.
@@ -908,6 +955,8 @@ impl<C: BlockCipher> Cfb8<C> {
         crate::ct::zeroize_slice(stream.as_mut_slice());
     }
 
+    /// Decrypt `data` in place one byte per cipher call, starting from `iv`.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size.
@@ -946,6 +995,9 @@ impl<C> Ofb<C> {
 }
 
 impl<C: BlockCipher> Ofb<C> {
+    /// XOR the keystream that starts from `iv` into `data`; the same call
+    /// encrypts and decrypts.
+    ///
     /// # Panics
     ///
     /// Panics if `iv.len()` does not match the block size.
@@ -982,6 +1034,9 @@ impl<C> Ctr<C> {
 }
 
 impl<C: BlockCipher> Ctr<C> {
+    /// XOR the keystream that starts at `counter` into `data`; the same call
+    /// encrypts and decrypts.
+    ///
     /// # Panics
     ///
     /// Panics if `counter.len()` does not match the block size.
@@ -1063,6 +1118,9 @@ impl<C> Xts<C> {
 }
 
 impl<C: BlockCipher> Xts<C> {
+    /// Encrypt one data unit in place under `tweak_value`, with ciphertext
+    /// stealing when its length is not a whole number of blocks.
+    ///
     /// # Panics
     ///
     /// Panics if the wrapped cipher does not have a 128-bit block size, if
@@ -1114,6 +1172,9 @@ impl<C: BlockCipher> Xts<C> {
         crate::ct::zeroize_slice(tweak.as_mut_slice());
     }
 
+    /// Decrypt one data unit in place under `tweak_value`, undoing the
+    /// ciphertext stealing of [`Xts::encrypt_sector`].
+    ///
     /// # Panics
     ///
     /// Panics if the wrapped cipher does not have a 128-bit block size, if
@@ -1317,7 +1378,7 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ccm<C, TAG_LEN> {
     pub fn decrypt(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8; TAG_LEN]) -> bool {
         assert_block_128::<C>();
         let l = ccm_l_from_nonce(nonce);
-        if l < 8 && (data.len() as u64) >= (1u64 << (8 * l)) {
+        if !u64::try_from(data.len()).is_ok_and(|len| ccm_fits_field(l, len)) {
             return false;
         }
 
@@ -1331,10 +1392,9 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ccm<C, TAG_LEN> {
         if authentic {
             data.copy_from_slice(&plaintext);
         }
-        // CCM must decrypt before authenticating (the MAC is over plaintext),
-        // so the heap buffer holds unauthenticated plaintext on failure and a
-        // second copy of it on success, and the expected tag is a forgery for
-        // this ciphertext. All of it is wiped on both paths.
+        // The heap buffer holds unauthenticated plaintext on failure and a
+        // second copy of the plaintext on success, and the expected tag is a
+        // forgery for this ciphertext: both are wiped on either path.
         crate::ct::zeroize_slice(&mut plaintext);
         crate::ct::zeroize_slice(&mut expected);
         authentic
@@ -1584,11 +1644,7 @@ impl<C: BlockCipher> Gmac<C> {
     /// Panics as [`Gmac::compute`] does: non-128-bit block, empty `nonce`,
     /// or an over-long `aad` or `nonce`.
     pub fn verify(&self, nonce: &[u8], aad: &[u8], tag: &[u8]) -> bool {
-        // The genuine tag is wiped: for attacker-chosen `aad` it is a forgery.
-        let mut expected = self.compute(nonce, aad);
-        let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
-        crate::ct::zeroize_slice(expected.as_mut_slice());
-        authentic
+        gmac_verify::<_, SubkeyTable>(&self.cipher, nonce, aad, tag)
     }
 }
 
@@ -1602,10 +1658,7 @@ impl<C: BlockCipher> GmacVt<C> {
     /// Verify a GMAC tag in constant time, with the tag-length contract of
     /// [`Gmac::verify`]: `tag` must be the full 16 bytes.
     pub fn verify(&self, nonce: &[u8], aad: &[u8], tag: &[u8]) -> bool {
-        let mut expected = self.compute(nonce, aad);
-        let authentic = crate::ct::constant_time_eq_mask(&expected, tag) == u8::MAX;
-        crate::ct::zeroize_slice(expected.as_mut_slice());
-        authentic
+        gmac_verify::<_, VariableTimeSubkey>(&self.cipher, nonce, aad, tag)
     }
 }
 
@@ -1647,7 +1700,7 @@ impl<C: BlockCipher> Cmac<C> {
             let rem = data.len() - start;
             out.fill(0);
             out[..rem].copy_from_slice(&data[start..]);
-            out[rem] = 0x80;
+            out[rem] = PAD_ONE_BIT;
             xor_in_place(out, &self.k2[..blk]);
         }
         xor_in_place(out, x);

@@ -17,7 +17,7 @@
 //! so the tag length changes `Offset_0`, and with it every ciphertext block as
 //! well as the tag.
 
-use super::{dbl_block, xor_block16_in_place};
+use super::{dbl_block, xor_block16_in_place, PAD_ONE_BIT};
 use crate::BlockCipher;
 
 /// Block length of the 128-bit block ciphers OCB uses, in bytes (RFC 7253
@@ -35,6 +35,19 @@ const OFFSET_TABLE: usize = 64;
 /// Longest nonce RFC 7253 §4.2 admits, in bytes: the nonce block leaves
 /// 120 bits for `zeros(120-bitlen(N)) || 1 || N`.
 const MAX_NONCE_BYTES: usize = 15;
+
+/// Bits of the nonce block that carry `num2str(TAGLEN mod 128,7)` (RFC 7253
+/// §4.2): its top seven.
+const TAGLEN_FIELD_BITS: usize = 7;
+
+/// The low six bits of the nonce block's last byte: `bottom =
+/// str2num(Nonce[123..128])`, which `Ktop` is computed without (RFC 7253
+/// §4.2).
+const BOTTOM_MASK: u8 = 0x3f;
+
+/// Bytes of `Stretch = Ktop || (Ktop[1..64] xor Ktop[9..72])` (RFC 7253
+/// §4.2): the 128 bits of `Ktop` and 64 more.
+const STRETCH_BYTES: usize = BLOCK_BYTES + 8;
 
 /// The key-only OCB offsets of RFC 7253 §4.1: `L_*`, `L_$`, and the lazily
 /// extended `L_i = dbl(L_{i-1})` from `L_0 = dbl(L_$)`.
@@ -111,15 +124,18 @@ fn nonce_block_from_bytes(tag_len_bits: usize, nonce: &[u8]) -> [u8; BLOCK_BYTES
     n_aligned[BLOCK_BYTES - nonce.len()..].copy_from_slice(nonce);
     let n_val = u128::from_be_bytes(n_aligned);
 
-    let nonce_val = ((tag_mod as u128) << 121) | (1u128 << n_bits) | n_val;
+    let nonce_val =
+        ((tag_mod as u128) << (BLOCK_BITS - TAGLEN_FIELD_BITS)) | (1u128 << n_bits) | n_val;
     nonce_val.to_be_bytes()
 }
 
-fn stretch_from_ktop(ktop: [u8; BLOCK_BYTES]) -> [u8; 24] {
-    let mut stretch = [0u8; 24];
-    stretch[..16].copy_from_slice(&ktop);
-    for i in 0..8 {
-        stretch[16 + i] = ktop[i] ^ ktop[i + 1];
+/// `Stretch = Ktop || (Ktop[1..64] xor Ktop[9..72])` of RFC 7253 §4.2: the
+/// second operand is `Ktop` one byte further on.
+fn stretch_from_ktop(ktop: [u8; BLOCK_BYTES]) -> [u8; STRETCH_BYTES] {
+    let mut stretch = [0u8; STRETCH_BYTES];
+    stretch[..BLOCK_BYTES].copy_from_slice(&ktop);
+    for i in 0..STRETCH_BYTES - BLOCK_BYTES {
+        stretch[BLOCK_BYTES + i] = ktop[i] ^ ktop[i + 1];
     }
     stretch
 }
@@ -132,14 +148,14 @@ fn stretch_from_ktop(ktop: [u8; BLOCK_BYTES]) -> [u8; 24] {
 /// its last bits come from byte `7 + 15 + 1 = 23`, the final byte of
 /// `Stretch`. Every index below is therefore in bounds, and the `bit_off == 0`
 /// case needs at most bytes `7..23`.
-fn offset_from_stretch(stretch: &[u8; 24], bottom: u8) -> [u8; BLOCK_BYTES] {
+fn offset_from_stretch(stretch: &[u8; STRETCH_BYTES], bottom: u8) -> [u8; BLOCK_BYTES] {
     debug_assert!(bottom < 64, "bottom is a six-bit value");
     let byte_off = usize::from(bottom / 8);
     let bit_off = usize::from(bottom % 8);
     let mut out = [0u8; BLOCK_BYTES];
 
     if bit_off == 0 {
-        out.copy_from_slice(&stretch[byte_off..byte_off + 16]);
+        out.copy_from_slice(&stretch[byte_off..byte_off + BLOCK_BYTES]);
         return out;
     }
 
@@ -177,7 +193,7 @@ fn hash_associated_data<C: BlockCipher>(
         xor_block16_in_place(&mut offset, &offsets.l_star);
         x = [0u8; BLOCK_BYTES];
         x[..partial.len()].copy_from_slice(partial);
-        x[partial.len()] = 0x80;
+        x[partial.len()] = PAD_ONE_BIT;
         xor_block16_in_place(&mut x, &offset);
         cipher.encrypt(&mut x);
         xor_block16_in_place(&mut sum, &x);
@@ -273,9 +289,9 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
     /// wiped here; the caller wipes the returned offset.
     fn initial_offset(&self, nonce: &[u8]) -> [u8; BLOCK_BYTES] {
         let nonce_block = nonce_block_from_bytes(TAG_LEN * 8, nonce);
-        let bottom = nonce_block[15] & 0x3f;
+        let bottom = nonce_block[BLOCK_BYTES - 1] & BOTTOM_MASK;
         let mut ktop = nonce_block;
-        ktop[15] &= 0xC0;
+        ktop[BLOCK_BYTES - 1] &= !BOTTOM_MASK;
         self.cipher.encrypt(&mut ktop);
         let mut stretch = stretch_from_ktop(ktop);
         let offset0 = offset_from_stretch(&stretch, bottom);
@@ -292,13 +308,18 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
     /// Panics if the cipher block is not 128 bits, or if `nonce` is longer
     /// than 15 bytes (section 4.2 allows at most 120 bits).
     pub fn encrypt(&self, nonce: &[u8], aad: &[u8], data: &mut [u8]) -> [u8; TAG_LEN] {
-        assert_eq!(C::BLOCK_LEN, 16, "OCB requires a 128-bit block cipher");
+        assert_eq!(
+            C::BLOCK_LEN,
+            BLOCK_BYTES,
+            "OCB requires a 128-bit block cipher"
+        );
         let mut offsets = OcbOffsets::empty();
         offsets.derive(&self.cipher);
         let mut offset = self.initial_offset(nonce);
         let mut aad_hash = hash_associated_data(&self.cipher, &mut offsets, aad);
 
-        let (full_len, partial_len) = (data.len() / BLOCK_BYTES * BLOCK_BYTES, data.len() % 16);
+        let partial_len = data.len() % BLOCK_BYTES;
+        let full_len = data.len() - partial_len;
         let mut checksum = [0u8; BLOCK_BYTES];
         let mut p = [0u8; BLOCK_BYTES];
 
@@ -323,7 +344,7 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
             let partial = &mut data[full_len..];
             p = [0u8; BLOCK_BYTES];
             p[..partial.len()].copy_from_slice(partial);
-            p[partial.len()] = 0x80;
+            p[partial.len()] = PAD_ONE_BIT;
             xor_block16_in_place(&mut checksum, &p);
             for (byte, key) in partial.iter_mut().zip(pad.iter()) {
                 *byte ^= key;
@@ -368,13 +389,18 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
     /// Panics if the cipher block is not 128 bits, or if `nonce` is longer
     /// than 15 bytes (section 4.3 allows at most 120 bits).
     pub fn decrypt(&self, nonce: &[u8], aad: &[u8], data: &mut [u8], tag: &[u8; TAG_LEN]) -> bool {
-        assert_eq!(C::BLOCK_LEN, 16, "OCB requires a 128-bit block cipher");
+        assert_eq!(
+            C::BLOCK_LEN,
+            BLOCK_BYTES,
+            "OCB requires a 128-bit block cipher"
+        );
         let mut offsets = OcbOffsets::empty();
         offsets.derive(&self.cipher);
         let mut offset = self.initial_offset(nonce);
         let mut aad_hash = hash_associated_data(&self.cipher, &mut offsets, aad);
 
-        let (full_len, partial_len) = (data.len() / BLOCK_BYTES * BLOCK_BYTES, data.len() % 16);
+        let partial_len = data.len() % BLOCK_BYTES;
+        let full_len = data.len() - partial_len;
         let mut checksum = [0u8; BLOCK_BYTES];
         let mut c = [0u8; BLOCK_BYTES];
 
@@ -406,7 +432,7 @@ impl<C: BlockCipher, const TAG_LEN: usize> Ocb<C, TAG_LEN> {
             }
             c = [0u8; BLOCK_BYTES];
             c[..partial.len()].copy_from_slice(partial);
-            c[partial.len()] = 0x80;
+            c[partial.len()] = PAD_ONE_BIT;
             xor_block16_in_place(&mut checksum, &c);
         }
 

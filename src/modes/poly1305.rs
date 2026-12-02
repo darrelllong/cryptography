@@ -15,7 +15,7 @@
 //! branch on the accumulator. The multiplier, the accumulator and every
 //! stack copy of `r` and `s` are wiped.
 
-// ─── Arithmetic modulo p = 2^130 − 5, derived from RFC 8439 §2.5 ───────────
+// Arithmetic modulo p = 2^130 − 5, derived from RFC 8439 §2.5.
 //
 // Multiplier. §2.5.1 clamps r with 0x0ffffffc_0ffffffc_0ffffffc_0fffffff.
 // Split r = r_lo + 2^64·r_hi. The clamp clears the top nibble of octets 7
