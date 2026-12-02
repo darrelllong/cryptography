@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import re
 from pathlib import Path
 from typing import Iterable
@@ -100,7 +101,7 @@ def write_csv(
             for platform in platforms:
                 value = vals.get(platform, float("nan"))
                 # An unmeasured axis is an empty cell, which the radar skips.
-                cells.append("" if value != value else f"{value:g}")
+                cells.append("" if math.isnan(value) else f"{value:g}")
             w.writerow(cells)
     return path
 
@@ -219,6 +220,15 @@ def select(rows: dict[str, dict[str, float]], pairs: Iterable[tuple[str, str]]) 
     return out
 
 
+def ops_per_second(rows: list[tuple[str, dict[str, float]]]) -> list[tuple[str, dict[str, float]]]:
+    """Latencies in ms/op as rates in ops/s, so that larger is faster on every
+    radar. A missing or non-positive latency stays unmeasured."""
+    return [
+        (label, {platform: 1000.0 / ms if ms > 0 else float("nan") for platform, ms in vals.items()})
+        for label, vals in rows
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -249,34 +259,29 @@ def main() -> None:
     hsh = parse_merged(merged / "hash.md")
     pk = parse_merged(merged / "pk.md")
 
-    PLATFORMS = [p.strip() for p in args.platforms.split(",")]
+    platforms = [p.strip() for p in args.platforms.split(",")]
     columns = [c.strip() for c in args.columns.split(",")]
-    if len(PLATFORMS) != len(columns):
+    if len(platforms) != len(columns):
         raise SystemExit(
-            f"{len(PLATFORMS)} platform labels but {len(columns)} column tokens"
+            f"{len(platforms)} platform labels but {len(columns)} column tokens"
         )
 
     print("Symmetric rows:", len(sym))
     print("Hash rows:", len(hsh))
     print("PK rows:", len(pk))
 
-    # PK is in ms/op; for ops/sec radar invert to (1000 / ms_per_op).
-    def invert_to_ops_per_sec(rows: list[tuple[str, dict[str, float]]]) -> list[tuple[str, dict[str, float]]]:
-        out = []
-        for label, vals in rows:
-            inv = {}
-            for k, v in vals.items():
-                inv[k] = (1000.0 / v) if v == v and v > 0 else float("nan")
-            out.append((label, inv))
-        return out
-
-    write_csv(csv_dir, "symmetric", select(sym, SYM_REPRESENTATIVE), PLATFORMS, columns)
-    write_csv(csv_dir, "hash", select(hsh, HASH_REPRESENTATIVE), PLATFORMS, columns)
-    write_csv(csv_dir, "pk_rsa_ec", invert_to_ops_per_sec(select(pk, PK_RSA_DSA_EC)), PLATFORMS, columns)
-    write_csv(csv_dir, "pk_pq", invert_to_ops_per_sec(select(pk, PK_PQ)), PLATFORMS, columns)
-    write_csv(csv_dir, "pk_mlkem", invert_to_ops_per_sec(select(pk, PK_MLKEM)), PLATFORMS, columns)
-    write_csv(csv_dir, "pk_mldsa", invert_to_ops_per_sec(select(pk, PK_MLDSA)), PLATFORMS, columns)
-    write_csv(csv_dir, "pk_ntru", invert_to_ops_per_sec(select(pk, PK_NTRU)), PLATFORMS, columns)
+    # Throughputs are written as measured; the public-key tables are in
+    # ms/op and are written as rates.
+    write_csv(csv_dir, "symmetric", select(sym, SYM_REPRESENTATIVE), platforms, columns)
+    write_csv(csv_dir, "hash", select(hsh, HASH_REPRESENTATIVE), platforms, columns)
+    for name, axes in (
+        ("pk_rsa_ec", PK_RSA_DSA_EC),
+        ("pk_pq", PK_PQ),
+        ("pk_mlkem", PK_MLKEM),
+        ("pk_mldsa", PK_MLDSA),
+        ("pk_ntru", PK_NTRU),
+    ):
+        write_csv(csv_dir, name, ops_per_second(select(pk, axes)), platforms, columns)
 
     print("CSVs written to", csv_dir)
 

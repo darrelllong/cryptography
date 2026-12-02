@@ -170,7 +170,7 @@ def generate_svg(args) -> str:
         # An unmeasured axis (NaN in the CSV) is left out of the polygon and
         # gets no marker, rather than being drawn at the bottom of the scale.
         return [
-            polar(value_radius(v, lo, hi), a) if v == v else None
+            None if math.isnan(v) else polar(value_radius(v, lo, hi), a)
             for v, a in zip(values, angles)
         ]
 
@@ -197,12 +197,12 @@ def generate_svg(args) -> str:
     if args.title:
         parts.append(
             f'<text x="{CX}" y="36" text-anchor="middle" font-size="20" '
-            f'fill="{TEXT_COLOR}" font-weight="600">{args.title}</text>'
+            f'fill="{TEXT_COLOR}" font-weight="600">{xml_escape(args.title)}</text>'
         )
     if args.units:
         parts.append(
             f'<text x="{CX}" y="58" text-anchor="middle" font-size="13" '
-            f'fill="{SUBTEXT_COLOR}">log₂ radial axis ({args.units})</text>'
+            f'fill="{SUBTEXT_COLOR}">log₂ radial axis ({xml_escape(args.units)})</text>'
         )
 
     # Rings.
@@ -268,7 +268,7 @@ def generate_svg(args) -> str:
             f'fill-opacity="0.30" stroke="{color}" stroke-width="1.5"/>'
         )
         parts.append(
-            f'<text x="62" y="{ly + 1}" font-size="12" fill="{TEXT_COLOR}">{text}</text>'
+            f'<text x="62" y="{ly + 1}" font-size="12" fill="{TEXT_COLOR}">{xml_escape(text)}</text>'
         )
 
     parts.append("</svg>")

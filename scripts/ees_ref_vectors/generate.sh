@@ -65,7 +65,6 @@ cc -O2 -std=gnu99 -Wall -Wextra -I"$REF/include" "$HERE/ees_ref_vectors.c" \
 "$WORK/ees_ref_vectors" check "$WORK/reference.txt" | tail -n 1
 
 # ---- 3. crate blocks, checked by the oracle ----------------------------------
-# The emitter reads the reference blocks from the vector file at compile time.
 # The emitter reads the vector file at compile time, so the reference blocks
 # must be installed now; the committed file is restored if any later step
 # fails, so a half-run never leaves a headerless fixture behind.

@@ -12,8 +12,8 @@
 //!
 //! - Each experiment names two input classes. The operation is run
 //!   `MEASUREMENTS` times; before each run a fair coin from a seeded CSPRNG
-//!   picks the class, so the classes are interleaved and any drift — thermal,
-//!   scheduling, frequency — falls on both alike.
+//!   picks the class, so the classes are interleaved and any drift (thermal,
+//!   scheduling, frequency) falls on both alike.
 //! - Only the operation is timed. Input preparation happens outside the timed
 //!   span.
 //! - The first `WARMUP` measurements are discarded.
@@ -27,8 +27,8 @@
 //!   four times the measurements roughly doubles it; noise near the threshold
 //!   does not grow.
 //! - An experiment is *flagged* when the full statistic exceeds `THRESHOLD`
-//!   and either the quarter statistic does too — the difference was there all
-//!   along — or the full statistic is at least `GROWTH` times the quarter,
+//!   and either the quarter statistic does too, so the difference was there
+//!   all along, or the full statistic is at least `GROWTH` times the quarter,
 //!   which is how a real difference behaves as the sample grows. The
 //!   threshold is dudect's 4.5, `t` for a two-sided test at roughly 1e-5 at
 //!   these sample sizes. The second clause is what keeps a statistic that
@@ -43,29 +43,27 @@
 //! constant time: it says this experiment, at this sample size, on this
 //! machine, did not find a difference.
 //!
-//! The experiment must also control what happens *around* the timed span. An
-//! early version of this program prepared the random class by drawing bytes
-//! and the fixed class by not drawing them, and flagged both AES-128 and the
-//! X25519 ladder; what it had measured was its own preparation. Both classes
-//! now draw the same bytes and copy the same buffers, and a key schedule is
-//! built outside the timed span. A later version flipped one byte of a tag
-//! per iteration, at a different offset in each class, which stored to that
-//! offset immediately before the comparison read the array: the pair
-//! differing at bytes 0 and 31 then came out marginally over the threshold on
-//! two hosts while the pair differing at bytes 15 and 31 stayed quiet, which
-//! is not how an early exit behaves. Every fixture is now built once, and an
-//! iteration copies one of them whole.
+//! The experiment must also control what happens *around* the timed span,
+//! or it measures its own preparation. Three rules follow, and `RESULTS.md`
+//! records the measurements behind them:
 //!
-//! Both classes are also *fixed* values, not one fixed value against fresh
-//! random ones. A class that repeats one input leaves the machine in the same
-//! state every time — same cache contents, same operands — which a class of
-//! fresh values does not, and for an operation as large as a scalar
-//! multiplication that difference alone was enough to flag: on an idle Linux
-//! host, a fixed scalar against random scalars gave `|t| = 10.4` while two
-//! fixed scalars gave 0.9. Two fixed values, chosen to differ in the way the
-//! implementation might notice, compare like with like.
+//! - Both classes do the same work before the span: they copy the same
+//!   buffers, and a key schedule is built outside the span.
+//! - Every fixture is built once, and an iteration copies one of them whole
+//!   into the slot the span reads. Altering a byte inside the loop would
+//!   store to a class-dependent offset immediately before the operation
+//!   reads the array, and two fixtures read in place would differ in where
+//!   they sit as well as in what they hold.
+//! - Both classes are *fixed* values, not one fixed value against fresh
+//!   random ones. A class that repeats one input leaves the machine in the
+//!   same state every time (same cache contents, same operands), which a
+//!   class of fresh values does not. For an operation as large as a scalar
+//!   multiplication that difference alone flags: on an idle Linux host a
+//!   fixed scalar against random scalars gives `|t| = 10.4` where two fixed
+//!   scalars give 0.9. Two fixed values, chosen to differ in the way the
+//!   implementation might notice, compare like with like.
 //!
-//! That is why every run includes a positive control: a byte comparison that
+//! Every run also includes a positive control: a byte comparison that
 //! stops at the first difference, whose classes differ in where that first
 //! difference lies. A run that fails to flag the control has not shown the
 //! apparatus can see a leak it is pointed at, and the run's other results say
@@ -100,7 +98,7 @@ const FIXED_BLOCK: [u8; 16] = *b"fixed block 0123";
 const OTHER_KEY: [u8; 32] = *b"ct_timing other fixed class key.";
 
 /// Two scalars that differ in how often the ladder's conditional swap fires,
-/// which is what separated an all-zero scalar from a dense one on one host.
+/// the property in which an all-zero scalar and a dense one differ most.
 /// Both are ordinary-looking keys: after clamping, the alternating one swaps
 /// on almost every round, the run-length one on about a sixth of them.
 const ALTERNATING_SCALAR: [u8; 32] = [0x55; 32];
@@ -249,14 +247,15 @@ impl Coin {
 }
 
 /// Run one experiment: `prepare` builds a class's input outside the timed
-/// span, `run` is what gets timed, and the coin picks the class.
+/// span, `run` is what gets timed, and the coin picks the class. Prints the
+/// experiment's row and returns whether it was flagged.
 fn experiment<T>(
     name: &str,
     classes: [&str; 2],
     coin: &mut Coin,
     mut prepare: impl FnMut(usize) -> T,
     mut run: impl FnMut(&mut T),
-) -> (f64, u32) {
+) -> bool {
     let mut samples = Samples::new();
     for i in 0..MEASUREMENTS {
         let class = coin.class();
@@ -283,7 +282,7 @@ fn experiment<T>(
          class 0: {}\n  class 1: {}",
         classes[0], classes[1]
     );
-    (if flagged { t } else { 0.0 }, crop)
+    flagged
 }
 
 /// The positive control: a comparison that stops at the first differing byte.
@@ -340,7 +339,7 @@ fn main() {
         tag
     };
 
-    let (control, _) = experiment(
+    let control = experiment(
         "control: early-exit compare",
         ["differs at byte 0", "differs at byte 31"],
         &mut coin,
@@ -353,13 +352,13 @@ fn main() {
             black_box(early_exit_equal(&reference, tag));
         },
     );
-    if control <= THRESHOLD {
+    if !control {
         failures.push("the positive control was not flagged: this run shows nothing");
     }
 
     // Negative control: two classes drawn from the same distribution. Anything
     // flagged here is the apparatus, not the code under test.
-    let (null, _) = experiment(
+    let null = experiment(
         "control: identical classes",
         ["differs at byte 31", "differs at byte 31"],
         &mut coin,
@@ -373,13 +372,13 @@ fn main() {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
     );
-    if null > THRESHOLD {
+    if null {
         failures.push("the negative control was flagged: the apparatus separates equal classes");
     }
 
     // The same two classes through the crate's tag verification, which the
     // machine-code evidence says is a branch-free comparison.
-    let (verify, _) = experiment(
+    let verify = experiment(
         "Hmac::<Sha256>::verify",
         ["differs at byte 0", "differs at byte 31"],
         &mut coin,
@@ -392,13 +391,13 @@ fn main() {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
     );
-    if verify > THRESHOLD {
+    if verify {
         failures.push("Hmac::<Sha256>::verify separated the two tag classes");
     }
 
     // Two fixed keys and blocks, one all-zero and one dense: the bitsliced AES
     // claims the same work whatever the secret is.
-    let (aes, _) = experiment(
+    let aes = experiment(
         "Aes128Ct::encrypt_block",
         ["all-zero key and block", "dense key and block"],
         &mut coin,
@@ -416,17 +415,17 @@ fn main() {
             black_box(cipher.encrypt_block(block));
         },
     );
-    if aes > THRESHOLD {
+    if aes {
         failures.push("Aes128Ct::encrypt_block separated the two key classes");
     }
 
-    // A fixed scalar against random ones through the ladder.
+    // An all-zero scalar against a dense one through the ladder.
     let base = {
         let mut u = [0u8; 32];
         u[0] = 9;
         u
     };
-    let (ladder, _) = experiment(
+    let ladder = experiment(
         "X25519::scalar_mult",
         ["scalar of zero bytes", "dense scalar"],
         &mut coin,
@@ -439,14 +438,14 @@ fn main() {
             black_box(X25519::scalar_mult(scalar, &base));
         },
     );
-    if ladder > THRESHOLD {
+    if ladder {
         failures.push("X25519::scalar_mult separated the two scalar classes");
     }
 
     // Two fixed scalars against each other: neither class draws fresh values,
     // so a difference here is in the scalars and not in how often the machine
     // sees the same input.
-    let (two_fixed, _) = experiment(
+    let two_fixed = experiment(
         "X25519::scalar_mult (two fixed)",
         ["fixed scalar A", "fixed scalar B"],
         &mut coin,
@@ -459,14 +458,14 @@ fn main() {
             black_box(X25519::scalar_mult(scalar, &base));
         },
     );
-    if two_fixed > THRESHOLD {
+    if two_fixed {
         failures.push("X25519::scalar_mult separated two fixed scalars");
     }
 
     // Two ordinary scalars whose swap counts differ: about 250 rounds against
     // about 40. If a host separates these, the swap pattern is observable for
     // keys a caller would actually use, not only for a degenerate one.
-    let (swaps, _) = experiment(
+    let swaps = experiment(
         "X25519::scalar_mult (swap count)",
         ["alternating bits", "long runs"],
         &mut coin,
@@ -483,15 +482,15 @@ fn main() {
             black_box(X25519::scalar_mult(scalar, &base));
         },
     );
-    if swaps > THRESHOLD {
+    if swaps {
         failures.push("X25519::scalar_mult separated two scalars by their swap counts");
     }
 
     // The peer's point rather than the scalar: a low-order point, whose ladder
-    // state stays degenerate, against a random one. RFC 7748 §6.1 lets the
+    // state stays degenerate, against the base point. RFC 7748 §6.1 lets the
     // agreement reject the all-zero result, but the ladder that produces it
     // must not take a different amount of time to do so.
-    let (points, _) = experiment(
+    let points = experiment(
         "X25519::scalar_mult (point)",
         ["low-order point", "ordinary point"],
         &mut coin,
@@ -504,13 +503,13 @@ fn main() {
             black_box(X25519::scalar_mult(&FIXED_KEY, u));
         },
     );
-    if points > THRESHOLD {
+    if points {
         failures.push("X25519::scalar_mult separated the two point classes");
     }
 
     // A tag differing in its middle byte against one differing in its last: a
     // comparison that stopped early anywhere would separate these too.
-    let (middle, _) = experiment(
+    let middle = experiment(
         "Hmac::<Sha256>::verify (middle)",
         ["differs at byte 15", "differs at byte 31"],
         &mut coin,
@@ -523,7 +522,7 @@ fn main() {
             black_box(Hmac::<Sha256>::verify(&key, &message, tag));
         },
     );
-    if middle > THRESHOLD {
+    if middle {
         failures.push("Hmac::<Sha256>::verify separated the middle and last tag classes");
     }
 
@@ -532,7 +531,7 @@ fn main() {
     // rejected message skips the keystream over the body, and the experiment
     // would measure work the caller is told about anyway by the return value.
     // What can be secret is where the tag first differs, so both classes here
-    // reject and differ only in that — an early exit in the comparison is what
+    // reject and differ only in that: an early exit in the comparison is what
     // would separate them.
     let aead_key = FIXED_KEY;
     let aead_nonce = [0x5au8; 12];
@@ -552,7 +551,7 @@ fn main() {
     let mut wrong_middle = good_tag;
     wrong_middle[good_tag.len() / 2 - 1] ^= 0xff;
     let aead = ChaCha20Poly1305::new(&aead_key);
-    let (reject, _) = experiment(
+    let reject = experiment(
         "ChaCha20Poly1305::open (reject)",
         ["tag differs at byte 0", "tag differs at byte 7"],
         &mut coin,
@@ -564,7 +563,7 @@ fn main() {
             black_box(aead.decrypt_in_place(&aead_nonce, &aead_aad, buffer, tag));
         },
     );
-    if reject > THRESHOLD {
+    if reject {
         failures.push("ChaCha20Poly1305::open separated two rejected tags");
     }
 
@@ -572,10 +571,9 @@ fn main() {
     // the same work, different secrets.
     //
     // Each class builds its own cipher in the preparation rather than sharing
-    // two long-lived ones. Sharing made the classes differ in something other
-    // than the key: the experiment above leaves its cipher hot in cache, and
-    // the class that reused it was faster for that reason alone, which showed
-    // up as a flag of 1589 on one host and 5.1 on another.
+    // two long-lived ones. Sharing would make the classes differ in something
+    // other than the key: the experiment above leaves its cipher hot in cache,
+    // and the class that reuses it is faster for that reason alone.
     let other_aead_key = OTHER_KEY;
     let (other_body, other_tag) = {
         let mut buffer = aead_message.clone();
@@ -583,7 +581,7 @@ fn main() {
         let tag = aead.encrypt_in_place(&aead_nonce, &aead_aad, &mut buffer);
         (buffer, tag)
     };
-    let (accept, _) = experiment(
+    let accept = experiment(
         "ChaCha20Poly1305::open (accept)",
         ["one fixed key", "another fixed key"],
         &mut coin,
@@ -604,7 +602,7 @@ fn main() {
             black_box(cipher.decrypt_in_place(&aead_nonce, &aead_aad, buffer, tag));
         },
     );
-    if accept > THRESHOLD {
+    if accept {
         failures.push("ChaCha20Poly1305::open separated two keys on the accepting path");
     }
 
@@ -616,19 +614,19 @@ fn main() {
     let mut sparse_seed = [0u8; 32];
     sparse_seed[0] = 1;
     let (_, dense_key) = Ed25519::from_seed(dense_seed);
-    let (_, sparse_key) = Ed25519::from_seed(sparse_seed);
     let signed_message = aead_message.clone();
-    let (sign, _) = experiment(
+    let sign = experiment(
         "Ed25519::from_seed + sign",
         ["dense seed", "one-bit seed"],
         &mut coin,
         // The class's seed is copied into one slot and the key derived from
         // it inside the timed span. A key is heap objects, so two long-lived
         // keys are two addresses and a cloned key is wherever the allocator's
-        // state puts it; both flagged. Deriving it here puts the same
-        // allocations, in the same order, on both classes' path — and key
-        // generation runs the same constant-time comb as signing, so the span
-        // holds two operations the claim covers and nothing else.
+        // state puts it, and either separates the classes by address.
+        // Deriving it here puts the same allocations, in the same order, on
+        // both classes' path. Key generation runs the same constant-time comb
+        // as signing, so the span holds two operations the claim covers and
+        // nothing else.
         |class| {
             let mut seed = [0u8; 32];
             seed.copy_from_slice(if class == 0 { &dense_seed } else { &sparse_seed });
@@ -639,7 +637,7 @@ fn main() {
             black_box(key.sign_message(&signed_message));
         },
     );
-    if sign > THRESHOLD {
+    if sign {
         failures.push("Ed25519::from_seed + sign separated the two seeds");
     }
 
@@ -687,15 +685,14 @@ fn main() {
         );
         (lowest.1, highest.1)
     };
-    let (nonce_weight, _) = experiment(
+    let nonce_weight = experiment(
         "Ed25519::sign_message (nonce)",
         ["few set bits in r", "many set bits in r"],
         &mut coin,
         // The class's message is copied into one buffer rather than handed
         // over as one of two addresses. Two fixtures at two addresses differ
-        // in where they sit as well as in what they hold, and the timed span
-        // would read one or the other; the AEAD experiment above was flagged
-        // by exactly that before its classes were made to share a slot.
+        // in where they sit as well as in what they hold, and a timed span
+        // that read one or the other would separate the classes by address.
         |class| {
             let mut message = [0u8; MESSAGE_SEARCH_BYTES];
             message.copy_from_slice(if class == 0 {
@@ -709,7 +706,7 @@ fn main() {
             black_box(dense_key.sign_message(message));
         },
     );
-    if nonce_weight > THRESHOLD {
+    if nonce_weight {
         failures.push("Ed25519::sign_message separated two nonces by their weight");
     }
 
@@ -717,7 +714,7 @@ fn main() {
     // above cannot see the drift a signature sees, so this signs the same
     // message under the same key in both classes; a separation here is the
     // machine, not the code, and says the run's heavy rows are not to be read.
-    let (heavy_null, _) = experiment(
+    let heavy_null = experiment(
         "control: identical signatures",
         ["dense seed, both", "dense seed, both"],
         &mut coin,
@@ -726,7 +723,7 @@ fn main() {
             black_box(key.sign_message(&signed_message));
         },
     );
-    if heavy_null > THRESHOLD {
+    if heavy_null {
         failures.push("the identical-signature control was flagged: the heavy rows of this run say nothing");
     }
 
@@ -734,7 +731,8 @@ fn main() {
     // FIPS 203 §7.3 decapsulates both and selects the shared secret under a
     // mask, so the two must take the same time; the fallback is what implicit
     // rejection is for.
-    // The DRBG that builds the fixtures: seeded from the same constant, so a
+    //
+    // The DRBG that builds the fixtures is seeded from the same constant, so a
     // run's key pair and ciphertext are the same every time.
     let mut drbg_seed = [0u8; 48];
     drbg_seed[..SEED.len()].copy_from_slice(&SEED);
@@ -744,7 +742,7 @@ fn main() {
         MlKem::keygen(MlKemParameterSet::MlKem768, &mut drbg).expect("key pair");
     let (ciphertext, _) = MlKem::encaps(&public_key, &mut drbg);
     let good_wire = ciphertext.to_wire_bytes();
-    let (kem, _) = experiment(
+    let kem = experiment(
         "MlKem::decaps",
         ["well-formed ciphertext", "tampered ciphertext"],
         &mut coin,
@@ -760,7 +758,7 @@ fn main() {
             black_box(MlKem::decaps(&private_key, ciphertext));
         },
     );
-    if kem > THRESHOLD {
+    if kem {
         failures.push("MlKem::decaps separated well-formed from tampered ciphertexts");
     }
 

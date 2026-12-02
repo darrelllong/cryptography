@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 # Kept out of the workspace: scripts/ct_codegen.sh builds it on demand to read
-# the machine code of the crate's tag comparison.
+# the machine code behind the crate's constant-time claims.
 [workspace]
 
 [lib]

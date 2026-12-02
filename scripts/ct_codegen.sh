@@ -10,9 +10,9 @@
 # Poly1305 MAC, the X25519 and X448 ladders, a complete key agreement, a
 # complete AEAD open, three KEM decapsulations (ML-KEM, NTRU-HPS-509 and
 # HQC), and UOV signing. HQC includes the key-dependent sampling exception
-# described below. The release
-# assembly of each symbol is extracted, along with that of the functions it
-# calls, and every conditional branch in it is listed under one of three kinds:
+# described below. The release assembly of each symbol is extracted, along
+# with that of the functions it calls, and every conditional branch in it is
+# listed under one of three kinds:
 #
 #   loop back-edge  branches to a label above it; inspect the source to establish
 #                   whether this is a loop with a public trip count;
@@ -22,14 +22,14 @@
 #   unclassified    everything else, which a person must read.
 #
 # What to look for: outside the documented exceptions, every branch must be
-# over a public value, which here means
-# lengths, fixed loop counts and indices derived from them. A branch that
-# tests a key, a secret scalar, a tag or a plaintext byte is a secret-dependent
-# branch, and the claim for that function no longer holds on that target and
-# compiler. These categories are navigation aids, not proofs: a secret-dependent
-# branch can also jump backwards or reach a failure. Read every branch when a
-# claim's implementation changes. The claims table below records the reading,
-# and `src/ct.rs`, `src/ciphers/aes.rs`, the two ladder modules and
+# over a public value, which here means lengths, fixed loop counts and indices
+# derived from them. A branch that tests a key, a secret scalar, a tag or a
+# plaintext byte is a secret-dependent branch, and the claim for that function
+# does not hold on that target and compiler. These categories are navigation
+# aids, not proofs: a secret-dependent branch can also jump backwards or reach
+# a failure. Read every branch when a claim's implementation changes. The
+# claims table below records the reading, and `src/ct.rs`,
+# `src/ciphers/aes.rs`, the two ladder modules and
 # `src/modes/chacha20_poly1305.rs` say the same where the claim is made.
 #
 # `scripts/ct_budgets/<triple>.txt` records how many unclassified branches a
@@ -75,10 +75,10 @@ RUSTFLAGS="--emit asm -C codegen-units=1" cargo build --release \
 # The probe's assembly first, then the library's, each in a fixed order. A
 # claim's pattern may match a symbol in both: the probe's wrapper, which is
 # followed to the code it hands the work to, and a function of the library.
-# `find` lists files in no fixed order, so which one a claim was read from
-# changed from run to run: ml-kem-decaps was read from the probe (the 65
-# unclassified branches the budget accounts for) or from the library's
-# ml_kem_decaps_internal (72), by chance.
+# The two can differ in their branch counts (ml-kem-decaps through the probe
+# against the library's ml_kem_decaps_internal), and `find` lists files in no
+# fixed order, so the order is fixed here and a claim is always read from the
+# same symbol.
 release=$build/$target/release
 asm=$( { find "$release" -name 'ct_probe-*.s' | sort; find "$release" -name '*.s' -not -name 'ct_probe-*.s' | sort; } )
 [ -n "$asm" ] || { echo "no assembly emitted for $target" >&2; exit 1; }
@@ -95,8 +95,8 @@ esac
 
 # classify <branch-line-numbers> <assembly>: name each branch by where it goes.
 # A branch to a label above it closes a loop. A branch whose target reaches a
-# diverging failure — a panic, a slice-index failure, the allocation-error
-# handler, a trap — guards an index, a length or an allocation. The rest is
+# diverging failure (a panic, a slice-index failure, the allocation-error
+# handler, a trap) guards an index, a length or an allocation. The rest is
 # for a person to read.
 classify() {
     awk -v countfile="$3" '
@@ -170,9 +170,9 @@ classify() {
 echo "target:   $target"
 echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 
-# Each claim: its name, a pattern matching the symbol that carries it — the
+# Each claim: its name, a pattern matching the symbol that carries it (the
 # probe's own wrapper where the code is generic and instantiated there, the
-# library's mangled symbol otherwise — and the unclassified branches a reading
+# library's mangled symbol otherwise), and the unclassified branches a reading
 # has accounted for. What those readings found:
 #
 #   tag comparison       the key length against the block, the tag length
@@ -198,7 +198,7 @@ echo "compiler: $(rustc -vV | sed -n 's/^release: /rustc /p')"
 #                        the public seed_pk, and whether the linear system was
 #                        singular, an attempt whose vinegar vector is discarded.
 #                        Scalar field multiplication uses opaque masks: without
-#                        them LLVM emitted secret-bit branches in back-substitution.
+#                        them LLVM emits secret-bit branches in back-substitution.
 #   HQC decapsulation    parameter sets, lengths, allocation checks, fixed loop
 #                        indices, and hash padding. SampleSupport1 is an exception:
 #                        its threshold rejections and duplicate acceptance branch
@@ -293,7 +293,7 @@ for entry in "${claims[@]}"; do
     # The claim is the code this operation runs, so a function it calls is
     # part of it: append each callee's body, and each of theirs, so a branch
     # in a helper is not missed by looking only at the caller. Only this
-    # crate's own functions are followed — a call into the allocator or a
+    # crate's own functions are followed: a call into the allocator or a
     # panicking function ends a path the classification already names.
     callees_of() {
         grep -oE '^[[:space:]]+(bl|call|callq|b|jmp|jmpq)[[:space:]]+\*?[._a-zA-Z0-9$]+(@GOTPCREL\(%rip\))?$' "$1" \

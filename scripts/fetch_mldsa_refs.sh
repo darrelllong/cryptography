@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Fetch FIPS 204 and the pq-crystals Dilithium reference source, the source
+# pinned by commit.
+#
+# The reference is unpacked under the gitignored third_party/ml-dsa/. It is
+# compiled only as an oracle by scripts/gen_pq_ref_vectors.sh and as a timing
+# baseline by scripts/bench_mldsa_ref.sh.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

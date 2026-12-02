@@ -52,7 +52,7 @@ pub extern "Rust" fn x448_scalar_mult(scalar: &[u8; 56], point: &[u8; 56]) -> [u
 }
 
 /// Open an RFC 8439 AEAD message: a complete operation, whose claim is that
-/// only the authentication result — the value it returns — decides anything.
+/// only the authentication result, the value it returns, decides anything.
 #[inline(never)]
 #[no_mangle]
 pub extern "Rust" fn chacha20poly1305_open(
@@ -153,9 +153,10 @@ pub extern "Rust" fn serpent128_encrypt_block(key: &[u8; 16], block: &[u8; 16]) 
     Serpent128::new(key).encrypt_block(block)
 }
 
-/// The ChaCha20 keystream over a caller's buffer, and the Poly1305 MAC over a
-/// message: the two halves of the AEAD, each claiming that only lengths decide
-/// anything.
+/// The ChaCha20 keystream over a caller's buffer, whose claim is that only
+/// lengths decide anything. The AEAD's other half, the Poly1305 MAC, makes
+/// the same claim; `scripts/ct_codegen.sh` reads it from the library's own
+/// `poly1305_mac` symbol, so it has no wrapper here.
 #[inline(never)]
 #[no_mangle]
 pub extern "Rust" fn chacha20_keystream(key: &[u8; 32], nonce: &[u8; 12], data: &mut [u8]) {

@@ -6,8 +6,8 @@
 # `fuzz/regressions/<target>/` holds minimized inputs at boundaries a target
 # reached: each one is a defect that was repaired, and a campaign that starts
 # from a fresh corpus need not find it again. This runs each target's binary
-# over its own directory, which is quick — libFuzzer executes the named inputs
-# and exits — and reports the first that fails.
+# over its own directory, which is quick, since libFuzzer executes the named
+# inputs and exits, and reports every target that fails.
 #
 # The binaries come from `cargo +nightly fuzz build`, which this always runs:
 # incremental when nothing changed, and never trusting a directory left over

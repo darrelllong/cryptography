@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Fetch FIPS 203, SP 800-227 and the pq-crystals Kyber reference source, the
+# source pinned by commit.
+#
+# The reference is unpacked under the gitignored third_party/ml-kem/. It is
+# compiled only as an oracle by scripts/gen_pq_ref_vectors.sh and as a timing
+# baseline by scripts/bench_mlkem_ref.sh.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
