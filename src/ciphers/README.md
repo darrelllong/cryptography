@@ -28,7 +28,7 @@ modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
 
 | File | Cipher | Standard |
 |------|--------|----------|
-| `chacha20.rs` | ChaCha20 and XChaCha20 | RFC 8439 |
+| `chacha20.rs` | ChaCha20; XChaCha20 | RFC 8439; draft-irtf-cfrg-xchacha-03 |
 | `rabbit.rs` | Rabbit | RFC 4503 |
 | `salsa20.rs` | Salsa20 | eSTREAM |
 | `snow3g.rs` | SNOW 3G | 3GPP TS 35.216 (ETSI/SAGE UEA2 & UIA2, Document 2) |
@@ -38,12 +38,22 @@ modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
 
 - Plain struct (e.g., `Aes128`): the fast implementation; may use
   table-driven paths that are not hardened against cache-timing attacks.
-- `Ct` suffix (e.g., `Aes128Ct`): the software constant-time variant, whose
-  branches and memory accesses do not depend on the key or the data. Most
-  evaluate their S-boxes in algebraic normal form with the helpers of
+- `Ct` suffix (e.g., `Aes128Ct`): uses arithmetic or fixed scans in place of
+  secret-indexed S-box lookups. Most evaluate their S-boxes in algebraic normal
+  form with the helpers of
   `crate::ct`; AES uses a boolean circuit, and CAST-128 and Twofish scan the
   whole table for every lookup. Serpent's bitsliced rounds have no table to
   index, so its `Ct` names are aliases of the plain types.
+
+DES and TDEA constructors branch when rejecting weak or repeated keys.
+The assembly checker reads encryption of `Aes128Ct`, `Camellia128Ct`,
+`Cast128Ct`, `DesCt`, `GrasshopperCt`, `MagmaCt`, `Present80Ct`, `SeedCt`,
+`Sm4Ct`, `Twofish128Ct` and `Serpent128`. Its current cipher coverage excludes
+the other key sizes, decrypt paths, `TripleDesCt`, `Snow3gCt` and `Zuc128Ct`.
+
+The aliases `Camellia`, `Serpent` and `Twofish` select their 128-bit-key types;
+`Present` selects `Present80`, `Cast5` selects `Cast128`, and `Sms4` selects
+`Sm4`. Their `Ct` aliases select the corresponding `Ct` types.
 
 ## Shared utilities
 
@@ -65,13 +75,15 @@ that does not define a secure message mode. Use the
 [mode layer](../modes/README.md) for its IV, padding and authentication rules.
 The table above gives effective DES key bits; DES constructors take eight bytes
 including parity bits, and key validation can reject weak keys. Concrete
-constructors document variable key sizes and refusal rules.
+constructors document variable key sizes and refusal rules. `Des::new` and
+`DesCt::new` return `Result<_, DesKeyError>`. TDEA uses `new_2key` and
+`new_3key`; `mode()` returns `TDesMode`. [des.rs](des.rs) also exposes the
+`KeySchedule`, `key_schedule` and `is_weak_or_semi_weak_key` helpers.
 
-Stream byte APIs XOR the next keystream bytes into their destination, including
-methods named `fill`. They retain partial output across calls; a zero-filled
-buffer yields raw keystream. Recreating a cipher with the same key and nonce
-starts the stream again. This is useful for decryption and dangerous when used
-to encrypt a second message.
+`StreamCipher::fill` and `apply_keystream` XOR the next keystream bytes into
+their destination. ChaCha20's separate `keystream` method overwrites
+the destination. These byte APIs retain partial output across calls.
+Recreating a cipher with the same key and nonce starts the stream again.
 
 ```rust
 use cryptography::ChaCha20;
@@ -86,6 +98,12 @@ whole.fill(&mut a);
 split.fill(&mut b[..3]);
 split.fill(&mut b[3..]);
 assert_eq!(a, b);
+
+let mut raw = [0xa5; 80];
+ChaCha20::new(&key, &nonce).keystream(&mut raw);
+let mut zeroed = [0u8; 80];
+ChaCha20::new(&key, &nonce).fill(&mut zeroed);
+assert_eq!(raw, zeroed);
 ```
 
 | Family | Key bytes | Nonce / IV bytes | Position behavior |
@@ -106,10 +124,12 @@ are cipher primitives, not complete telecom bearer/direction framing APIs.
 
 Keep key scheduling separate from rounds when reading known-answer vectors;
 a correct encryption/decryption round trip can hide a shared byte-order error.
-The `Ct` variants must match the plain variants for every key size and must
-also retain their branch/memory-access policy after compilation. The shared
-helpers in [ct.rs](../ct.rs) distinguish const table generation from runtime
-masked arithmetic. The [architecture guide](../../ANALYSIS.md) explains why
+The `Ct` variants must match the plain variants for every key size. AES,
+Grasshopper, Twofish and SNOW 3G use the const-evaluable field helpers in
+[ct.rs](../ct.rs) for runtime arithmetic as well as table construction; HQC and
+UOV use the variants with opaque mask barriers. Review the selected emitted-code
+paths listed above when changing these helpers. The
+[architecture guide](../../ANALYSIS.md) explains why
 GF(256) consumers retain their reduction polynomials and why packed arithmetic
 remains specialized.
 

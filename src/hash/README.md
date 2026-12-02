@@ -24,8 +24,7 @@ compatibility and vector reproduction, not collision-resistant signatures.
 `finalize(self)` returns a fixed-size array and consumes the state. The trait's
 `finalize_into(self, out)` instead writes into an exactly `OUTPUT_LEN`-byte
 slice, panicking for a different size. `Digest::finalize_reset(&mut self, out)`
-wipes the consumed state and reinitializes it for a new message. Concrete
-inherent `finalize_reset()` methods return arrays instead.
+wipes the consumed state and reinitializes it for a new message.
 
 ```rust
 use cryptography::{Digest, Sha256};
@@ -76,8 +75,7 @@ assert_eq!(split, whole);
 [Hmac](hmac.rs) implements RFC 2104 with any in-tree `Digest`. Keys longer
 than the hash's block size are hashed before constructing the inner and outer
 pads. `compute` returns a full-length tag; `verify` accepts exactly that length
-and compares tag bytes through the masked equality helper. Length rejection
-does not promise to hide the public tag length.
+and compares tag bytes through the masked equality helper.
 
 ```rust
 use cryptography::{Hmac, Sha256};
@@ -104,8 +102,8 @@ construction required by the protocol.
 `expand(info, out)` refuses output beyond `255 * H::OUTPUT_LEN` bytes before
 changing the buffer. For SHA-256 the limit is 8,160 bytes. Expansion starts
 from block one each call: it is not a stream cursor. `derive` combines extract
-and expand, returning `Option<Vec<u8>>`; validate an untrusted requested
-length before using that allocating convenience method.
+and expand, returning `Option<Vec<u8>>`. `prk()` borrows the stored PRK as
+`&[u8]`.
 
 ```rust
 use cryptography::{Hkdf, Sha256};
@@ -121,11 +119,8 @@ assert!(!hkdf.expand(b"", &mut excessive));
 assert!(excessive.iter().all(|&b| b == 0xa5));
 ```
 
-Agree the labels, transcript encoding and roles at the protocol level; neither
-HKDF nor concatenation invents unambiguous field boundaries. HKDF is not a
-password-hardening function and cannot manufacture entropy from a guessable
-input. The PRK and internal HMAC state are wiped on drop; returned derived keys
-belong to the caller.
+The protocol defines the labels, transcript encoding and roles. The PRK and
+internal HMAC state are wiped on drop; returned derived keys belong to the caller.
 
 The [specification map](../../SPECIFICATIONS.md) identifies published KATs and
 OpenSSL cross-checks. Besides those vectors, buffering changes need tests at

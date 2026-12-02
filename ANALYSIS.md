@@ -65,14 +65,17 @@ is implicit. For example, multiplying 0x80 by x in the AES field produces
 | UOV F_16 | 4 | `0x03` | Nibble coefficients, x^4 + x + 1 |
 | Grasshopper | 8 | `0xc3` | Linear layer's byte field |
 | SNOW 3G alpha multiplication | 8 | `0xa9` | Basis for its word-field linear operation |
+| SNOW 3G S1 / S2 mixing | 8 | `0x1b` / `0x69` | Linear layers after byte substitution |
+| Twofish MDS / RS | 8 | `0x69` / `0x4d` | Linear layer / key compressor |
 
-`gf2_mul` and `gf2_mul_x` are const-evaluable and build public tables.
-`gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct` retain runtime mask barriers
-for secret operands. Do not replace a runtime hardened call with a const helper
-merely because the arithmetic agrees: the emitted branch behavior is part of
-the requirement. Conversely, a compile-time table of public constants does not
-need runtime barriers. Whether a table is later indexed by a secret is a
-separate question.
+`gf2_mul` and `gf2_mul_x` are const-evaluable. AES, Grasshopper, Twofish and
+SNOW 3G use them in runtime arithmetic as well as public-table construction.
+HQC and UOV use `gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct`, whose mask
+barriers prevent the branch transformation observed in UOV back-substitution.
+The cipher callers' emitted-code coverage is listed in the
+[cipher guide](src/ciphers/README.md#naming-conventions). Their arithmetic and
+the barrier variants share the same field operation; the barrier affects
+compiler optimization.
 
 UOV's packed multiplication accumulates several coefficients in word lanes;
 that layout remains specialized because it processes whole vector words. Its
@@ -171,9 +174,8 @@ Test observers also need valid memory semantics. Rust typed moves can leave
 padding uninitialized even when the destination was previously zero-filled.
 The [drop probe](src/test_utils/drop_probe.rs) reads selected initialized field
 ranges, or a concrete unpadded type with a documented layout argument. It never
-reads a freed vector allocation as proof of wiping. Miri checks the instrument
-and its exercised layouts; it does not prove absence of copies in registers,
-stack spills, allocator caches or swap.
+reads a freed vector allocation. Miri checks the instrument and its exercised
+layouts.
 
 ## Reviewing the next consolidation
 

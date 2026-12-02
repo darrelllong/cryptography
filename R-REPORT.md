@@ -20,8 +20,6 @@ Toolchain: R version 4.2.0 (2022-04-22), base packages only.
 | `cipher_encrypt` | SHA-256 `65be36f9f6c7f6b08efc97cb24a8bdb7f385fe26f8f1dd9b128c137e46113120` |
 | script | SHA-256 `b8bcc491c7d398cc41a9434a0570f5b5bdfa1ca94ebb9d691aa8eb164b11d797` |
 
-**Caveat.** This battery can detect some statistical defects in these sampled outputs. A pass does not establish cryptographic security, and a sound generator can fail a statistical test by chance at the stated significance level. The battery does not establish key-recovery, cryptographic distinguishing-attack, or related-key resistance.
-
 **Method.** Each cipher encrypts the full plaintext under a fresh OS-random key.
 Block ciphers run in CTR mode with a random IV; stream ciphers run in their native keystream mode.
 The ciphertext is read three ways: as $L$ bytes, as $8L$ bits, and as $k = \lfloor L / 8 \rfloor$ = 704,810 values $u_j \in [0, 1)$, one per 8-byte chunk taken as a big-endian fraction (a double keeps the top 53 bits).
@@ -36,7 +34,7 @@ The ciphertext is read three ways: as $L$ bytes, as $8L$ bits, and as $k = \lflo
 6. Bartlett's cumulative periodogram test for a flat spectrum, on the leading 703,125 values of $u$ (the largest 5-smooth length, so the FFT is $O(n \log n)$).
 7. Wald-Wolfowitz runs test on the full bit stream.
 
-**Decision rule.** A cipher fails when any of its $m = 7$ p-values falls below $\alpha / m = 1.43 \times 10^{-4}$ (Bonferroni).  That bounds the probability that a good cipher fails by $\alpha = 0.001$ under any dependence among the tests only if every p-value is valid under the null, $\Pr(p \le t) \le t$; several tests take their p-values from asymptotic laws, so $\alpha$ is a nominal rate, and the calibration section reports the rates the battery attains on streams that are random by construction.  The `p < α` column counts the p-values below $\alpha$, which a good cipher shows at a rate of about $m \alpha = 0.007$ per battery.  A pass means only that these statistics did not detect a departure from independent uniform bytes; it is not evidence of key secrecy, authentication security or unpredictability.
+**Decision rule.** A cipher fails when any of its $m = 7$ p-values falls below $\alpha / m = 1.43 \times 10^{-4}$ (Bonferroni).  That bounds the probability that a good cipher fails by $\alpha = 0.001$ under any dependence among the tests only if every p-value is valid under the null, $\Pr(p \le t) \le t$; several tests take their p-values from asymptotic laws, so $\alpha$ is a nominal rate, and the calibration section reports the rates the battery attains on streams that are random by construction.  The `p < α` column counts the p-values below $\alpha$, which a good cipher shows at a rate of about $m \alpha = 0.007$ per battery.  A pass means that every p-value is at least the threshold.
 
 **Entropy.** The plug-in byte entropy $H$ never exceeds $8$ bits; to second order $8 - H = \chi^2 / (2 L \ln 2)$ with $\chi^2$ the byte-frequency statistic, so under a uniform source $8 - H$ has mean $(K - 1) / (2 L \ln 2) = 3.26 \times 10^{-5}$ bits and standard deviation $\sqrt{2 (K - 1)} / (2 L \ln 2) = 2.89 \times 10^{-6}$ bits ($K = 256$, $L =$ 5,638,480).  Test 1 is therefore the calibrated form of the entropy check; $H$ is printed to six decimals as a description.
 

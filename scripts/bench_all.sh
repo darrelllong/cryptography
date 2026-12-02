@@ -2,7 +2,8 @@
 # Run every cipher through pilot-bench and emit a Markdown table.
 # Columns: cipher, block bits, key bits, MB/s mean, CI width, runs-to-CI.
 # The CI column is the full width of the confidence interval, as pilot-bench
-# prints it after "Reading CI"; the interval is the mean plus or minus half of it.
+# prints it after "Reading CI". BENCHMARKING.md gives the reciprocal formula
+# for the bounds around a harmonic mean.
 # The CI column header reflects PILOT_CONFIDENCE_LEVEL (pilot-bench's
 # default of 95% when unset).
 set -euo pipefail

@@ -17,24 +17,18 @@ The repository is both an implementation library and an executable account of
 how published constructions fit together: arithmetic, primitive operations,
 modes, key encodings, known answers and measurements live alongside one another.
 It includes historical algorithms to reproduce and compare specifications as
-well as current post-quantum families. Being implemented here is not a claim
-that every algorithm is suitable for the same application.
+well as current post-quantum families.
 
-The library provides mechanisms. Applications supply entropy, select a protocol,
-manage nonce allocation and keys, bind identities and transcripts, and enforce
-resource and replay limits. The examples and contracts below make those
-boundaries explicit. This is not a claim of certification or a security proof;
-the [validation guide](VALIDATION.md) describes what has actually been checked.
-
-Version 0.8.2 includes HQC and UOV, consolidated arithmetic and buffering,
-stricter key validation and fixes to secret lifetime and wipe-test observation.
+Version 0.8.2 builds on the HQC and UOV implementations added in 0.8.1, with
+consolidated arithmetic and buffering, stricter key validation, and fixes to
+secret lifetime and wipe-test observation.
 See [CHANGELOG.md](CHANGELOG.md) for release history. The current
 [implementation map](ANALYSIS.md) explains shared code and the specialized
 arithmetic retained for particular schemes.
 
 ## Building
 
-Rust **1.87 or newer** is required. The manifest currently uses `rust-mp` 0.4.0
+Rust **1.87 or newer** is required. The manifest uses `rust-mp` 0.4.0
 from `../rump`, so keep the two checkouts side by side:
 
 ```text
@@ -85,15 +79,10 @@ benchmarks under `benchmarks/` have separate manifests and dependencies.
 | Use a post-quantum KEM or signature | [ML-KEM, ML-DSA, NTRU, UOV, HQC](POSTQUANTUM.md) | Parameter set, encoding, context and implicit-rejection semantics |
 | Change a shared kernel | [Architecture and review boundaries](ANALYSIS.md) | Numerical representation, timing, ownership, independent vectors and consumer features |
 
-Examples use fixed inputs to make them executable and reproducible. They are
-not seeding recipes. A round trip demonstrates API use; conformance comes from
-independent vectors, and leakage claims require their own evidence.
-
 ## HOWTO
 
-These examples use fixed test values. Applications must supply their own
-entropy, protect private keys, and follow the selected protocol's nonce rules.
-The crate provides deterministic generators, not an OS entropy source.
+These examples use fixed test values. Applications supply entropy for the
+deterministic generators and allocate nonces according to the selected protocol.
 
 ### Authenticated encryption
 
@@ -199,9 +188,8 @@ ML-KEM, ML-DSA, and NTRU APIs.
 
 ### Classical public-key cryptography
 
-Public-key types are exported through `cryptography::vt`; most also have public
-modules under `cryptography::public_key`. The namespace labels the timing policy,
-and each operation's documentation states its exceptions.
+The `cryptography::vt` namespace re-exports the scheme types from
+`cryptography::public_key`. Timing properties are stated per operation.
 
 - RSA arithmetic, OAEP encryption, and PSS signatures; DSA and finite-field DH.
 - ECDSA, ECDH, ECIES, and EC-ElGamal on prime and binary Weierstrass curves,
@@ -233,8 +221,8 @@ Reference implementations and published vectors are used for conformance tests.
 parameter sizes, and benchmarks. The current HQC implementation reproduces all
 300 published KAT records, 120 Reed-Solomon records, and 32 independently
 generated rejection cases. Its [review](review/2026-11-30-hqc-clarity/README.md)
-and [benchmark record](bench/hqc-2026-11-30/README.md) describe the tested code
-and measurement conditions.
+describes its conformance checks. Published performance numbers come from
+the [December sweep](bench/sweep-2026-12-01/README.md).
 
 ## Timing and secret handling
 
@@ -243,23 +231,21 @@ Timing properties belong to particular operations and implementations:
 | Surface | Timing scope |
 |---|---|
 | Table-driven symmetric types such as `Aes128`, `Sm4`, and `Zuc128` | Variable-time; use their `Ct` alternatives when secret-dependent table access is unacceptable. |
-| `Ct` cipher implementations | Written without secret-dependent branches or memory indices; selected emitted-code claims are checked by `scripts/ct_codegen.sh`. |
+| `Ct` cipher round functions | Arithmetic or fixed-scan S-boxes; selected encryption paths are checked by `scripts/ct_codegen.sh`. DES/TDEA constructors branch on key rejection. |
 | `Gcm` / `Gmac` | Masked GHASH; the block cipher supplied by the caller must also meet the desired timing policy. `GcmVt` / `GmacVt` use variable-time GHASH. |
 | X25519, X448 | Fixed-width RFC 7748 ladders with masked swaps. |
 | Ed25519 key generation and signing | Fixed-width comb and scalar arithmetic; verification and general Edwards APIs have separate, variable-time paths. |
 | ML-KEM and round-3 NTRU KEMs | Masked secret arithmetic and implicit rejection; the code-generation checks cover ML-KEM and NTRU-HPS-509 decapsulation. |
 | UOV signing | Masked field arithmetic and elimination; a singular system causes a retry with a new vinegar vector, as specified. |
 | HQC decapsulation | Arithmetic, decoding, comparison, and key selection are masked, but regenerating the private vectors uses key-dependent rejection sampling. **The complete operation is variable-time in the key.** |
-| ML-DSA signing | Includes the specification's data-dependent rejection sampling; no blanket constant-time claim. |
+| ML-DSA signing | Includes the specification's data-dependent rejection sampling. |
 | Big-integer public-key operations | Variable-time, including RSA, DSA, finite-field DH, and the general Weierstrass and Edwards operations. |
 
 The assembly reviews cover Apple ARM, Linux ARM, and Linux x86-64 on the
-recorded compilers. Branch counts are change detectors, not proofs: every changed
-branch condition and memory access still needs review. Input-class timing
-experiments for selected operations are recorded in
-[`scripts/ct_timing/RESULTS.md`](scripts/ct_timing/RESULTS.md); they do not certify
-other operations, inputs, compilers, or machines. HQC's sampler exception is
-documented even though its code-generation check passes.
+recorded compilers. Branch counts detect changes; changed branch conditions
+and memory accesses require review. Input-class timing experiments, including
+their tested operations, inputs and machines, are recorded in
+[`scripts/ct_timing/RESULTS.md`](scripts/ct_timing/RESULTS.md).
 
 The crate has no operating-system entropy source. Its generators are deterministic;
 callers supply external entropy for seeding, key generation, randomized padding,
@@ -270,8 +256,7 @@ not application plaintext.
 Secrets owned by the crate are scrubbed on drop or after use with volatile writes.
 The `wipe` feature is enabled on rump; Cargo feature unification therefore enables
 limb wiping for other rump users in the same dependency graph. Caller-owned seeds
-and serialized private-key copies remain the caller's responsibility. Wiping is
-best effort and does not cover every copy, register, or swap page.
+and serialized private-key copies remain the caller's responsibility.
 
 ## How To Verify Correctness
 
@@ -363,15 +348,17 @@ The sweep scripts accept these settings:
 | `PILOT_OUTPUT_ROOT` | Optional directory for separate raw results per case |
 | `PILOT_PRESET` | `quick` by default; also accepts `normal` or `strict` |
 | `PILOT_SESSION_LIMIT` | Per-case limit, 600 seconds by default |
-| `PILOT_CONFIDENCE_LEVEL` | Optional override for the preset's confidence level |
+| `PILOT_CONFIDENCE_LEVEL` | Optional confidence level; Pilot defaults to 0.95 |
 | `PILOT_CIPHER_BYTES`, `PILOT_HASH_BYTES` | Bytes per workload invocation; 262144 by default |
 | `PILOT_PK_ITERS_PERCENT` | Public-key batch scaling; 25 by default in the sweep scripts |
 
 Tables report the mean and **full confidence-interval width**, not a half-width.
 Pilot chooses repetitions and stopping points from the measurements.
-[BENCHMARKING.md](BENCHMARKING.md) explains the conventions; the
-[HQC run of November 30, 2026](bench/hqc-2026-11-30/README.md) preserves the
-reviewed source revision, host, settings, and raw results.
+[BENCHMARKING.md](BENCHMARKING.md) explains the conventions. The
+[sweep of December 1, 2026](bench/sweep-2026-12-01/README.md) records the hosts,
+settings and per-host tables behind the published columns. The earlier
+[HQC run](bench/hqc-2026-11-30/README.md) preserves the source revision,
+settings and raw results for that scheme's targeted review.
 
 ## Documentation
 
@@ -393,7 +380,6 @@ reviewed source revision, host, settings, and raw results.
 The sibling [`entropy`](https://github.com/darrelllong/entropy) repository uses
 this crate for cipher-based generators and adds non-cryptographic generators,
 OS entropy access, and NIST SP 800-22, DIEHARD, and DIEHARDER statistical batteries.
-
 
 ## Design Notes
 

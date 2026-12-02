@@ -309,9 +309,10 @@ macro_rules! define_binary_field_mul {
     };
 }
 
-// Table generation needs const evaluation. Secret runtime operands need the
-// mask barrier: LLVM can otherwise turn a multiply into branches on b's bits
-// (observed in UOV back-substitution on aarch64-unknown-linux-gnu).
+// The const form serves table generation and symmetric-cipher arithmetic.
+// HQC and UOV use the runtime mask barrier: LLVM otherwise introduced branches
+// on b's bits in UOV back-substitution on aarch64-unknown-linux-gnu. The cipher
+// callers' emitted-code checks cover the paths named in scripts/ct_codegen.sh.
 define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
 define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
 

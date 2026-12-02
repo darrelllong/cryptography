@@ -10,13 +10,10 @@ reviews ask to keep apart:
 - **interoperability**, which agreement with another implementation checks;
 - **refusal**, which tests of malformed, out-of-range and degenerate input check.
 
-A passing known-answer test says the algorithm computes the right function on
-the inputs the document lists. It says nothing about inputs the document does
-not list, about timing, or about a scheme's security in a protocol.
-
 Tests named without a file are unit tests in the named module; `tests/…` names
-are integration tests. Vector files live in `tests/vectors/` and carry their
-source in a header comment.
+are integration tests. Most vector files live in `tests/vectors/`, with
+provenance in their headers. The round-3 NTRU response files live in `kat/`;
+[kat/README.md](kat/README.md) identifies their source and replay procedure.
 
 ## Block and stream ciphers
 
@@ -68,7 +65,7 @@ source in a header comment.
 | AES key wrap | RFC 3394 | `aes_key_wrap_rfc3394_4_1` through `…_4_6` | minimum wrapped lengths, integrity check on unwrap |
 | Poly1305 | RFC 8439 §2.5 | `tests/kat_rfc8439.rs`, the §2.5.2 example | one-time key discipline documented; `verify` is constant-time |
 | ChaCha20-Poly1305 | RFC 8439 §2.8 | `tests/kat_rfc8439.rs` (Appendix A) | 2³⁸−64 byte plaintext bound, tag refusal |
-| GHASH, POLYVAL | SP 800-38D §6.3, RFC 8452 §3 | field vectors in `ghash::tests`, the GCM and GCM-SIV suites | constant-time selection over the multiples table |
+| GHASH, POLYVAL | SP 800-38D §6.3, RFC 8452 §3 | field vectors in `ghash::tests`, the GCM and GCM-SIV suites | masked selection over the multiples table; source-level timing claim |
 
 ## Deterministic generators
 
@@ -89,13 +86,13 @@ source in a header comment.
 | Diffie-Hellman | keygen, agree | SP 800-56A Rev. 3 §5.7.1.1 | `tests/kat_kas_ffc.rs` (CAVP KAS FFC) | partial public-key validation, small-subgroup refusal |
 | ECDSA | keygen, sign, verify | FIPS 186-5 (SEC 1 v2.0 arithmetic) | `tests/kat_rfc6979.rs` (deterministic vectors), CAVP-style checks in `ecdsa::tests` | identity and off-curve keys refused, high-`s` accepted on verify, strict and BER DER decoders |
 | ECDH | keygen, agree | SP 800-56A Rev. 3, RFC 5903 | `tests/kat_rfc5903_ecdh.rs` (§8, three curves) | peer-curve mismatch, identity and invalid points refused |
-| X25519, X448 | scalar mult, agree | RFC 7748 §5, §6 | §5.2 vectors and the 1- and 1000-iteration cases in `x25519::tests` and `x448::tests`, §6 agreement in `tests/kat_rfc7748.rs`; the million-iteration cases are `#[ignore]`-gated, run with `--release -- --ignored` | all-zero shared secret refused; constant-time ladder |
-| Ed25519 | keygen, sign, verify | RFC 8032 §5.1 | RFC 8032 §7.1 vectors in `ed25519::tests`; the fixed-base comb against the generic arithmetic in `ed25519_group::tests`, the arithmetic modulo `L` against big integers in `sc25519::tests` | decoding exactly per §5.1.3, cofactored verification, small-order keys accepted and documented; signing constant-time in the nonce: its emitted branches read in `scripts/ct_codegen.sh` on three targets and measured in `scripts/ct_timing` |
+| X25519, X448 | scalar mult, agree | RFC 7748 §5, §6 | §5.2 vectors and the 1- and 1000-iteration cases in `x25519::tests` and `x448::tests`, §6 agreement in `tests/kat_rfc7748.rs`; the million-iteration cases are `#[ignore]`-gated, run with `--release -- --ignored` | all-zero shared secret refused; fixed-width masked ladder, with input-class timing results in `scripts/ct_timing/RESULTS.md` |
+| Ed25519 | keygen, sign, verify | RFC 8032 §5.1 | RFC 8032 §7.1 vectors in `ed25519::tests`; the fixed-base comb against the generic arithmetic in `ed25519_group::tests`, the arithmetic modulo `L` against big integers in `sc25519::tests` | decoding exactly per §5.1.3, cofactored verification, small-order keys accepted and documented; signing uses fixed-width masked arithmetic; emitted branches reviewed on three targets by `scripts/ct_codegen.sh` and timing measured in `scripts/ct_timing` |
 | EdDSA (generic Edwards) | keygen, sign, verify | Schnorr/EdDSA construction over this crate's Edwards arithmetic | round-trip and cross-checks in `eddsa::tests` | curve and order validation, identity refusal |
-| ECIES | encrypt, decrypt | SEC 1 v2.0 §5.1 | GEC 2 vectors in `tests/vectors/sec1_gec2_ecaes.txt` | key-derivation and MAC rules, ciphertext refusal |
+| ECIES | encrypt, decrypt | SEC 1 v2.0 §5.1 | GEC 2 vectors in `tests/vectors/sec1_gec2_ecaes.txt`, NIST CAVP ECC CDH in `ecies::tests`, and `tests/vectors/cavp_ansx963_2001_kdf.rsp` | key-derivation and MAC rules, ciphertext refusal |
 | HPKE, DHKEM(X25519, HKDF-SHA256) | key derivation, encap, decap, key schedule, seal, open, export | RFC 9180 §4–§7 | `tests/vectors/hpke_rfc9180.txt` (Appendix A.1 and A.2 in full: both AEADs, all four modes), read by `tests/kat_rfc9180_hpke.rs` and the module's own tests | VerifyPSKInputs, all-zero shared secret refused, sequence-number exhaustion, refusal on a changed encapsulation, info string, associated data or ciphertext |
-| EC-ElGamal, Edwards ElGamal | keygen, encrypt, decrypt | ElGamal's map over curve groups (this crate's profile) | round-trip and homomorphism tests | identity and off-curve points refused; message class published (documented) |
-| ElGamal (finite field) | keygen, encrypt, decrypt | ElGamal (1985) | small-modulus vectors in `elgamal::tests` | safe prime and primitive root required, degenerate nonce and secret refused |
+| EC-ElGamal, Edwards ElGamal | keygen, encrypt, decrypt | ElGamal's map over curve groups (this crate's profile) | round-trip and homomorphism tests | non-neutral subgroup public keys required; EC-ElGamal accepts identity plaintexts, Edwards point encryption does not validate its inputs, and ciphertext decoders accept neutral C2 |
+| ElGamal (finite field) | keygen, encrypt, decrypt | ElGamal (1985) | small-modulus vectors in `elgamal::tests` | safe-prime full group or FIPS 186-4 prime-order subgroup; degenerate nonce and secret refused |
 | Paillier | keygen, encrypt, decrypt, add | Paillier (1999) | homomorphic identities in `paillier::tests` | modulus and base validation |
 | Rabin | keygen, encrypt, decrypt | Rabin (1979), with a tag to select the root | round-trip and root-selection tests | four-root ambiguity resolved by tag; refusal on tampering |
 | Schmidt-Samoa | keygen, encrypt, decrypt | Schmidt-Samoa (2005) | round-trip tests | prime and modulus validation |

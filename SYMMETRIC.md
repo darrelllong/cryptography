@@ -80,16 +80,14 @@ Key sizes are encoded key bytes; DES's parity bits do not add key entropy.
 | [SPECK](src/ciphers/speck.rs) | Ten parameter sets; blocks 4–16 | Addition/rotation/XOR rounds; word width and round count follow the named variant |
 
 DES, MD5 and other historical primitives are retained for compatibility,
-reproduction and comparison. The library inventory is not a recommendation to
-substitute one family for another in a protocol. Small-block ciphers also have
-different per-key data-volume limits from 128-bit block ciphers; accepting a
-mode trait does not remove those limits.
+reproduction and comparison. Per-key data-volume limits depend on the cipher's
+block size and the mode.
 
 The shared byte-field helpers retain each algorithm's reduction polynomial.
 AES uses `0x1b`, Grasshopper `0xc3`; byte widths alone do not make their field
 multiplications interchangeable. See [ANALYSIS.md](ANALYSIS.md#small-binary-fields-share-the-operation-retain-its-parameters)
-for the shared/helper boundary and the difference between compile-time tables
-and runtime masked arithmetic.
+for the shared helpers, the symmetric ciphers' const-evaluable arithmetic and
+HQC/UOV's runtime mask barriers.
 
 ### Stream Ciphers
 
@@ -229,7 +227,7 @@ heal state compromise. The entropy repository supplies OS and lifecycle policy.
 | Mechanism | Public type | Seeding and state contract |
 |---|---|---|
 | SP 800-90A CTR_DRBG, no DF | `CtrDrbgAes256`, `CtrDrbgAes256Ct` | 48-byte conditioned seed; AES-256 encrypt-only schedule; table/Ct aliases agree byte for byte |
-| SP 800-90A Hash_DRBG | `HashDrbg` | SHA-256, 440-bit state; at least 32 entropy bytes plus 16 nonce bytes at instantiate |
+| SP 800-90A Hash_DRBG | `HashDrbg` | SHA-256; V and C each 440 bits, plus a reseed counter; at least 32 entropy bytes plus 16 nonce bytes at instantiate |
 | SP 800-90A HMAC_DRBG | `HmacDrbg` | HMAC-SHA-256; same minimum seed/nonce lengths |
 | ChaCha20 fast key erasure | `FastKeyErasure` | 32-byte key; each 512-byte refill reserves 32 bytes as next key and erases output as it is served |
 

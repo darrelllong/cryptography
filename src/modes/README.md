@@ -19,7 +19,7 @@ uniqueness across encryptions is a separate caller responsibility.
 | CCM | 16 | 7–13 | Configured tag 4, 6, 8, 10, 12, 14 or 16; message length less than 2^(8L), L = 15 − nonce length |
 | GCM / GMAC | 16 | Nonempty; 12 is the direct J0 construction | Full 16-byte tag; GCM payload at most (2^32 − 2) × 16 bytes; AAD and IV bit lengths must fit u64 |
 | [EAX](eax.rs) | 16 | Arbitrary byte string | Full 16-byte tag |
-| [OCB3](ocb.rs) | 16 | 1–15 | Const-generic tag 16, 12 or 8; other tag sizes fail to compile |
+| [OCB3](ocb.rs) | 16 | 0–15 | Const-generic tag 16, 12 or 8; other tag sizes fail to compile |
 | [SIV](siv.rs) | 16; two independent keys | Optional, represented as an AD component | 16-byte tag; at most 2^36 − 16 payload bytes and 126 AD components |
 | [AES-GCM-SIV](gcm_siv.rs) | AES-128 or AES-256 only | 12 | 16-byte tag; plaintext and AAD at most 2^36 bytes |
 | [ChaCha20-Poly1305](chacha20_poly1305.rs) | Standalone; 32-byte key | 12 | 16-byte tag; payload at most 2^38 − 64 bytes |
@@ -27,23 +27,31 @@ uniqueness across encryptions is a separate caller responsibility.
 | AES Key Wrap | 16; use AES for RFC 3394 | Default integrity IV, or explicit 8-byte IV | Plaintext at least 16 bytes, multiple of 8; wrapped output is 8 bytes longer; no RFC 5649 padding |
 
 [mod.rs](mod.rs) holds the basic modes, CMAC, CCM, GCM/GMAC, XTS and key wrap.
-[ghash.rs](ghash.rs) holds GHASH and POLYVAL; [poly1305.rs](poly1305.rs) holds the
-one-time authenticator. The one-time Poly1305 key must not authenticate two
-messages. ChaCha20-Poly1305 derives it from its per-message nonce.
+[ghash.rs](ghash.rs) holds the GF(2^128) multipliers and POLYVAL; GHASH chaining
+and its length block are in `mod.rs`. [poly1305.rs](poly1305.rs) exposes the
+incremental `Poly1305` and one-shot `poly1305_mac`. The one-time Poly1305 key
+must not authenticate two messages. ChaCha20-Poly1305 derives it from its
+per-message nonce.
+
+`AesGcmSiv<C>` accepts the four AES types implementing the sealed
+`GcmSivBlockCipher` trait. `Gcm::compute_tag` authenticates ciphertext;
+`Ccm::compute_tag` takes plaintext. The named size limits are
+`XTS_MAX_DATA_UNIT_BLOCKS`, `siv::MAX_PLAINTEXT_BYTES` and
+`siv::MAX_AD_COMPONENTS`.
 
 ## What a rejected decryption means
 
 The detached-tag `Aead` interface takes a nonce, AAD, mutable ciphertext, and a
 tag. A successful call changes the ciphertext to plaintext; an authentication
-failure returns `false` and preserves the ciphertext. Allocating
-ChaCha20-Poly1305 decryption returns `Option<Vec<u8>>` instead. The implementation
+failure returns `false` and preserves the ciphertext. The trait's allocating
+`Aead::decrypt` returns `Option<Vec<u8>>` for every implementor; `Aead::encrypt`
+returns `(Vec<u8>, Tag)`. SIV also has allocating inherent methods. Decryption
 either authenticates before decrypting or holds tentative plaintext separately
 and wipes it on failure.
 
-This guarantee does **not** make the API a packet parser. Invalid caller
-preconditions can panic. Check nonce lengths and negotiated algorithms before
-calling: GCM rejects an empty nonce with an assertion; CCM and OCB enforce their
-nonce ranges; the generic `Aead` adapter for ChaCha20-Poly1305 requires 12 bytes.
+Invalid caller preconditions can panic: GCM rejects an empty nonce with an
+assertion; CCM accepts 7–13 bytes and OCB accepts 0–15. The generic `Aead`
+adapters for ChaCha20-Poly1305 and AES-GCM-SIV require 12 bytes.
 Using an incompatible block cipher also panics. Wrong tags, including wrong
 lengths at slice-based interfaces, are authentication failures. GCM, CCM, SIV,
 GCM-SIV and ChaCha20-Poly1305 decryption refuse their specified excessive
@@ -96,7 +104,7 @@ unwrap; it is not a general message AEAD.
 ## Timing and state ownership
 
 `Gcm` and `Gmac` use masked GHASH. Their `Vt` alternatives branch on GHASH
-operands and are retained as reference/performance paths. Every construction
+operands and serve comparison and profiling. Every construction
 also inherits its chosen cipher's timing: `Gcm<Aes256>` has secret-indexed AES
 table accesses, while `Gcm<Aes256Ct>` uses the software constant-time AES.
 AES-GCM-SIV exposes the same choice through four named aliases. Tag comparisons
@@ -105,7 +113,7 @@ observable.
 
 Schedules, CMAC subkeys, GHASH tables, offsets and per-nonce secrets are wiped on
 drop or after use. Caller plaintext and keys are not automatically erased by a
-borrowed-input API. Tests cover known answers, full-tag rejection, failed-open
-buffer preservation and the bounds above; consult
+borrowed-input API. Tests cover known answers, full-tag rejection and failed-open
+buffer preservation; consult
 [SPECIFICATIONS.md](../../SPECIFICATIONS.md) and
 [VALIDATION.md](../../VALIDATION.md) for their provenance and execution.

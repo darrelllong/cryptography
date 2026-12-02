@@ -53,10 +53,8 @@ not become authenticated byte-message encryption by adding a serializer.
 
 ## Timing
 
-The `crate::vt` namespace, through which these types are exported, is a
-label, not a gate: it states that a type's secret-key operations are to be
-assumed variable-time, and nothing in it changes how a type runs. Two groups
-sit under the label.
+The `crate::vt` namespace re-exports the scheme types without changing their
+implementations. Timing properties belong to the operations below.
 
 Variable-time, and documented as such: RSA, DSA, Diffie-Hellman, ElGamal,
 Paillier, Rabin, Cocks and Schmidt-Samoa run `rump` big-integer arithmetic
@@ -89,9 +87,9 @@ as stated in their module documentation:
 - The round-3 NTRU KEMs (`ntru_hps*.rs`, `ntru_hrss701.rs`): the
   constant-time sort of the specification's §1.10.5 and masked integer
   helpers.
-- Private keys of ML-KEM, ML-DSA, X448 and the Ed25519 seed compare in
-  constant time, so `==` on a private key does not leak where two keys
-  differ. This comparison policy is separate from each operation's timing.
+- Private-key equality for ML-KEM, ML-DSA, round-3 NTRU, X25519, X448,
+  Ed25519, EdDSA, HQC and UOV uses comparisons without an early exit.
+  This comparison policy is separate from each operation's timing.
 
 ## PKIX layer
 
@@ -104,8 +102,9 @@ use their documented wire and crate-defined blob formats.
 | `pkix.rs` | `AlgorithmIdentifier` (RFC 5280 §4.1.1.2), `SubjectPublicKeyInfo` (RFC 5280 §4.1.2.7), `OneAsymmetricKey` / PKCS #8 `PrivateKeyInfo` (RFC 5958 §2, RFC 5208 §5), compile-time `ObjectIdentifier`s, the RFC 7468 `PUBLIC KEY` and `PRIVATE KEY` text forms, and the BER receivers RFC 5958 §2 and RFC 7468 §10 and §13 require, which bring any BER encoding of a container to DER in front of the strict decoders |
 | `io.rs` | The strict X.690 DER reader and encoders; the BER-to-DER converter; the RFC 7468 §2 text parser and RFC 4648 §4 base64; the crate-defined `SEQUENCE OF INTEGER` blob and flat XML form and the macros that derive `to_key_blob` / `from_key_blob` / `to_pem` / `from_pem` / `to_xml` / `from_xml` from a schema |
 | `rsa_io.rs` | RSA in PKCS #1 (`RSAPublicKey`, `RSAPrivateKey`), PKCS #8 and `SubjectPublicKeyInfo` under `rsaEncryption` |
-| `ec_pkix.rs` | Short-Weierstrass keys: `SubjectPublicKeyInfo` under `id-ecPublicKey` / `id-ecDH` with `namedCurve` (RFC 5480), RFC 5915 `ECPrivateKey` alone and inside `OneAsymmetricKey`, shared by ECDSA, ECDH, EC-ElGamal and ECIES |
-| `ec_io.rs` | The crate-defined blob, PEM and XML encodings of short-Weierstrass keys, shared by the same four schemes |
+| `ec_pkix.rs` | Short-Weierstrass keys: `SubjectPublicKeyInfo` under `id-ecPublicKey` / `id-ecDH` with `namedCurve` (RFC 5480), RFC 5915 `ECPrivateKey` alone and inside `OneAsymmetricKey`, shared by ECDSA, ECDH and ECIES |
+| `edwards_io.rs` | Shared twisted-Edwards key validation and blob, PEM, XML and point encodings |
+| `ec_io.rs` | The crate-defined blob, PEM and XML encodings of short-Weierstrass keys, shared by ECDSA, ECDH, EC-ElGamal and ECIES |
 | `ffc_pkix.rs` | DSA under `id-dsa` with `Dss-Parms`, Diffie-Hellman under `dhpublicnumber` with `DomainParameters` (RFC 3279 §2.3.2, §2.3.3), in `SubjectPublicKeyInfo` and `OneAsymmetricKey` |
 | `curve_pkix.rs` | X25519, X448 and Ed25519 under RFC 8410: the key bytes themselves in the BIT STRING, `CurvePrivateKey` in the OCTET STRING, the optional version 2 public key |
 | `ml_pkix.rs` | The private-key `CHOICE` (seed, expanded key, or both) of ML-KEM (RFC 9935 §6) and ML-DSA (RFC 9881 §6) |
@@ -122,6 +121,11 @@ tabulated in `pkix.rs`.
 
 | File | Purpose |
 |------|---------|
+| `curve_field.rs` | Montgomery residues and scratch shared by prime-field Weierstrass and Edwards formulas |
+| `fe25519.rs` | Five-limb arithmetic modulo 2^255 − 19 for X25519 and Ed25519 |
+| `sc25519.rs` | Fixed-width Ed25519 scalar arithmetic modulo L |
+| `ed25519_group.rs` | Fixed-base comb used by Ed25519 key generation and signing |
+| `montgomery_ladder.rs` | Shared fixed-width ladder schedule for X25519 and X448 |
 | `primes.rs` | Cryptographic policy over `rump`'s number theory: the SHAKE256-hardened primality test for untrusted inputs, DSA-style group construction, and the CSPRNG bridge to `rump::random::RandomSource` |
 
 ## Classical schemes
@@ -132,7 +136,7 @@ tabulated in `pkix.rs`.
 | `rsa_pkcs1.rs` | RSAES-OAEP and RSASSA-PSS | RFC 8017 |
 | `dh.rs` | Finite-field Diffie-Hellman over a prime-order subgroup | NIST SP 800-56A |
 | `dsa.rs` | DSA with FIPS 186-4 Appendix A domain parameters | FIPS 186-4 |
-| `elgamal.rs` | ElGamal encryption over a prime-order group | ElGamal 1985 |
+| `elgamal.rs` | ElGamal encryption over a safe-prime full group or prime-order subgroup | ElGamal 1985 |
 | `cocks.rs` | Cocks's non-secret encryption | Cocks 1973 |
 | `paillier.rs` | Paillier additively homomorphic encryption | Paillier 1999 |
 | `rabin.rs` | Rabin encryption | Rabin 1979 |

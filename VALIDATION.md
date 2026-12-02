@@ -106,8 +106,12 @@ These check the observation mechanism and the selected concrete layouts. The
 positive control retains a plain array, so the instrument cannot pass merely by
 returning zeros. Field-level assertions cover the named secret storage, not
 all copies, registers, allocator behavior or swap. Production volatile wiping
-and the test-only observer have separate unsafe-code allowlists; the source
-policy test checks that production exceptions remain confined.
+and the test-only observer have separate unsafe-code allowlists. The source
+policy test scans the repository for additional exceptions. In seven modules
+with drop probes, it scans only the prefix before the first `#[cfg(test)]`
+section: review must also establish that everything after that boundary is
+test-only. This text scan is not a Rust parser or a substitute for the crate's
+`deny(unsafe_code)` lint.
 
 ## Constant-time checks
 

@@ -2,7 +2,8 @@
 # Run every hash function / XOF through pilot-bench and emit a Markdown table.
 # Columns: hash, output bits, MB/s mean, CI width, runs-to-CI.
 # The CI column is the full width of the confidence interval, as pilot-bench
-# prints it after "Reading CI"; the interval is the mean plus or minus half of it.
+# prints it after "Reading CI". BENCHMARKING.md gives the reciprocal formula
+# for the bounds around a harmonic mean.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

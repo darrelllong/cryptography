@@ -16,6 +16,7 @@ GUIDES = [
     'README.md', 'MANUAL.md', 'ANALYSIS.md', 'SPECIFICATIONS.md',
     'VALIDATION.md', 'BIBLIOGRAPHY.md', 'SYMMETRIC.md', 'ASYMMETRIC.md',
     'POSTQUANTUM.md', 'BENCHMARKING.md', 'TODO.md', 'AUDIT.md', 'SUGGESTIONS.md',
+    'CHANGELOG.md', 'R-REPORT.md', 'bench/sweep-2026-12-01/README.md',
     'src/bin/README.md', 'src/ciphers/README.md', 'src/cprng/README.md',
     'src/hash/README.md', 'src/modes/README.md', 'src/public_key/README.md',
     'kat/README.md', 'fast/x86/README.md', 'fast/x86/x86-alt/README.md',

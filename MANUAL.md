@@ -48,37 +48,22 @@ use cryptography::vt::{
 
 ## Entropy Requirements
 
-This crate does **not** provide an operating-system entropy source.
+Callers seed the deterministic generators with external entropy, such as the
+operating system's `getentropy`, `SecRandomCopyBytes` or `getrandom` API.
+`CtrDrbgAes256` takes a 48-byte seed. Key generation, randomized signatures,
+padding, salts and nonces inherit the generator's quality.
 
-That is deliberate. If you use `CtrDrbgAes256`, key-generation APIs, randomized
-padding, or any other randomness-dependent operation, you must supply the seed
-material yourself from a high-entropy external source.
-Use OS-provided entropy APIs for this (`getentropy`, `SecRandomCopyBytes`,
-`getrandom`, or equivalent on your target). Do not invent your own entropy
-source in application code.
-
-What this means in practice:
-
-- `CtrDrbgAes256` is deterministic once seeded. A bad 48-byte seed gives bad
-  output forever until you reseed it correctly.
-- every `generate(rng, ...)` public-key API inherits the quality of the `rng`
-  you pass in
-- randomized schemes such as RSA OAEP, RSA PSS, ElGamal, Paillier
-  rerandomization, ECIES, ECDH key generation, ECDSA/DSA randomized signing,
-  and Edwards/EC key generation all depend on caller-supplied entropy
-- low-entropy seeds, repeated seeds, predictable seeds, or seeds derived from
-  clocks, PIDs, usernames, or other guessable values are cryptographic
-  failures, not merely quality issues
-
-The examples in this manual use fixed seed literals because the examples are
-also exercised by tests and need deterministic behavior. Those literals are
-for documentation only. Production callers must replace them with real external
-entropy before using any randomness-dependent API.
+The examples use fixed seeds so their results are reproducible in doctests.
 
 For concrete failure modes caused by low-entropy randomness in deployed TLS
 implementations, see James P. Hughes, *BADRANDOM: The Effect and Mitigations
 for Low Entropy Random Numbers in TLS* (PhD thesis, 2022). Local copy:
 `pubs/hughes-2022-badrandom-the-effect-and-mitigations-for-low-entropy-random-numbers-in-tls.pdf`.
+
+`zeroize_slice` accepts the sealed `Zeroable` types: primitive integers,
+`bool` and arrays of them. The generator
+[guide](src/cprng/README.md) describes `CtrDrbg<C>` and its sealed
+`CtrDrbgCipher` bound.
 
 ## API Conventions
 
@@ -126,8 +111,7 @@ Big integers come from the sibling `rump` crate, which is general-purpose and
 keeps its limb wiping off by default because wiping costs speed. This crate
 turns it on, so every `BigUint` wipes its limbs on drop. Cargo feature
 unification enables rump wiping throughout that dependency graph. Serialized
-private-key copies and caller-owned seeds still belong to the caller. Volatile
-wiping is best effort: it does not account for every copy, register or swap page.
+private-key copies and caller-owned seeds still belong to the caller.
 [VALIDATION.md](VALIDATION.md#drop-tests-under-miri) explains how the drop tests
 observe initialized fields without reading padding or freed allocations.
 
@@ -253,8 +237,8 @@ All fixed-output hashes support:
 - `new()`
 - `update(&[u8])`
 - `finalize()` and `finalize_into(&mut [u8])`
-- `finalize_reset()`: the digest, after which the hasher is scrubbed and
-  reset to a fresh instance
+- `Digest::finalize_reset(&mut self, out)`: writes the digest to `out`, then
+  scrubs the hasher and resets it to a fresh instance
 - `digest(&[u8])`
 - `zeroize()`
 
@@ -398,6 +382,10 @@ Most concrete block ciphers also expose:
 - `encrypt_block(&[u8; BLOCK]) -> [u8; BLOCK]`
 - `decrypt_block(&[u8; BLOCK]) -> [u8; BLOCK]`
 
+`Des::new` and `DesCt::new` return `Result<Self, DesKeyError>`. TDEA uses
+fallible `new_2key` / `new_3key` constructors and exposes `TDesMode`. The
+[cipher guide](src/ciphers/README.md#naming-conventions) lists the default aliases.
+
 Families exported at the crate root:
 
 - AES: `Aes128`, `Aes192`, `Aes256`, `Aes128Ct`, `Aes192Ct`, `Aes256Ct`
@@ -461,14 +449,14 @@ Mode generics retain mathematical restrictions. CMAC accepts 8- or 16-byte
 blocks; CCM, GCM, EAX, OCB, SIV, XTS and Key Wrap require 16-byte blocks.
 AES-GCM-SIV additionally restricts the cipher to its supported AES types.
 `Ccm<C, TAG_LEN>` accepts even tag lengths 4 through 16 and nonces 7 through
-13 bytes; OCB accepts tag lengths 8, 12 or 16 and nonces 1 through 15 bytes.
+13 bytes; OCB accepts tag lengths 8, 12 or 16 and nonces 0 through 15 bytes.
 The [mode contract table](src/modes/README.md#compatibility-and-input-shapes)
 records every construction's sizes and message bounds. XTS has no tag and
 provides no authenticity; its two cipher keys have distinct data/tweak roles.
 
-Constructor pattern:
-
-- `Mode::new(cipher)`
+Most mode constructors take one cipher: `Mode::new(cipher)`. XTS takes
+`Xts::new(data_cipher, tweak_cipher)`, SIV takes `Siv::new(mac_cipher, ctr_cipher)`,
+and `ChaCha20Poly1305::new` takes a 32-byte key.
 
 Representative methods:
 
@@ -569,12 +557,9 @@ The parser rejects short, oversized and unknown-version records before slicing
 or allocating plaintext, and releases data only after authentication succeeds.
 The 1 MiB cap is this example's resource policy, well below GCM's cipher limit.
 
-This is a framing example, not a standardized file format. The application must
-supply a secret key and allocate unique nonces durably across restarts, multiple
-writers and retries. A password is not an AES key. Replay detection, key IDs,
-rotation, file permissions and atomic persistence are outside this record API.
-For a file adapter, write the result of `open_record` only after it returns
-`Some`; do not stream tentative plaintext to disk before checking the tag.
+The application supplies the secret key and allocates unique nonces across
+restarts, writers and retries. A file adapter writes the result of `open_record`
+after it returns `Some`.
 
 ```rust
 use cryptography::{Aes256Ct, Gcm};
@@ -728,7 +713,9 @@ assert!(stream.iter().any(|&b| b != 0));
 
 ## Public-Key
 
-All public-key APIs live under `cryptography::vt`.
+Scheme types are re-exported through `cryptography::vt`; the full public
+modules are under `cryptography::public_key`. Edwards arithmetic types and
+`ed25519()` are in `public_key::ec_edwards`.
 
 ```rust
 use cryptography::public_key::ec_edwards::ed25519;
@@ -861,6 +848,7 @@ Raw operations:
 
 - `RsaPublicKey::encrypt_raw(&BigUint) -> BigUint`
 - `RsaPrivateKey::decrypt_raw(&BigUint) -> BigUint`
+- `RsaPrivateKey::decrypt_raw_blinded(&BigUint, rng) -> BigUint`
 
 Standards-based wrappers:
 
@@ -935,6 +923,9 @@ Generation:
 - `Dh::generate_toy_params(rng, bits)`: groups below 1024 bits for tests,
   following no standard
 - `Dh::generate(&params, rng)`
+- `Dh::from_secret_exponent(p, q, g, secret)` validates explicit parameters
+- `Dh::with_secret_exponent(&params, secret)` imports into validated parameters;
+  both return `None` unless `1 <= secret < q`
 
 Third-party parameters:
 
@@ -975,7 +966,9 @@ Generation:
 - `Dsa::generate_toy_params(rng, bits)`: groups below 1024 bits for tests,
   following no standard
 - `Dsa::generate(&params, rng)`
-- `Dsa::from_secret_exponent(...)`
+- `Dsa::from_secret_exponent(p, q, g, secret)` validates explicit parameters
+- `Dsa::with_secret_exponent(&params, secret)` imports into validated parameters;
+  both return `None` unless `1 <= secret < q`
 - `DsaParams::new(p, q, g)` and `DsaParams::with_seed(p, q, g, seed)` for
   third-party parameters (the latter by FIPS 186-4 A.1.1.3 and A.2.4)
 
@@ -1018,6 +1011,11 @@ These are raw arithmetic schemes, not message-encryption schemes: raw ElGamal
 ciphertexts are malleable and publish the message's quadratic character or
 subgroup coset (see `ASYMMETRIC.md`), and none of them carries a KDF or AEAD.
 
+`ElGamal::generate` builds a FIPS 186-4 prime-order subgroup; `generate_toy`
+builds small test groups. `from_secret_exponent` imports a safe-prime full
+group with a primitive generator. The [family guide](ASYMMETRIC.md#elgamal)
+gives the parameter and exponent checks for both forms.
+
 Normal APIs:
 
 - `ElGamalPublicKey::encrypt(...)`
@@ -1028,6 +1026,7 @@ Normal APIs:
 - `PaillierPublicKey::encrypt_with_nonce(...)`
 - `PaillierPrivateKey::decrypt(...)`
 - `PaillierPublicKey::add_ciphertexts(...)`
+- `PaillierPublicKey::rerandomize(&ciphertext, rng) -> Option<BigUint>`
 - `Rabin`, `SchmidtSamoa`, `Cocks` expose `encrypt_raw` plus byte wrappers
 
 Example: Paillier homomorphic addition
@@ -1295,14 +1294,11 @@ Low-level arithmetic:
 
 #### Ed25519
 
-Signing and key generation are constant time in their secrets: the
-fixed-base multiplication is a comb that reads every table entry under a
-mask, and the arithmetic modulo `L` is fixed-width. In a Schnorr signature
-the value that must not leak is the per-signature nonce, since partial
-knowledge of many nonces recovers the key; `scripts/ct_codegen.sh` reads the
-emitted branches of `sign_message` on every supported target and
-`scripts/ct_timing` measures it. Verification reads only public data and is
-variable-time.
+Key generation and signing use a fixed-base comb that reads every table entry
+under a mask, with fixed-width arithmetic modulo `L`. The assembly checks
+cover `sign_message` on three targets; `scripts/ct_timing` records its measured
+timing. Key generation shares the comb but has no separate assembly claim.
+Verification reads public data and uses variable-time arithmetic.
 
 Public keys and a signature's R are decoded exactly as RFC 8032 §5.1.3
 specifies, and verification checks §5.1.7's cofactored equation
@@ -1422,9 +1418,8 @@ let shared_b = priv_b.agree(&pub_a).expect("non-low-order");
 assert_eq!(shared_a, shared_b);
 ```
 
-Validation: RFC 7748 §5.2 KAT vectors are wired in `cargo test`, including
-the iterated vectors at 1, 1000, and 1 000 000 iterations. The 1 M-iteration
-tests are gated `#[ignore]`; run them with
+`cargo test` runs the RFC 7748 §5.2 vectors and the 1- and 1000-iteration
+cases. The million-iteration tests are ignored by default; run them with
 `cargo test --release -- --ignored rfc7748_section5_2_iter_1m`.
 
 #### HPKE: message encryption (RFC 9180)
@@ -1535,14 +1530,15 @@ Generation:
 
 Operations:
 
-- `encrypt_point(...) -> Option<EdwardsElGamalCiphertext>` (`None` for a
-  plaintext outside the subgroup of order `n`)
-- `encrypt_point_with_nonce(...) -> Option<EdwardsElGamalCiphertext>` (also `None`
-  for a nonce outside `[1, n)`)
+- `encrypt_point(...) -> EdwardsElGamalCiphertext`
+- `encrypt_point_with_nonce(...) -> EdwardsElGamalCiphertext`
 - `encrypt_int(...)`
 - `decrypt_point(...)`
 - `decrypt_int(ciphertext, bound)`
 - `add_ciphertexts(...)`
+
+The point-encryption methods do not validate subgroup membership or the
+explicit nonce range; callers supply a subgroup point and a nonce in `[1, n)`.
 
 Public-key compact form:
 
@@ -1667,9 +1663,8 @@ round trips, parameter sizes, and ML-KEM, ML-DSA and NTRU examples.
 
 ## Matching the API to an existing protocol
 
-Choose the protocol's specified operation, parameters and wire profile first.
-The table maps those requirements to this crate; it does not rank every
-implemented algorithm as interchangeable or equally suitable.
+The table maps protocol requirements to this crate's operations, parameters
+and wire profiles.
 
 | Protocol requirement | API | Boundary to preserve |
 |---|---|---|
@@ -1683,13 +1678,20 @@ implemented algorithm as interchangeable or equally suitable.
 | Post-quantum signature | `MlDsa`, `Uov` | Context/framing, key variant, retry behavior and wire profile |
 | Homomorphic arithmetic | `EcElGamal`, `EdwardsElGamal`, `Paillier` | Restricted mathematical message spaces and intentional malleability |
 
+The NTRUEncrypt types report `NtruEesError`, re-exported by `cryptography::vt`;
+its variants and refusal conditions are in the
+[family guide](POSTQUANTUM.md#ntruencrypt-failures).
+
 ## Low-Level Arithmetic Surfaces
 
-The crate also exposes arithmetic building blocks through `cryptography::vt`:
+`cryptography::vt` re-exports these arithmetic building blocks:
 
-- `BigUint`, `BigInt`, `MontgomeryContext`
-- `CurveParams`, `AffinePoint`
-- `TwistedEdwardsCurve`, `EdwardsPoint`
+- `BigUint`, `BigInt`, `Sign`
+- `MontgomeryContext`, `MontgomeryResidue`, `MontgomeryScratch`
+- `CurveParams`, `AffinePoint`, `ExplicitField`
+
+`TwistedEdwardsCurve` and `EdwardsPoint` are in
+`cryptography::public_key::ec_edwards`.
 
 The multiprecision layer itself — those bigint types plus the number
 theory, GF(2^m) fields, and sampling — lives in the sibling
