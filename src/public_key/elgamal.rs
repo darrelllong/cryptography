@@ -690,10 +690,21 @@ mod tests {
         (public, private)
     }
 
+    /// The paper's shape at its smallest: the safe prime `p = 23 = 2·11 + 1`,
+    /// the primitive root `g = 5` and `a = 7`, so `b = 5^7 mod 23 = 17`.
+    fn safe_prime_key() -> (ElGamalPublicKey, ElGamalPrivateKey) {
+        ElGamal::from_secret_exponent(&u(23), &u(5), &u(7)).expect("valid ElGamal key")
+    }
+
+    /// A safe-prime key that holds any nonzero two-octet message:
+    /// `p = 65543 = 2·32771 + 1`, the primitive root `g = 5` and `a = 7`.
+    fn two_octet_key() -> (ElGamalPublicKey, ElGamalPrivateKey) {
+        ElGamal::from_secret_exponent(&u(P), &u(5), &u(7)).expect("valid ElGamal key")
+    }
+
     #[test]
     fn byte_wrapper_refuses_zero_and_drops_leading_zeros() {
-        let (public, private) =
-            ElGamal::from_secret_exponent(&u(P), &u(5), &u(7)).expect("valid key");
+        let (public, private) = two_octet_key();
         let mut drbg = CtrDrbgAes256::new(&[0x46; 48]);
         // The all-zero message encodes m = 0, whose delta would be 0.
         assert!(public.encrypt_bytes(&[0x00], &mut drbg).is_none());
@@ -765,8 +776,7 @@ mod tests {
     /// produce it, `k = q = 11`, is refused at encryption.
     #[test]
     fn safe_prime_key_refuses_gamma_of_order_two() {
-        let (public, private) =
-            ElGamal::from_secret_exponent(&u(23), &u(5), &u(7)).expect("valid key");
+        let (public, private) = safe_prime_key();
         assert!(public.encrypt_with_nonce(&u(11), &u(11)).is_none());
         let honest = public.encrypt_with_nonce(&u(11), &u(3)).expect("k = 3");
         assert_eq!(private.decrypt_raw(&honest), Some(u(11)));
@@ -859,11 +869,7 @@ mod tests {
 
     #[test]
     fn derive_small_reference_key() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, private) =
-            ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, private) = safe_prime_key();
         assert_eq!(public.modulus(), &BigUint::from_u64(23));
         assert_eq!(public.generator(), &BigUint::from_u64(5));
         assert_eq!(public.public_component(), &BigUint::from_u64(17));
@@ -875,12 +881,8 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
         let k = BigUint::from_u64(3);
-        let (public, private) =
-            ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, private) = safe_prime_key();
 
         for msg in [1u64, 2, 11, 22] {
             let message = BigUint::from_u64(msg);
@@ -890,17 +892,13 @@ mod tests {
             assert_eq!(private.decrypt_raw(&ciphertext), Some(message));
         }
         assert!(public.encrypt_with_nonce(&BigUint::zero(), &k).is_none());
-        assert!(public.encrypt_with_nonce(&p, &k).is_none());
+        assert!(public.encrypt_with_nonce(public.modulus(), &k).is_none());
     }
 
     #[test]
     fn exact_small_ciphertext_matches_reference() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
         let k = BigUint::from_u64(3);
-        let (public, private) =
-            ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, private) = safe_prime_key();
         let message = BigUint::from_u64(11);
         let ciphertext = public
             .encrypt_with_nonce(&message, &k)
@@ -954,10 +952,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_ephemeral_exponent() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, _) = ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, _) = safe_prime_key();
         let message = BigUint::from_u64(11);
         assert!(public
             .encrypt_with_nonce(&message, &BigUint::zero())
@@ -985,10 +980,7 @@ mod tests {
 
     #[test]
     fn encrypt_with_nonce_is_repeatable_for_fixed_nonce() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, _private) = ElGamal::from_secret_exponent(&p, &g, &a).expect("valid key");
+        let (public, _private) = safe_prime_key();
         let message = BigUint::from_u64(11);
         let nonce = BigUint::from_u64(3);
         let lhs = public
@@ -1002,11 +994,7 @@ mod tests {
 
     #[test]
     fn byte_wrapper_roundtrip() {
-        let p = BigUint::from_u64(P);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, private) =
-            ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, private) = two_octet_key();
         let mut drbg = CtrDrbgAes256::new(&[0x44; 48]);
         let message = [0x12, 0x34];
         let ciphertext = public.encrypt(&message, &mut drbg).expect("message fits");
@@ -1065,10 +1053,7 @@ mod tests {
 
     #[test]
     fn key_serialization_roundtrip() {
-        let p = BigUint::from_u64(23);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, private) = ElGamal::from_secret_exponent(&p, &g, &a).expect("valid key");
+        let (public, private) = safe_prime_key();
 
         let public_blob = public.to_key_blob();
         let private_blob = private.to_key_blob();
@@ -1115,11 +1100,7 @@ mod tests {
 
     #[test]
     fn byte_ciphertext_roundtrip() {
-        let p = BigUint::from_u64(P);
-        let g = BigUint::from_u64(5);
-        let a = BigUint::from_u64(7);
-        let (public, private) =
-            ElGamal::from_secret_exponent(&p, &g, &a).expect("valid ElGamal key");
+        let (public, private) = two_octet_key();
         let mut drbg = CtrDrbgAes256::new(&[0x45; 48]);
         let message = [0x12, 0x34];
         let ciphertext = public
@@ -1166,7 +1147,7 @@ mod tests {
     #[test]
     fn raw_ciphertexts_publish_the_message_class() {
         use rump::modular::mod_pow;
-        let (public, _) = ElGamal::from_secret_exponent(&u(23), &u(5), &u(7)).expect("key");
+        let (public, _) = safe_prime_key();
         let p = public.modulus().clone();
         let half = u(11);
         let chi = |x: &BigUint| mod_pow(x, &half, &p);

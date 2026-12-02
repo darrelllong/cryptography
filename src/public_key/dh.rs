@@ -779,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn seeded_params_round_trip_and_old_blobs_still_parse() {
+    fn seeded_params_round_trip_and_seedless_blobs_parse() {
         let (p, q, g, seed) = cavp::fips186_4_1024_parts(2);
         let params = DhParams::with_seed(p.clone(), q.clone(), g.clone(), seed.clone())
             .expect("CAVP parameters validate");
@@ -795,11 +795,15 @@ mod tests {
         assert!(xml.contains("<counter>"));
         assert_eq!(DhParams::from_xml(&xml), Some(params.clone()));
 
-        // A three-field blob, the only form earlier versions wrote, still
-        // parses; it has no seed record.
-        let old = DhParams::from_key_blob(&encode_biguints(&[&p, &q, &g])).expect("seedless blob");
-        assert_eq!(old.seed(), None);
-        assert_eq!(DhParams::new(p.clone(), q.clone(), g.clone()), Some(old));
+        // A three-field blob is the seedless form: it parses and carries no
+        // seed record.
+        let seedless =
+            DhParams::from_key_blob(&encode_biguints(&[&p, &q, &g])).expect("seedless blob");
+        assert_eq!(seedless.seed(), None);
+        assert_eq!(
+            DhParams::new(p.clone(), q.clone(), g.clone()),
+            Some(seedless)
+        );
 
         // The seed record is checked, not trusted.
         let fields = decode_biguints(&params.to_key_blob()).expect("DER");
@@ -867,93 +871,38 @@ mod tests {
 
     // ── Serialization ─────────────────────────────────────────────────────────
 
-    #[test]
-    fn params_binary_roundtrip() {
-        let params = toy_params();
-        let blob = params.to_key_blob();
-        let recovered = DhParams::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered, params);
+    /// Each crate-defined format of `$value` decodes to it: the blob, the
+    /// PEM armor, which carries `$label`, and the XML document, whose root
+    /// is the type's name.
+    macro_rules! assert_formats_round_trip {
+        ($ty:ident, $value:expr, $label:literal) => {{
+            let value = &$value;
+            let blob = value.to_key_blob();
+            assert_eq!($ty::from_key_blob(&blob).as_ref(), Some(value));
+            let pem = value.to_pem();
+            assert!(pem.contains($label));
+            assert_eq!($ty::from_pem(&pem).as_ref(), Some(value));
+            let xml = value.to_xml();
+            assert!(xml.contains(stringify!($ty)));
+            assert_eq!($ty::from_xml(&xml).as_ref(), Some(value));
+        }};
     }
 
     #[test]
-    fn params_pem_roundtrip() {
-        let params = toy_params();
-        let pem = params.to_pem();
-        assert!(pem.contains("DH PARAMETERS"));
-        let recovered = DhParams::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered, params);
+    fn params_round_trip_in_every_format() {
+        assert_formats_round_trip!(DhParams, toy_params(), "DH PARAMETERS");
     }
 
     #[test]
-    fn params_xml_roundtrip() {
-        let params = toy_params();
-        let xml = params.to_xml();
-        assert!(xml.contains("DhParams"));
-        let recovered = DhParams::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered, params);
+    fn public_key_round_trips_in_every_format() {
+        let (public, _) = Dh::generate(&toy_params(), &mut rng());
+        assert_formats_round_trip!(DhPublicKey, public, "DH PUBLIC KEY");
     }
 
     #[test]
-    fn public_key_binary_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (public, _) = Dh::generate(&params, &mut rng);
-        let blob = public.to_key_blob();
-        let recovered = DhPublicKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered, public);
-    }
-
-    #[test]
-    fn private_key_binary_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (_, private) = Dh::generate(&params, &mut rng);
-        let blob = private.to_key_blob();
-        let recovered = DhPrivateKey::from_key_blob(&blob).expect("from_binary");
-        assert_eq!(recovered, private);
-    }
-
-    #[test]
-    fn public_key_pem_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (public, _) = Dh::generate(&params, &mut rng);
-        let pem = public.to_pem();
-        assert!(pem.contains("DH PUBLIC KEY"));
-        let recovered = DhPublicKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered, public);
-    }
-
-    #[test]
-    fn private_key_pem_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (_, private) = Dh::generate(&params, &mut rng);
-        let pem = private.to_pem();
-        assert!(pem.contains("DH PRIVATE KEY"));
-        let recovered = DhPrivateKey::from_pem(&pem).expect("from_pem");
-        assert_eq!(recovered, private);
-    }
-
-    #[test]
-    fn public_key_xml_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (public, _) = Dh::generate(&params, &mut rng);
-        let xml = public.to_xml();
-        assert!(xml.contains("DhPublicKey"));
-        let recovered = DhPublicKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered, public);
-    }
-
-    #[test]
-    fn private_key_xml_roundtrip() {
-        let params = toy_params();
-        let mut rng = rng();
-        let (_, private) = Dh::generate(&params, &mut rng);
-        let xml = private.to_xml();
-        let recovered = DhPrivateKey::from_xml(&xml).expect("from_xml");
-        assert_eq!(recovered, private);
+    fn private_key_round_trips_in_every_format() {
+        let (_, private) = Dh::generate(&toy_params(), &mut rng());
+        assert_formats_round_trip!(DhPrivateKey, private, "DH PRIVATE KEY");
     }
 
     // ── Parse-time validation: every check has a tampered blob ───────────────

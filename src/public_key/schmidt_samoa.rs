@@ -296,11 +296,15 @@ mod tests {
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
+    /// The smallest key: `p = 3` and `q = 5`, so `n = 45` and `gamma = 15`.
+    fn reference_key() -> (SchmidtSamoaPublicKey, SchmidtSamoaPrivateKey) {
+        SchmidtSamoa::from_primes(&BigUint::from_u64(3), &BigUint::from_u64(5))
+            .expect("valid Schmidt-Samoa key")
+    }
+
     #[test]
     fn derive_small_reference_key() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = SchmidtSamoa::from_primes(&p, &q).expect("valid Schmidt-Samoa key");
+        let (public, private) = reference_key();
         assert_eq!(public.modulus(), &BigUint::from_u64(45));
         // With p = 3 and q = 5, n = 45 ≡ 1 (mod lcm(2, 4)), so the modular
         // inverse used for the private exponent collapses to d = 1.
@@ -310,9 +314,7 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = SchmidtSamoa::from_primes(&p, &q).expect("valid Schmidt-Samoa key");
+        let (public, private) = reference_key();
 
         for msg in [0u64, 1, 2, 7, 14] {
             let message = BigUint::from_u64(msg);
@@ -324,9 +326,7 @@ mod tests {
 
     #[test]
     fn exact_small_ciphertext_matches_reference() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = SchmidtSamoa::from_primes(&p, &q).expect("valid Schmidt-Samoa key");
+        let (public, private) = reference_key();
         let message = BigUint::from_u64(7);
         let ciphertext = public.encrypt_raw(&message);
         assert_eq!(ciphertext, BigUint::from_u64(37));
@@ -349,9 +349,7 @@ mod tests {
 
     #[test]
     fn byte_wrapper_roundtrip() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = SchmidtSamoa::from_primes(&p, &q).expect("valid Schmidt-Samoa key");
+        let (public, private) = reference_key();
         let ciphertext = public.encrypt(&[0x05]).expect("message fits");
         assert_eq!(private.decrypt(&ciphertext), vec![0x05]);
         // Bytes go through the integer: leading zero octets are dropped and
@@ -439,9 +437,7 @@ mod tests {
 
     #[test]
     fn byte_ciphertext_roundtrip() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = SchmidtSamoa::from_primes(&p, &q).expect("valid Schmidt-Samoa key");
+        let (public, private) = reference_key();
         let ciphertext = public.encrypt_bytes(&[0x05]).expect("message fits");
         assert_eq!(private.decrypt_bytes(&ciphertext), Some(vec![0x05]));
     }

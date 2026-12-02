@@ -273,11 +273,14 @@ mod tests {
     use crate::CtrDrbgAes256;
     use rump::BigUint;
 
+    /// The key pair of the primes `p < q`.
+    fn key(p: u64, q: u64) -> (CocksPublicKey, CocksPrivateKey) {
+        Cocks::from_primes(&BigUint::from_u64(p), &BigUint::from_u64(q)).expect("valid Cocks key")
+    }
+
     #[test]
     fn derive_small_reference_key() {
-        let p = BigUint::from_u64(11);
-        let q = BigUint::from_u64(17);
-        let (public, private) = Cocks::from_primes(&p, &q).expect("valid small primes");
+        let (public, private) = key(11, 17);
         assert_eq!(public.modulus(), &BigUint::from_u64(187));
         assert_eq!(private.exponent(), &BigUint::from_u64(3));
         assert_eq!(private.q(), &BigUint::from_u64(17));
@@ -285,9 +288,7 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let prime_p = BigUint::from_u64(19);
-        let prime_q = BigUint::from_u64(23);
-        let (public, private) = Cocks::from_primes(&prime_p, &prime_q).expect("valid Cocks key");
+        let (public, private) = key(19, 23);
 
         for msg in [0u64, 1, 2, 7, 11, 22] {
             let message = BigUint::from_u64(msg);
@@ -299,9 +300,7 @@ mod tests {
 
     #[test]
     fn exact_small_ciphertext_known_answer() {
-        let p = BigUint::from_u64(11);
-        let q = BigUint::from_u64(17);
-        let (public, private) = Cocks::from_primes(&p, &q).expect("valid small primes");
+        let (public, private) = key(11, 17);
         let message = BigUint::from_u64(5);
         let ciphertext = public.encrypt_raw(&message);
         assert_eq!(ciphertext, BigUint::from_u64(113));
@@ -319,9 +318,7 @@ mod tests {
 
     #[test]
     fn byte_wrapper_roundtrip() {
-        let prime_p = BigUint::from_u64(19);
-        let prime_q = BigUint::from_u64(23);
-        let (public, private) = Cocks::from_primes(&prime_p, &prime_q).expect("valid Cocks key");
+        let (public, private) = key(19, 23);
         let ciphertext = public.encrypt(&[0x0b]).expect("message fits public bound");
         assert_eq!(private.decrypt(&ciphertext), vec![0x0b]);
         // Bytes go through the integer: leading zero octets are dropped and
@@ -357,9 +354,7 @@ mod tests {
 
     #[test]
     fn key_serialization_roundtrip() {
-        let p = BigUint::from_u64(11);
-        let q = BigUint::from_u64(17);
-        let (public, private) = Cocks::from_primes(&p, &q).expect("valid key");
+        let (public, private) = key(11, 17);
 
         let public_blob = public.to_key_blob();
         let private_blob = private.to_key_blob();
@@ -429,9 +424,7 @@ mod tests {
 
     #[test]
     fn byte_ciphertext_roundtrip() {
-        let p = BigUint::from_u64(13);
-        let q = BigUint::from_u64(23);
-        let (public, private) = Cocks::from_primes(&p, &q).expect("valid Cocks key");
+        let (public, private) = key(13, 23);
         let ciphertext = public
             .encrypt_bytes(&[0x0b])
             .expect("message fits public bound");

@@ -383,6 +383,12 @@ mod tests {
         (mersenne(89), mersenne(107))
     }
 
+    /// The key pair of [`reference_primes`].
+    fn reference_key() -> (RabinPublicKey, RabinPrivateKey) {
+        let (p, q) = reference_primes();
+        Rabin::from_primes(&p, &q).expect("valid Rabin key")
+    }
+
     #[test]
     fn derive_reference_key() {
         let (p, q) = reference_primes();
@@ -395,8 +401,7 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let (p, q) = reference_primes();
-        let (public, private) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, private) = reference_key();
 
         for msg in [0u64, 1, 2, 255, u64::MAX] {
             let message = BigUint::from_u64(msg);
@@ -412,8 +417,7 @@ mod tests {
     /// with integer arithmetic outside this crate.
     #[test]
     fn exact_small_ciphertext_matches_reference() {
-        let (p, q) = reference_primes();
-        let (public, private) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, private) = reference_key();
         let message = BigUint::from_u64(1);
         let ciphertext = public.encrypt_raw(&message).expect("message fits");
         assert_eq!(
@@ -436,8 +440,7 @@ mod tests {
     /// 196-bit reference key that admits `m < 2^67` and no more.
     #[test]
     fn rejects_message_that_does_not_fit_tagged_payload() {
-        let (p, q) = reference_primes();
-        let (public, _) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, _) = reference_key();
         let mut too_large = BigUint::one();
         too_large.shl_bits(67);
         assert!(public.encrypt_raw(&too_large).is_none());
@@ -451,8 +454,7 @@ mod tests {
     /// is what a ciphertext of the wrong tag exercises.
     #[test]
     fn decrypt_rejects_a_payload_with_the_wrong_tag() {
-        let (p, q) = reference_primes();
-        let (public, private) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, private) = reference_key();
         let n = public.modulus();
         let half = n.div_rem(&BigUint::from_u64(2)).0;
         let mut shifted = BigUint::from_u64(5);
@@ -486,8 +488,7 @@ mod tests {
     /// zero message comes back as one `0x00` octet.
     #[test]
     fn byte_wrapper_roundtrip() {
-        let (p, q) = reference_primes();
-        let (public, private) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, private) = reference_key();
         let ciphertext = public.encrypt(&[0x01]).expect("message fits");
         assert_eq!(private.decrypt(&ciphertext), Some(vec![0x01]));
         let ciphertext = public.encrypt(&[0x00, 0x00, 0x2a]).expect("message fits");
@@ -545,8 +546,7 @@ mod tests {
 
     #[test]
     fn byte_ciphertext_roundtrip() {
-        let (p, q) = reference_primes();
-        let (public, private) = Rabin::from_primes(&p, &q).expect("valid Rabin key");
+        let (public, private) = reference_key();
         let ciphertext = public.encrypt_bytes(&[0x01]).expect("message fits");
         assert_eq!(private.decrypt_bytes(&ciphertext), Some(vec![0x01]));
     }

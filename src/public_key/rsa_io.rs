@@ -390,14 +390,21 @@ mod tests {
     use crate::public_key::rsa::Rsa;
     use rump::BigUint;
 
-    #[test]
-    fn rsa_rejects_nonminimal_der_lengths_and_integers() {
-        let (public, _) = Rsa::from_primes_with_exponent(
+    /// The textbook key p = 61, q = 53, n = 3233, with e = 17: the default
+    /// exponent search would pick 65537 > n, which RFC 8017 §3.1 does not
+    /// allow in a public key, and the parsers enforce that shape.
+    fn toy_key() -> (RsaPublicKey, RsaPrivateKey) {
+        Rsa::from_primes_with_exponent(
             &BigUint::from_u64(61),
             &BigUint::from_u64(53),
             &BigUint::from_u64(17),
         )
-        .expect("valid RSA key");
+        .expect("valid RSA key")
+    }
+
+    #[test]
+    fn rsa_rejects_nonminimal_der_lengths_and_integers() {
+        let (public, _) = toy_key();
         let der = public.to_pkcs1_der();
         assert!(der[1] < 128);
         let mut long_length = vec![0x30, 0x81, der[1]];
@@ -414,12 +421,7 @@ mod tests {
 
     #[test]
     fn rsa_containers_reject_nonempty_algorithm_null() {
-        let (public, private) = Rsa::from_primes_with_exponent(
-            &BigUint::from_u64(61),
-            &BigUint::from_u64(53),
-            &BigUint::from_u64(17),
-        )
-        .expect("valid RSA key");
+        let (public, private) = toy_key();
         use crate::public_key::io::{der_bit_string, der_octet_string, der_oid, der_sequence};
         let mut algorithm = der_oid(super::RSA_ENCRYPTION.content());
         algorithm.extend_from_slice(&[0x05, 0x01, 0x00]);
@@ -441,12 +443,7 @@ mod tests {
         use crate::public_key::pkix::{
             AlgorithmIdentifier, OneAsymmetricKey, SubjectPublicKeyInfo,
         };
-        let (public, private) = Rsa::from_primes_with_exponent(
-            &BigUint::from_u64(61),
-            &BigUint::from_u64(53),
-            &BigUint::from_u64(17),
-        )
-        .expect("valid RSA key");
+        let (public, private) = toy_key();
         let absent = AlgorithmIdentifier::new(&super::RSA_ENCRYPTION, None);
         let pkcs1 = public.to_pkcs1_der();
         let spki = SubjectPublicKeyInfo::new(absent, &pkcs1).to_der();
@@ -479,16 +476,9 @@ mod tests {
         assert!(RsaPrivateKey::from_pkcs8_der(&with_public(&[0x05, 0x00])).is_none());
     }
 
-    // The p = 61, q = 53 fixtures use e = 17: the default search would pick
-    // 65537 > n = 3233, which RFC 8017 §3.1 does not allow in a public key,
-    // and the parsers enforce that shape.
-
     #[test]
     fn spki_roundtrip() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, _) =
-            Rsa::from_primes_with_exponent(&p, &q, &BigUint::from_u64(17)).expect("valid RSA key");
+        let (public, _) = toy_key();
 
         let der = public.to_spki_der();
         let parsed = RsaPublicKey::from_spki_der(&der).expect("parse SPKI");
@@ -501,10 +491,7 @@ mod tests {
 
     #[test]
     fn pkcs8_roundtrip() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (_, private) =
-            Rsa::from_primes_with_exponent(&p, &q, &BigUint::from_u64(17)).expect("valid RSA key");
+        let (_, private) = toy_key();
 
         let der = private.to_pkcs8_der();
         let parsed = RsaPrivateKey::from_pkcs8_der(&der).expect("parse PKCS#8");
@@ -517,10 +504,7 @@ mod tests {
 
     #[test]
     fn xml_roundtrip() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, private) =
-            Rsa::from_primes_with_exponent(&p, &q, &BigUint::from_u64(17)).expect("valid RSA key");
+        let (public, private) = toy_key();
 
         let public_xml = public.to_xml();
         let private_xml = private.to_xml();
@@ -555,12 +539,7 @@ mod tests {
         // The key keeps its serialized `d`, so re-encoding is byte-exact.
         assert_eq!(private.to_pkcs1_der(), PHI_REDUCED_PKCS1);
 
-        let (public, _) = Rsa::from_primes_with_exponent(
-            &BigUint::from_u64(61),
-            &BigUint::from_u64(53),
-            &BigUint::from_u64(17),
-        )
-        .expect("valid RSA key");
+        let (public, _) = toy_key();
         let message = BigUint::from_u64(65);
         assert_eq!(private.decrypt_raw(&public.encrypt_raw(&message)), message);
     }
@@ -613,7 +592,6 @@ mod tests {
         prime = prime.add(&BigUint::one());
         let modulus = prime.mul(&prime);
         let e = BigUint::from_u64(65_537);
-        let started = std::time::Instant::now();
         let der = der_sequence_of(vec![
             der_integer_u8(0),
             der_integer_biguint(&modulus),
@@ -625,7 +603,6 @@ mod tests {
             der_integer_biguint(&e),
             der_integer_biguint(&e),
         ]);
-        assert!(RsaPrivateKey::from_pkcs1_der(&der).is_none());
         let hex =
             |value: &BigUint| crate::test_utils::encode_hex(&value.to_be_bytes()).to_uppercase();
         let xml = format!(
@@ -634,10 +611,16 @@ mod tests {
             n = hex(&modulus),
             p = hex(&prime),
         );
-        assert!(RsaPrivateKey::from_xml(&xml).is_none());
         // One hardened primality round on a 16 385-bit number takes seconds
-        // in a debug build; the refusal takes far less than one.
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        // in a debug build; the refusal comes before any.
+        let elapsed = crate::test_utils::fastest_of_three(|| {
+            assert!(RsaPrivateKey::from_pkcs1_der(&der).is_none());
+            assert!(RsaPrivateKey::from_xml(&xml).is_none());
+        });
+        assert!(
+            elapsed < crate::test_utils::REFUSAL_BOUND,
+            "refusal took {elapsed:?}"
+        );
     }
 
     #[test]
@@ -698,10 +681,7 @@ mod tests {
 
     #[test]
     fn openssl_accepts_spki_pem() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, _) =
-            Rsa::from_primes_with_exponent(&p, &q, &BigUint::from_u64(17)).expect("valid RSA key");
+        let (public, _) = toy_key();
 
         let Some(expected) = crate::test_utils::openssl(
             &[
@@ -718,10 +698,7 @@ mod tests {
 
     #[test]
     fn openssl_accepts_pkcs8_pem() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (_, private) =
-            Rsa::from_primes_with_exponent(&p, &q, &BigUint::from_u64(17)).expect("valid RSA key");
+        let (_, private) = toy_key();
 
         let Some(round_tripped) = crate::test_utils::openssl(
             &["pkey", "-inform", "PEM", "-outform", "DER"],
@@ -740,15 +717,6 @@ mod tests {
             .or_else(|| RsaPrivateKey::from_pkcs1_der(&round_tripped))
             .expect("openssl output is PKCS #8 or PKCS #1 DER");
         assert_eq!(decoded, private);
-    }
-
-    fn toy_key() -> (RsaPublicKey, RsaPrivateKey) {
-        Rsa::from_primes_with_exponent(
-            &BigUint::from_u64(61),
-            &BigUint::from_u64(53),
-            &BigUint::from_u64(17),
-        )
-        .expect("valid RSA key")
     }
 
     /// RFC 5958 §2 ("receivers MUST support BER") and RFC 5208 §5 (the

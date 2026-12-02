@@ -479,23 +479,31 @@ mod tests {
         BigUint::from_u64(value)
     }
 
+    /// The smallest key: `p = 3` and `q = 5`, so `n = 15`, the base is 16,
+    /// `lambda = 4` and `u = 4`.
+    fn reference_key() -> (PaillierPublicKey, PaillierPrivateKey) {
+        Paillier::from_primes(&u(3), &u(5)).expect("valid Paillier key")
+    }
+
+    /// A key that holds any two-octet message: `p = 257` and `q = 263`, so
+    /// `n = 67591`.
+    fn two_octet_key() -> (PaillierPublicKey, PaillierPrivateKey) {
+        Paillier::from_primes(&u(257), &u(263)).expect("valid Paillier key")
+    }
+
     /// `c = p` shares a factor with `n`, so `c^λ mod n²` is not `≡ 1 (mod n)`
     /// and the L function has no meaning. `decrypt_raw` promises never to
     /// panic on such input, in debug builds included.
     #[test]
     fn decrypt_raw_survives_ciphertext_sharing_a_factor_with_n() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (_, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (_, private) = reference_key();
         assert!(private.decrypt_raw(&BigUint::from_u64(3)).is_some());
         assert!(private.decrypt_raw(&BigUint::from_u64(5)).is_some());
     }
 
     #[test]
     fn derive_small_reference_key() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = reference_key();
         assert_eq!(public.modulus(), &BigUint::from_u64(15));
         assert_eq!(public.generator(), &BigUint::from_u64(16));
         assert_eq!(private.modulus(), &BigUint::from_u64(15));
@@ -505,10 +513,8 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
         let nonce = BigUint::from_u64(2);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = reference_key();
 
         for msg in [0u64, 1, 7, 14] {
             let message = BigUint::from_u64(msg);
@@ -522,10 +528,8 @@ mod tests {
 
     #[test]
     fn exact_small_ciphertext_matches_reference() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
         let nonce = BigUint::from_u64(2);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = reference_key();
         let message = BigUint::from_u64(7);
         let ciphertext = public
             .encrypt_with_nonce(&message, &nonce)
@@ -539,10 +543,8 @@ mod tests {
     /// Decryption returns a defined value for it, and refuses anything at
     /// or above `n²` before exponentiating.
     #[test]
-    fn decrypt_rejects_zero_congruent_ciphertext_without_panicking() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (_public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+    fn zero_congruent_ciphertext_decrypts_to_zero_and_out_of_range_is_refused() {
+        let (_public, private) = reference_key();
         for c in [0u64, 15, 30] {
             // c ∈ {0, n, 2n}
             let plaintext = private.decrypt_raw(&BigUint::from_u64(c));
@@ -559,11 +561,9 @@ mod tests {
 
     #[test]
     fn raw_paillier_is_additively_homomorphic() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
         let left_nonce = BigUint::from_u64(2);
         let right_nonce = BigUint::from_u64(4);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = reference_key();
         let left = BigUint::from_u64(7);
         let right = BigUint::from_u64(6);
 
@@ -624,9 +624,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_nonce() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, _) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, _) = reference_key();
         let message = BigUint::from_u64(7);
         assert!(public
             .encrypt_with_nonce(&message, &BigUint::zero())
@@ -641,9 +639,7 @@ mod tests {
 
     #[test]
     fn byte_wrapper_roundtrip_and_rerandomize() {
-        let p = BigUint::from_u64(257);
-        let q = BigUint::from_u64(263);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = two_octet_key();
         let mut drbg = CtrDrbgAes256::new(&[0x52; 48]);
         let ciphertext = public
             .encrypt(&[0x12, 0x34], &mut drbg)
@@ -658,9 +654,7 @@ mod tests {
 
     #[test]
     fn add_ciphertexts_wrapper_matches_plaintext_addition() {
-        let p = BigUint::from_u64(257);
-        let q = BigUint::from_u64(263);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, private) = two_octet_key();
         let left = public
             .encrypt_with_nonce(&BigUint::from_u64(0x12), &BigUint::from_u64(2))
             .expect("valid nonce");
@@ -700,7 +694,7 @@ mod tests {
 
     #[test]
     fn rerandomize_range_checks_before_drawing_randomness() {
-        let (public, _) = Paillier::from_primes(&u(257), &u(263)).expect("valid key");
+        let (public, _) = two_octet_key();
         let invalid = public.modulus().mul(public.modulus());
         assert!(public.rerandomize(&invalid, &mut NoDraw).is_none());
     }
@@ -754,9 +748,7 @@ mod tests {
 
     #[test]
     fn wrappers_reject_out_of_range_ciphertexts() {
-        let p = BigUint::from_u64(257);
-        let q = BigUint::from_u64(263);
-        let (public, _) = Paillier::from_primes(&p, &q).expect("valid Paillier key");
+        let (public, _) = two_octet_key();
         let invalid = public.modulus().mul(public.modulus());
         let mut drbg = CtrDrbgAes256::new(&[0x95; 48]);
         assert!(public.rerandomize(&invalid, &mut drbg).is_none());
@@ -768,9 +760,7 @@ mod tests {
 
     #[test]
     fn key_serialization_roundtrip() {
-        let p = BigUint::from_u64(3);
-        let q = BigUint::from_u64(5);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid key");
+        let (public, private) = reference_key();
 
         let public_blob = public.to_key_blob();
         let private_blob = private.to_key_blob();
@@ -819,9 +809,7 @@ mod tests {
     #[test]
     fn byte_ciphertext_roundtrip() {
         let mut drbg = CtrDrbgAes256::new(&[0x57; 48]);
-        let p = BigUint::from_u64(257);
-        let q = BigUint::from_u64(263);
-        let (public, private) = Paillier::from_primes(&p, &q).expect("valid key");
+        let (public, private) = two_octet_key();
         let ciphertext = public
             .encrypt_bytes(&[0x2a], &mut drbg)
             .expect("message fits");

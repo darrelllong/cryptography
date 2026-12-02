@@ -493,8 +493,9 @@ mod tests {
     use rump::BigUint;
 
     /// The textbook key: p = 61, q = 53, n = 3233, e = 17, d = 413.
-    fn textbook_key(p: &BigUint, q: &BigUint) -> (RsaPublicKey, RsaPrivateKey) {
-        Rsa::from_primes_with_exponent(p, q, &BigUint::from_u64(17)).expect("valid RSA key")
+    fn textbook_key() -> (RsaPublicKey, RsaPrivateKey) {
+        let u = BigUint::from_u64;
+        Rsa::from_primes_with_exponent(&u(61), &u(53), &u(17)).expect("valid RSA key")
     }
 
     /// RFC 8017 §3.1 requires `3 ≤ e < n`. The default search starts at
@@ -535,9 +536,7 @@ mod tests {
 
     #[test]
     fn roundtrip_small_messages() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, private) = textbook_key(&p, &q);
+        let (public, private) = textbook_key();
 
         for msg in [0u64, 1, 2, 65, 123, 3_232] {
             let message = BigUint::from_u64(msg);
@@ -549,9 +548,7 @@ mod tests {
 
     #[test]
     fn exact_small_ciphertext_matches_reference() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, private) = textbook_key(&p, &q);
+        let (public, private) = textbook_key();
         let message = BigUint::from_u64(65);
         let ciphertext = public.encrypt_raw(&message);
         assert_eq!(ciphertext, BigUint::from_u64(2_790));
@@ -560,11 +557,8 @@ mod tests {
 
     #[test]
     fn blinded_decrypt_matches_unblinded() {
-        let seed = [0x21u8; 48];
-        let mut rng = crate::CtrDrbgAes256::new(&seed);
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, private) = textbook_key(&p, &q);
+        let mut rng = CtrDrbgAes256::new(&[0x21u8; 48]);
+        let (public, private) = textbook_key();
 
         for msg in [0u64, 1, 2, 65, 123, 3_232] {
             let message = BigUint::from_u64(msg);
@@ -578,9 +572,7 @@ mod tests {
 
     #[test]
     fn raw_rsa_is_multiplicatively_homomorphic() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let (public, private) = textbook_key(&p, &q);
+        let (public, private) = textbook_key();
         let left = BigUint::from_u64(12);
         let right = BigUint::from_u64(17);
 
@@ -595,11 +587,7 @@ mod tests {
 
     #[test]
     fn explicit_exponent_matches_classic_example() {
-        let p = BigUint::from_u64(61);
-        let q = BigUint::from_u64(53);
-        let exponent = BigUint::from_u64(17);
-        let (public, private) =
-            Rsa::from_primes_with_exponent(&p, &q, &exponent).expect("valid RSA key");
+        let (public, private) = textbook_key();
         assert_eq!(public.exponent(), &BigUint::from_u64(17));
         assert_eq!(private.exponent(), &BigUint::from_u64(413));
     }
