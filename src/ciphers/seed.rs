@@ -180,7 +180,7 @@ fn expand_round_keys(key: &[u8; KEY_BYTES], use_ct: bool, out: &mut [u32; ROUND_
     }
 
     crate::ct::zeroize_slice(k.as_mut_slice());
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut rot));
+    crate::ct::zeroize_value(&mut rot);
 }
 
 fn seed_encrypt(

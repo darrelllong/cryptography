@@ -396,8 +396,8 @@ fn expand_128(key: &[u8; KEY128_BYTES], use_ct: bool, out: &mut Subkeys18) {
 
     // KL is the key and KA derives from it; the rotation tables hold both in
     // pieces. Only the subkeys may outlive this call.
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut kl));
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut ka));
+    crate::ct::zeroize_value(&mut kl);
+    crate::ct::zeroize_value(&mut ka);
     crate::ct::zeroize_slice(left_key_rotations.as_mut_slice());
     crate::ct::zeroize_slice(aux_key_rotations.as_mut_slice());
 }
@@ -475,7 +475,7 @@ fn expand_192_256(mut kl: u128, mut kr: u128, use_ct: bool, out: &mut Subkeys24)
     // KL and KR are the key, KA and KB derive from them, and the rotation
     // tables hold all four in pieces. Only the subkeys may outlive this call.
     for half in [&mut kl, &mut kr, &mut ka, &mut kb] {
-        crate::ct::zeroize_slice(core::slice::from_mut(half));
+        crate::ct::zeroize_value(half);
     }
     crate::ct::zeroize_slice(left_key_rotations.as_mut_slice());
     crate::ct::zeroize_slice(right_key_rotations.as_mut_slice());
@@ -500,7 +500,7 @@ fn expand_192(key: &[u8; KEY192_BYTES], use_ct: bool, out: &mut Subkeys24) {
     );
     crate::ct::zeroize_slice(kl_bytes.as_mut_slice());
     crate::ct::zeroize_slice(tail_bytes.as_mut_slice());
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut tail));
+    crate::ct::zeroize_value(&mut tail);
 }
 
 /// Camellia-256 key setup into `out`: the key halves are `KL` and `KR`

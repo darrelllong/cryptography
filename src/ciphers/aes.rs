@@ -322,7 +322,7 @@ fn expand_key(key: &[u8], w: &mut [u32], sub_word: fn(u32) -> u32) {
         }
         w[i] = w[i - nk] ^ t;
     }
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut t));
+    crate::ct::zeroize_value(&mut t);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

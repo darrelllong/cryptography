@@ -2470,7 +2470,7 @@ fn sample_in_ball(p: Profile, rho: &[u8], c: &mut Poly) {
         c[i] = (old_c_j & !i_is_j) | (sign & i_is_j);
     }
     crate::ct::zeroize_slice(&mut s);
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut h));
+    crate::ct::zeroize_value(&mut h);
 }
 
 /// RejNTTPoly (Algorithm 30): â ∈ T_q from the public seed ρ′ ∈ B^34.

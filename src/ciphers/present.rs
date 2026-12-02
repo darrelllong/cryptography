@@ -227,7 +227,7 @@ fn expand_round_keys_80(key: &[u8; KEY80_BYTES], sbox: fn(u8) -> u8, out: &mut [
 
     // The 80-bit key register: after the last round it still determines the
     // whole schedule.
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut reg));
+    crate::ct::zeroize_value(&mut reg);
 }
 
 /// PRESENT-128 key schedule (CHES 2007 paper, Appendix II): round key `i` is
@@ -262,7 +262,7 @@ fn expand_round_keys_128(
 
     // The 128-bit key register: after the last round it still determines the
     // whole schedule.
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut reg));
+    crate::ct::zeroize_value(&mut reg);
 }
 
 /// PRESENT-80 fast software path.

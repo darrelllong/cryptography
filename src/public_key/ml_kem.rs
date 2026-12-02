@@ -731,7 +731,7 @@ fn pair_wise_consistency<R: Csprng>(
     // Step 4.iv: reject unless K = K′.
     let mut equal = crate::ct::constant_time_eq_mask(&shared_key, &decapsulated);
     let consistent = equal == u8::MAX;
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut equal));
+    crate::ct::zeroize_value(&mut equal);
     crate::ct::zeroize_slice(&mut shared_key);
     crate::ct::zeroize_slice(&mut decapsulated);
     crate::ct::zeroize_slice(c.as_mut_slice());
@@ -1831,7 +1831,7 @@ fn ml_kem_decaps_internal(
     for ((out, &good), &reject) in shared_key.iter_mut().zip(&k_prime).zip(&k_bar) {
         *out = crate::ct::select_u8(equal, good, reject);
     }
-    crate::ct::zeroize_slice(core::slice::from_mut(&mut equal));
+    crate::ct::zeroize_value(&mut equal);
     crate::ct::zeroize_slice(c_prime.as_mut_slice());
     crate::ct::zeroize_slice(&mut k_prime);
     crate::ct::zeroize_slice(&mut k_bar);

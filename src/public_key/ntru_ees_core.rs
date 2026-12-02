@@ -869,7 +869,7 @@ impl<'a> BitWriter<'a> {
 
 impl Drop for BitWriter<'_> {
     fn drop(&mut self) {
-        crate::zeroize_slice(core::slice::from_mut(&mut self.acc));
+        crate::ct::zeroize_value(&mut self.acc);
     }
 }
 
@@ -910,7 +910,7 @@ impl<'a> BitReader<'a> {
 
 impl Drop for BitReader<'_> {
     fn drop(&mut self) {
-        crate::zeroize_slice(core::slice::from_mut(&mut self.acc));
+        crate::ct::zeroize_value(&mut self.acc);
     }
 }
 
@@ -1136,7 +1136,7 @@ impl IndexGenerator {
 
 impl Drop for IndexGenerator {
     fn drop(&mut self) {
-        crate::zeroize_slice(core::slice::from_mut(&mut self.reservoir));
+        crate::ct::zeroize_value(&mut self.reservoir);
     }
 }
 

@@ -312,7 +312,7 @@ impl Drop for RabbitCore {
     fn drop(&mut self) {
         crate::ct::zeroize_slice(self.x.as_mut_slice());
         crate::ct::zeroize_slice(self.c.as_mut_slice());
-        crate::ct::zeroize_slice(core::slice::from_mut(&mut self.carry));
+        crate::ct::zeroize_value(&mut self.carry);
     }
 }
 

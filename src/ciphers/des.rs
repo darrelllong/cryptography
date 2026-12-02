@@ -413,10 +413,10 @@ pub fn key_schedule(mut key: u64) -> KeySchedule {
     crate::ct::zeroize_slice(c_bytes.as_mut_slice());
     crate::ct::zeroize_slice(d_bytes.as_mut_slice());
     for word in [&mut key, &mut pc1_out, &mut cd_shifted] {
-        crate::ct::zeroize_slice(core::slice::from_mut(word));
+        crate::ct::zeroize_value(word);
     }
     for half in [&mut c, &mut d] {
-        crate::ct::zeroize_slice(core::slice::from_mut(half));
+        crate::ct::zeroize_value(half);
     }
     schedule
 }
@@ -689,7 +689,7 @@ impl Des {
         };
         cipher.dec_schedule = cipher.enc_schedule;
         cipher.dec_schedule.reverse();
-        crate::ct::zeroize_slice(core::slice::from_mut(&mut k));
+        crate::ct::zeroize_value(&mut k);
         cipher
     }
 
@@ -735,7 +735,7 @@ impl DesCt {
         };
         cipher.dec_schedule = cipher.enc_schedule;
         cipher.dec_schedule.reverse();
-        crate::ct::zeroize_slice(core::slice::from_mut(&mut k));
+        crate::ct::zeroize_value(&mut k);
         cipher
     }
 
@@ -904,7 +904,7 @@ impl TdeaSchedules {
     fn single_key_unchecked(key: &[u8; KEY_BYTES]) -> Self {
         let mut k = u64::from_be_bytes(*key);
         let keys = Self::from_keys(k, k, k, TDesMode::SingleKey);
-        crate::ct::zeroize_slice(core::slice::from_mut(&mut k));
+        crate::ct::zeroize_value(&mut k);
         keys
     }
 
@@ -927,7 +927,7 @@ impl TdeaSchedules {
         keys.k2_dec.reverse();
         keys.k3_dec.reverse();
         for component in [&mut k1, &mut k2, &mut k3] {
-            crate::ct::zeroize_slice(core::slice::from_mut(component));
+            crate::ct::zeroize_value(component);
         }
         keys
     }

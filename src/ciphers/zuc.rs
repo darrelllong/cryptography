@@ -198,9 +198,9 @@ impl Drop for ZucCore {
     fn drop(&mut self) {
         crate::ct::zeroize_slice(self.s.as_mut_slice());
         crate::ct::zeroize_slice(self.ks.as_mut_slice());
-        crate::ct::zeroize_slice(core::slice::from_mut(&mut self.ks_len));
+        crate::ct::zeroize_value(&mut self.ks_len);
         for register in [&mut self.r1, &mut self.r2] {
-            crate::ct::zeroize_slice(core::slice::from_mut(register));
+            crate::ct::zeroize_value(register);
         }
     }
 }
