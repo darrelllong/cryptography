@@ -269,18 +269,24 @@ whoever published it.
 
 `scripts/ct_codegen.sh` builds a probe crate in release mode, extracts the
 assembly of each claimed operation and of the functions it calls, and lists
-every conditional branch. Its claims table has four entries in this family:
+every conditional branch and every load that reads constant data at a register
+index. Its claims table has seven entries in this family:
 
 | Claim | Operation | What the reading of the branches found |
 |---|---|---|
 | `x25519-ladder` | `X25519::scalar_mult` | the ladder's loop over the scalar's bits |
 | `x448-ladder` | `X448::scalar_mult` | the ladder's loop over the scalar's bits |
 | `x25519-agree` | `X25519PrivateKey::agree` | RFC 7748 §6.1's all-zero test of the shared secret, which is the value returned |
+| `x448-agree` | `X448PrivateKey::agree` | RFC 7748 §6.2's all-zero test of the shared secret, which is the value returned |
 | `ed25519-sign` | `Ed25519PrivateKey::sign_message` | the message length through SHA-512, the comb's fixed position and entry counts, the fixed limb loops of the field and of the arithmetic modulo $L$ |
+| `ed25519-from-seed` | `Ed25519::from_seed` | SHA-512's buffer positions for the 32-byte seed, the one-time state of the comb table, capacities and lengths of the buffers, the public key's coordinates, and the test of the decoded scalar's top limb for zero, which clamping makes nonzero for every seed |
+| `ed25519-generate` | `Ed25519::generate` | as `ed25519-from-seed` |
 
-`scripts/ct_budgets/` records the branch counts a reading accounted for on
-`aarch64-apple-darwin`, `aarch64-unknown-linux-gnu` and
-`x86_64-unknown-linux-gnu`, and the script fails when a build produces more.
+The only indexed load in these claims is SHA-512's round constant at the round
+number. `scripts/ct_budgets/` records the counts of unclassified branches and
+of indexed loads a reading accounted for on `aarch64-apple-darwin`,
+`aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`, and the script
+fails when a build produces more of either.
 
 The source makes the same statement for code that shares those paths and is
 not a separate entry in the table: `scalar_mult_base`, `generate` and

@@ -104,11 +104,14 @@ target, extracts the release assembly of each claimed operation, and lists its
 conditional branches as loop back-edges, failure guards or unclassified.
 Review every changed branch, including those classified as loops or failure
 guards: the classification does not determine whether its condition is secret.
-`scripts/ct_budgets/<triple>.txt` records the reviewed unclassified counts,
-and the script fails when a build shows more. Budgets exist for `aarch64-apple-darwin`,
-`aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`. The script
-classifies branches, not memory addresses, and a reading holds for the
-compiler and target it was made on.
+It also lists every load that reads constant data at a register index.
+`scripts/ct_budgets/<triple>.txt` records the reviewed counts of unclassified
+branches and of indexed loads, and the script fails when a build shows more of
+either. Budgets exist for `aarch64-apple-darwin`,
+`aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`. The load listing
+does not follow a table on the stack or the heap, such as the window table of
+HQC's ring product or UOV's oil scalars, and a reading holds for the compiler
+and target it was made on.
 [VALIDATION.md](VALIDATION.md#constant-time-checks) gives the commands.
 
 | Operation | Claim | Calls followed | Documented exception |

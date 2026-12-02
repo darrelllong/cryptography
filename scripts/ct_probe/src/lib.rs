@@ -1,23 +1,26 @@
 //! The crate's constant-time claims, each behind a symbol of its own.
 //!
 //! `scripts/ct_codegen.sh` reads the release assembly of these functions and
-//! lists the conditional branches in each. Outside the result/refusal and
-//! sampling exceptions documented in that script, branches must depend only
-//! on public values such as lengths and loop counts. In particular, HQC's
-//! private-vector sampling remains key-dependent; a passing branch budget
-//! does not make the complete operation constant time.
+//! lists the conditional branches in each and the loads that index constant
+//! data by a register. Outside the result/refusal and sampling exceptions
+//! documented in that script, branches and indices must depend only on public
+//! values such as lengths and loop counts. In particular, HQC's
+//! private-vector sampling remains key-dependent; a passing budget does not
+//! make the complete operation constant time.
 
 use cryptography::modes::chacha20_poly1305::ChaCha20Poly1305;
-use cryptography::ChaCha20;
 use cryptography::vt::{
-    Ed25519PrivateKey, Ed25519Signature, Hqc, HqcCiphertext, HqcPrivateKey, HqcSharedSecret,
-    MlKem, MlKemCiphertext, MlKemPrivateKey, MlKemSharedSecret, NtruHps509, NtruHps509Ciphertext,
-    NtruHps509PrivateKey, NtruHps509SharedSecret, Uov, UovPrivateKey, UovSignature, X25519,
-    X25519PrivateKey, X25519PublicKey, X448,
+    Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519Signature, Hqc, HqcCiphertext,
+    HqcPrivateKey, HqcSharedSecret, MlKem, MlKemCiphertext, MlKemPrivateKey, MlKemSharedSecret,
+    NtruHps509, NtruHps509Ciphertext, NtruHps509PrivateKey, NtruHps509SharedSecret, Uov,
+    UovPrivateKey, UovSignature, X25519PrivateKey, X25519PublicKey, X448PrivateKey, X448PublicKey,
+    X25519, X448,
 };
 use cryptography::{
-    Aes128Ct, Camellia128Ct, Cast128Ct, DesCt, GrasshopperCt, Hmac, MagmaCt, Present80Ct, SeedCt,
-    Serpent128, Sha256, Sm4Ct, Twofish128Ct,
+    Aes128Ct, Aes192Ct, Aes256Ct, Camellia128Ct, Camellia192Ct, Camellia256Ct, Cast128Ct, ChaCha20,
+    Csprng, DesCt, DesKeyError, GrasshopperCt, Hmac, MagmaCt, Present128Ct, Present80Ct, SeedCt,
+    Serpent128, Serpent192, Serpent256, Sha256, Sm4Ct, Snow3gCt, TripleDesCt, Twofish128Ct,
+    Twofish192Ct, Twofish256Ct, Zuc128Ct,
 };
 
 /// Verify `tag` over `data` under `key`: the shortest public path to
@@ -26,14 +29,6 @@ use cryptography::{
 #[no_mangle]
 pub extern "Rust" fn verify_tag(key: &[u8], data: &[u8], tag: &[u8]) -> bool {
     Hmac::<Sha256>::verify(key, data, tag)
-}
-
-/// Encrypt one block with the bitsliced AES-128, whose claim is that no table
-/// index or branch depends on the key or the block.
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn aes128_ct_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    Aes128Ct::new(key).encrypt_block(block)
 }
 
 /// X25519 over a secret scalar: RFC 7748's Montgomery ladder, whose claim is a
@@ -76,6 +71,14 @@ pub extern "Rust" fn x25519_agree(
     secret.agree(peer)
 }
 
+/// A complete X448 key agreement: the ladder, and the refusal of an all-zero
+/// shared secret (RFC 7748 §6.2), whose outcome this function returns.
+#[inline(never)]
+#[no_mangle]
+pub extern "Rust" fn x448_agree(secret: &X448PrivateKey, peer: &X448PublicKey) -> Option<[u8; 56]> {
+    secret.agree(peer)
+}
+
 /// An Ed25519 signature: the nonce derivation, the fixed-base comb over the
 /// secret nonce, and the response modulo `L`. The claim is that no branch and
 /// no memory index depends on the nonce or the private scalar; the message
@@ -86,72 +89,263 @@ pub extern "Rust" fn ed25519_sign(key: &Ed25519PrivateKey, message: &[u8]) -> Ed
     key.sign_message(message)
 }
 
-// The block ciphers' constant-time types, each claiming a round function and
-// key schedule with no secret-dependent branch or table index.
-
+/// Ed25519 key derivation from a seed (RFC 8032 §5.1.5): SHA-512 of the seed,
+/// the clamped scalar and the fixed-base comb over it. The claim is that no
+/// branch and no memory index depends on the seed or the scalar; the public
+/// key, which the function returns, is public.
 #[inline(never)]
 #[no_mangle]
-pub extern "Rust" fn camellia128_ct_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    Camellia128Ct::new(key).encrypt_block(block)
+pub extern "Rust" fn ed25519_from_seed(seed: [u8; 32]) -> (Ed25519PublicKey, Ed25519PrivateKey) {
+    Ed25519::from_seed(seed)
 }
 
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn cast128_ct_encrypt_block(key: &[u8; 16], block: &[u8; 8]) -> [u8; 8] {
-    Cast128Ct::new(key).encrypt_block(block)
+/// The generator `ed25519_generate` draws its seed from: it copies the
+/// caller's 32 bytes out, so the claim reads key generation and not a DRBG.
+pub struct SeedSource<'a>(pub &'a [u8; 32]);
+
+impl Csprng for SeedSource<'_> {
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        out.copy_from_slice(self.0);
+    }
 }
 
+/// Ed25519 key generation: a seed drawn from the generator, then the
+/// derivation of `ed25519_from_seed`, with the same claim.
 #[inline(never)]
 #[no_mangle]
-pub extern "Rust" fn des_ct_encrypt_block(key: &[u8; 8], block: &[u8; 8]) -> [u8; 8] {
-    // A weak key is refused before the cipher exists, so the probe carries
-    // that refusal's branch too.
+pub extern "Rust" fn ed25519_generate(
+    rng: &mut SeedSource<'_>,
+) -> (Ed25519PublicKey, Ed25519PrivateKey) {
+    Ed25519::generate(rng)
+}
+
+// The block ciphers' constant-time types. Each has three claims: the key
+// schedule, with the key secret, and one block in each direction under a keyed
+// instance, with the schedule and the block secret. No branch and no index
+// into constant data depends on a secret in any of them, apart from the key
+// refusals of DES and TDEA named below.
+
+/// The key-schedule probe of a type whose `new` takes a fixed-length key and
+/// cannot fail.
+macro_rules! key_schedule_probe {
+    ($Cipher:ty, $key_bytes:literal, $new:ident) => {
+        #[inline(never)]
+        #[no_mangle]
+        pub extern "Rust" fn $new(key: &[u8; $key_bytes]) -> $Cipher {
+            <$Cipher>::new(key)
+        }
+    };
+}
+
+/// The two block probes of a type, under an instance that is already keyed.
+macro_rules! block_probes {
+    ($Cipher:ty, $block_bytes:literal, $encrypt:ident, $decrypt:ident) => {
+        #[inline(never)]
+        #[no_mangle]
+        pub extern "Rust" fn $encrypt(
+            cipher: &$Cipher,
+            block: &[u8; $block_bytes],
+        ) -> [u8; $block_bytes] {
+            cipher.encrypt_block(block)
+        }
+
+        #[inline(never)]
+        #[no_mangle]
+        pub extern "Rust" fn $decrypt(
+            cipher: &$Cipher,
+            block: &[u8; $block_bytes],
+        ) -> [u8; $block_bytes] {
+            cipher.decrypt_block(block)
+        }
+    };
+}
+
+key_schedule_probe!(Aes128Ct, 16, aes128_ct_new);
+block_probes!(
+    Aes128Ct,
+    16,
+    aes128_ct_encrypt_block,
+    aes128_ct_decrypt_block
+);
+key_schedule_probe!(Aes192Ct, 24, aes192_ct_new);
+block_probes!(
+    Aes192Ct,
+    16,
+    aes192_ct_encrypt_block,
+    aes192_ct_decrypt_block
+);
+key_schedule_probe!(Aes256Ct, 32, aes256_ct_new);
+block_probes!(
+    Aes256Ct,
+    16,
+    aes256_ct_encrypt_block,
+    aes256_ct_decrypt_block
+);
+
+key_schedule_probe!(Camellia128Ct, 16, camellia128_ct_new);
+block_probes!(
+    Camellia128Ct,
+    16,
+    camellia128_ct_encrypt_block,
+    camellia128_ct_decrypt_block
+);
+key_schedule_probe!(Camellia192Ct, 24, camellia192_ct_new);
+block_probes!(
+    Camellia192Ct,
+    16,
+    camellia192_ct_encrypt_block,
+    camellia192_ct_decrypt_block
+);
+key_schedule_probe!(Camellia256Ct, 32, camellia256_ct_new);
+block_probes!(
+    Camellia256Ct,
+    16,
+    camellia256_ct_encrypt_block,
+    camellia256_ct_decrypt_block
+);
+
+/// CAST-128's key schedule at every key length of RFC 2144 §2.5, 5 to 16
+/// bytes: the length is public and selects 12 or 16 rounds.
+#[inline(never)]
+#[no_mangle]
+pub extern "Rust" fn cast128_ct_new(key: &[u8]) -> Cast128Ct {
+    Cast128Ct::with_key_bytes(key)
+}
+block_probes!(
+    Cast128Ct,
+    8,
+    cast128_ct_encrypt_block,
+    cast128_ct_decrypt_block
+);
+
+/// DES's key schedule. The constructor refuses a weak or semi-weak key
+/// (SP 800-67 Rev. 2 §3.3.2), so the probe carries that refusal's branch: an
+/// exception to the claim, whose outcome the constructor returns.
+#[inline(never)]
+#[no_mangle]
+pub extern "Rust" fn des_ct_new(key: &[u8; 8]) -> Result<DesCt, DesKeyError> {
     DesCt::new(key)
-        .expect("probe key is not weak")
-        .encrypt_block(block)
 }
+block_probes!(DesCt, 8, des_ct_encrypt_block, des_ct_decrypt_block);
 
+/// TDEA's key schedule under keying option 1. The constructor refuses a weak
+/// or semi-weak component and two equal components (SP 800-67 Rev. 2 §3.1,
+/// §3.3.2): the same exception as `des_ct_new`.
 #[inline(never)]
 #[no_mangle]
-pub extern "Rust" fn grasshopper_ct_encrypt_block(key: &[u8; 32], block: &[u8; 16]) -> [u8; 16] {
-    GrasshopperCt::new(key).encrypt_block(block)
+pub extern "Rust" fn tdea3_ct_new(key: &[u8; 24]) -> Result<TripleDesCt, DesKeyError> {
+    TripleDesCt::new_3key(key)
 }
 
+/// TDEA's key schedule under keying option 2, with the refusals of
+/// `tdea3_ct_new`.
 #[inline(never)]
 #[no_mangle]
-pub extern "Rust" fn magma_ct_encrypt_block(key: &[u8; 32], block: &[u8; 8]) -> [u8; 8] {
-    MagmaCt::new(key).encrypt_block(block)
+pub extern "Rust" fn tdea2_ct_new(key: &[u8; 16]) -> Result<TripleDesCt, DesKeyError> {
+    TripleDesCt::new_2key(key)
+}
+block_probes!(TripleDesCt, 8, tdea_ct_encrypt_block, tdea_ct_decrypt_block);
+
+key_schedule_probe!(GrasshopperCt, 32, grasshopper_ct_new);
+block_probes!(
+    GrasshopperCt,
+    16,
+    grasshopper_ct_encrypt_block,
+    grasshopper_ct_decrypt_block
+);
+
+key_schedule_probe!(MagmaCt, 32, magma_ct_new);
+block_probes!(MagmaCt, 8, magma_ct_encrypt_block, magma_ct_decrypt_block);
+
+key_schedule_probe!(Present80Ct, 10, present80_ct_new);
+block_probes!(
+    Present80Ct,
+    8,
+    present80_ct_encrypt_block,
+    present80_ct_decrypt_block
+);
+key_schedule_probe!(Present128Ct, 16, present128_ct_new);
+block_probes!(
+    Present128Ct,
+    8,
+    present128_ct_encrypt_block,
+    present128_ct_decrypt_block
+);
+
+key_schedule_probe!(SeedCt, 16, seed_ct_new);
+block_probes!(SeedCt, 16, seed_ct_encrypt_block, seed_ct_decrypt_block);
+
+key_schedule_probe!(Sm4Ct, 16, sm4_ct_new);
+block_probes!(Sm4Ct, 16, sm4_ct_encrypt_block, sm4_ct_decrypt_block);
+
+key_schedule_probe!(Twofish128Ct, 16, twofish128_ct_new);
+block_probes!(
+    Twofish128Ct,
+    16,
+    twofish128_ct_encrypt_block,
+    twofish128_ct_decrypt_block
+);
+key_schedule_probe!(Twofish192Ct, 24, twofish192_ct_new);
+block_probes!(
+    Twofish192Ct,
+    16,
+    twofish192_ct_encrypt_block,
+    twofish192_ct_decrypt_block
+);
+key_schedule_probe!(Twofish256Ct, 32, twofish256_ct_new);
+block_probes!(
+    Twofish256Ct,
+    16,
+    twofish256_ct_encrypt_block,
+    twofish256_ct_decrypt_block
+);
+
+// Serpent's bitsliced rounds index no table, so its `Ct` names are aliases of
+// these types.
+key_schedule_probe!(Serpent128, 16, serpent128_new);
+block_probes!(
+    Serpent128,
+    16,
+    serpent128_encrypt_block,
+    serpent128_decrypt_block
+);
+key_schedule_probe!(Serpent192, 24, serpent192_new);
+block_probes!(
+    Serpent192,
+    16,
+    serpent192_encrypt_block,
+    serpent192_decrypt_block
+);
+key_schedule_probe!(Serpent256, 32, serpent256_new);
+block_probes!(
+    Serpent256,
+    16,
+    serpent256_encrypt_block,
+    serpent256_decrypt_block
+);
+
+// The word-oriented stream ciphers' constant-time types. Each has two claims:
+// initialisation, with the key and the IV secret, and keystream generation
+// over a caller's buffer, with the state secret and the length public.
+
+macro_rules! stream_cipher_probes {
+    ($Cipher:ty, $new:ident, $fill:ident) => {
+        #[inline(never)]
+        #[no_mangle]
+        pub extern "Rust" fn $new(key: &[u8; 16], iv: &[u8; 16]) -> $Cipher {
+            <$Cipher>::new(key, iv)
+        }
+
+        #[inline(never)]
+        #[no_mangle]
+        pub extern "Rust" fn $fill(cipher: &mut $Cipher, data: &mut [u8]) {
+            cipher.fill(data);
+        }
+    };
 }
 
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn present80_ct_encrypt_block(key: &[u8; 10], block: &[u8; 8]) -> [u8; 8] {
-    Present80Ct::new(key).encrypt_block(block)
-}
-
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn seed_ct_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    SeedCt::new(key).encrypt_block(block)
-}
-
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn sm4_ct_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    Sm4Ct::new(key).encrypt_block(block)
-}
-
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn twofish128_ct_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    Twofish128Ct::new(key).encrypt_block(block)
-}
-
-#[inline(never)]
-#[no_mangle]
-pub extern "Rust" fn serpent128_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
-    Serpent128::new(key).encrypt_block(block)
-}
+stream_cipher_probes!(Snow3gCt, snow3g_ct_new, snow3g_ct_fill);
+stream_cipher_probes!(Zuc128Ct, zuc128_ct_new, zuc128_ct_fill);
 
 /// The ChaCha20 keystream over a caller's buffer, whose claim is that only
 /// lengths decide anything. The AEAD's other half, the Poly1305 MAC, makes

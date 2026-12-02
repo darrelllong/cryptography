@@ -34,8 +34,8 @@ const WORDS_PER_CYCLE: usize = 16;
 const ROTATION_MASK: u32 = 0x1f;
 
 #[inline]
-fn sbox(table: &[u32; 256], idx: u8, use_ct: bool) -> u32 {
-    if use_ct {
+fn sbox<const CT: bool>(table: &[u32; 256], idx: u8) -> u32 {
+    if CT {
         ct_lookup_u32(table, idx)
     } else {
         table[idx as usize]
@@ -57,167 +57,170 @@ fn unpack(bytes: &mut [u8; MAX_KEY_BYTES], start: usize, value: u32) {
 // K1..K32 formulas stay readable. Each writes into a caller-owned buffer, so
 // the key-derived states and intermediate K words live only in the caller's
 // frame, where the key schedule wipes them.
-fn x_to_z(x: &[u8; MAX_KEY_BYTES], z: &mut [u8; MAX_KEY_BYTES], use_ct: bool) {
+fn x_to_z<const CT: bool>(x: &[u8; MAX_KEY_BYTES], z: &mut [u8; MAX_KEY_BYTES]) {
     let w0 = pack(x, 0, 1, 2, 3)
-        ^ sbox(&S5, x[13], use_ct)
-        ^ sbox(&S6, x[15], use_ct)
-        ^ sbox(&S7, x[12], use_ct)
-        ^ sbox(&S8, x[14], use_ct)
-        ^ sbox(&S7, x[8], use_ct);
+        ^ sbox::<CT>(&S5, x[13])
+        ^ sbox::<CT>(&S6, x[15])
+        ^ sbox::<CT>(&S7, x[12])
+        ^ sbox::<CT>(&S8, x[14])
+        ^ sbox::<CT>(&S7, x[8]);
     unpack(z, 0, w0);
 
     let w1 = pack(x, 8, 9, 10, 11)
-        ^ sbox(&S5, z[0], use_ct)
-        ^ sbox(&S6, z[2], use_ct)
-        ^ sbox(&S7, z[1], use_ct)
-        ^ sbox(&S8, z[3], use_ct)
-        ^ sbox(&S8, x[10], use_ct);
+        ^ sbox::<CT>(&S5, z[0])
+        ^ sbox::<CT>(&S6, z[2])
+        ^ sbox::<CT>(&S7, z[1])
+        ^ sbox::<CT>(&S8, z[3])
+        ^ sbox::<CT>(&S8, x[10]);
     unpack(z, 4, w1);
 
     let w2 = pack(x, 12, 13, 14, 15)
-        ^ sbox(&S5, z[7], use_ct)
-        ^ sbox(&S6, z[6], use_ct)
-        ^ sbox(&S7, z[5], use_ct)
-        ^ sbox(&S8, z[4], use_ct)
-        ^ sbox(&S5, x[9], use_ct);
+        ^ sbox::<CT>(&S5, z[7])
+        ^ sbox::<CT>(&S6, z[6])
+        ^ sbox::<CT>(&S7, z[5])
+        ^ sbox::<CT>(&S8, z[4])
+        ^ sbox::<CT>(&S5, x[9]);
     unpack(z, 8, w2);
 
     let w3 = pack(x, 4, 5, 6, 7)
-        ^ sbox(&S5, z[10], use_ct)
-        ^ sbox(&S6, z[9], use_ct)
-        ^ sbox(&S7, z[11], use_ct)
-        ^ sbox(&S8, z[8], use_ct)
-        ^ sbox(&S6, x[11], use_ct);
+        ^ sbox::<CT>(&S5, z[10])
+        ^ sbox::<CT>(&S6, z[9])
+        ^ sbox::<CT>(&S7, z[11])
+        ^ sbox::<CT>(&S8, z[8])
+        ^ sbox::<CT>(&S6, x[11]);
     unpack(z, 12, w3);
 }
 
-fn z_to_x(z: &[u8; MAX_KEY_BYTES], x: &mut [u8; MAX_KEY_BYTES], use_ct: bool) {
+fn z_to_x<const CT: bool>(z: &[u8; MAX_KEY_BYTES], x: &mut [u8; MAX_KEY_BYTES]) {
     let w0 = pack(z, 8, 9, 10, 11)
-        ^ sbox(&S5, z[5], use_ct)
-        ^ sbox(&S6, z[7], use_ct)
-        ^ sbox(&S7, z[4], use_ct)
-        ^ sbox(&S8, z[6], use_ct)
-        ^ sbox(&S7, z[0], use_ct);
+        ^ sbox::<CT>(&S5, z[5])
+        ^ sbox::<CT>(&S6, z[7])
+        ^ sbox::<CT>(&S7, z[4])
+        ^ sbox::<CT>(&S8, z[6])
+        ^ sbox::<CT>(&S7, z[0]);
     unpack(x, 0, w0);
 
     let w1 = pack(z, 0, 1, 2, 3)
-        ^ sbox(&S5, x[0], use_ct)
-        ^ sbox(&S6, x[2], use_ct)
-        ^ sbox(&S7, x[1], use_ct)
-        ^ sbox(&S8, x[3], use_ct)
-        ^ sbox(&S8, z[2], use_ct);
+        ^ sbox::<CT>(&S5, x[0])
+        ^ sbox::<CT>(&S6, x[2])
+        ^ sbox::<CT>(&S7, x[1])
+        ^ sbox::<CT>(&S8, x[3])
+        ^ sbox::<CT>(&S8, z[2]);
     unpack(x, 4, w1);
 
     let w2 = pack(z, 4, 5, 6, 7)
-        ^ sbox(&S5, x[7], use_ct)
-        ^ sbox(&S6, x[6], use_ct)
-        ^ sbox(&S7, x[5], use_ct)
-        ^ sbox(&S8, x[4], use_ct)
-        ^ sbox(&S5, z[1], use_ct);
+        ^ sbox::<CT>(&S5, x[7])
+        ^ sbox::<CT>(&S6, x[6])
+        ^ sbox::<CT>(&S7, x[5])
+        ^ sbox::<CT>(&S8, x[4])
+        ^ sbox::<CT>(&S5, z[1]);
     unpack(x, 8, w2);
 
     let w3 = pack(z, 12, 13, 14, 15)
-        ^ sbox(&S5, x[10], use_ct)
-        ^ sbox(&S6, x[9], use_ct)
-        ^ sbox(&S7, x[11], use_ct)
-        ^ sbox(&S8, x[8], use_ct)
-        ^ sbox(&S6, z[3], use_ct);
+        ^ sbox::<CT>(&S5, x[10])
+        ^ sbox::<CT>(&S6, x[9])
+        ^ sbox::<CT>(&S7, x[11])
+        ^ sbox::<CT>(&S8, x[8])
+        ^ sbox::<CT>(&S6, z[3]);
     unpack(x, 12, w3);
 }
 
-fn extract_z_a(z: &[u8; MAX_KEY_BYTES], use_ct: bool, out: &mut [u32]) {
-    out[0] = sbox(&S5, z[8], use_ct)
-        ^ sbox(&S6, z[9], use_ct)
-        ^ sbox(&S7, z[7], use_ct)
-        ^ sbox(&S8, z[6], use_ct)
-        ^ sbox(&S5, z[2], use_ct);
-    out[1] = sbox(&S5, z[10], use_ct)
-        ^ sbox(&S6, z[11], use_ct)
-        ^ sbox(&S7, z[5], use_ct)
-        ^ sbox(&S8, z[4], use_ct)
-        ^ sbox(&S6, z[6], use_ct);
-    out[2] = sbox(&S5, z[12], use_ct)
-        ^ sbox(&S6, z[13], use_ct)
-        ^ sbox(&S7, z[3], use_ct)
-        ^ sbox(&S8, z[2], use_ct)
-        ^ sbox(&S7, z[9], use_ct);
-    out[3] = sbox(&S5, z[14], use_ct)
-        ^ sbox(&S6, z[15], use_ct)
-        ^ sbox(&S7, z[1], use_ct)
-        ^ sbox(&S8, z[0], use_ct)
-        ^ sbox(&S8, z[12], use_ct);
+fn extract_z_a<const CT: bool>(z: &[u8; MAX_KEY_BYTES], out: &mut [u32]) {
+    out[0] = sbox::<CT>(&S5, z[8])
+        ^ sbox::<CT>(&S6, z[9])
+        ^ sbox::<CT>(&S7, z[7])
+        ^ sbox::<CT>(&S8, z[6])
+        ^ sbox::<CT>(&S5, z[2]);
+    out[1] = sbox::<CT>(&S5, z[10])
+        ^ sbox::<CT>(&S6, z[11])
+        ^ sbox::<CT>(&S7, z[5])
+        ^ sbox::<CT>(&S8, z[4])
+        ^ sbox::<CT>(&S6, z[6]);
+    out[2] = sbox::<CT>(&S5, z[12])
+        ^ sbox::<CT>(&S6, z[13])
+        ^ sbox::<CT>(&S7, z[3])
+        ^ sbox::<CT>(&S8, z[2])
+        ^ sbox::<CT>(&S7, z[9]);
+    out[3] = sbox::<CT>(&S5, z[14])
+        ^ sbox::<CT>(&S6, z[15])
+        ^ sbox::<CT>(&S7, z[1])
+        ^ sbox::<CT>(&S8, z[0])
+        ^ sbox::<CT>(&S8, z[12]);
 }
 
-fn extract_x_a(x: &[u8; MAX_KEY_BYTES], use_ct: bool, out: &mut [u32]) {
-    out[0] = sbox(&S5, x[3], use_ct)
-        ^ sbox(&S6, x[2], use_ct)
-        ^ sbox(&S7, x[12], use_ct)
-        ^ sbox(&S8, x[13], use_ct)
-        ^ sbox(&S5, x[8], use_ct);
-    out[1] = sbox(&S5, x[1], use_ct)
-        ^ sbox(&S6, x[0], use_ct)
-        ^ sbox(&S7, x[14], use_ct)
-        ^ sbox(&S8, x[15], use_ct)
-        ^ sbox(&S6, x[13], use_ct);
-    out[2] = sbox(&S5, x[7], use_ct)
-        ^ sbox(&S6, x[6], use_ct)
-        ^ sbox(&S7, x[8], use_ct)
-        ^ sbox(&S8, x[9], use_ct)
-        ^ sbox(&S7, x[3], use_ct);
-    out[3] = sbox(&S5, x[5], use_ct)
-        ^ sbox(&S6, x[4], use_ct)
-        ^ sbox(&S7, x[10], use_ct)
-        ^ sbox(&S8, x[11], use_ct)
-        ^ sbox(&S8, x[7], use_ct);
+fn extract_x_a<const CT: bool>(x: &[u8; MAX_KEY_BYTES], out: &mut [u32]) {
+    out[0] = sbox::<CT>(&S5, x[3])
+        ^ sbox::<CT>(&S6, x[2])
+        ^ sbox::<CT>(&S7, x[12])
+        ^ sbox::<CT>(&S8, x[13])
+        ^ sbox::<CT>(&S5, x[8]);
+    out[1] = sbox::<CT>(&S5, x[1])
+        ^ sbox::<CT>(&S6, x[0])
+        ^ sbox::<CT>(&S7, x[14])
+        ^ sbox::<CT>(&S8, x[15])
+        ^ sbox::<CT>(&S6, x[13]);
+    out[2] = sbox::<CT>(&S5, x[7])
+        ^ sbox::<CT>(&S6, x[6])
+        ^ sbox::<CT>(&S7, x[8])
+        ^ sbox::<CT>(&S8, x[9])
+        ^ sbox::<CT>(&S7, x[3]);
+    out[3] = sbox::<CT>(&S5, x[5])
+        ^ sbox::<CT>(&S6, x[4])
+        ^ sbox::<CT>(&S7, x[10])
+        ^ sbox::<CT>(&S8, x[11])
+        ^ sbox::<CT>(&S8, x[7]);
 }
 
-fn extract_z_b(z: &[u8; MAX_KEY_BYTES], use_ct: bool, out: &mut [u32]) {
-    out[0] = sbox(&S5, z[3], use_ct)
-        ^ sbox(&S6, z[2], use_ct)
-        ^ sbox(&S7, z[12], use_ct)
-        ^ sbox(&S8, z[13], use_ct)
-        ^ sbox(&S5, z[9], use_ct);
-    out[1] = sbox(&S5, z[1], use_ct)
-        ^ sbox(&S6, z[0], use_ct)
-        ^ sbox(&S7, z[14], use_ct)
-        ^ sbox(&S8, z[15], use_ct)
-        ^ sbox(&S6, z[12], use_ct);
-    out[2] = sbox(&S5, z[7], use_ct)
-        ^ sbox(&S6, z[6], use_ct)
-        ^ sbox(&S7, z[8], use_ct)
-        ^ sbox(&S8, z[9], use_ct)
-        ^ sbox(&S7, z[2], use_ct);
-    out[3] = sbox(&S5, z[5], use_ct)
-        ^ sbox(&S6, z[4], use_ct)
-        ^ sbox(&S7, z[10], use_ct)
-        ^ sbox(&S8, z[11], use_ct)
-        ^ sbox(&S8, z[6], use_ct);
+fn extract_z_b<const CT: bool>(z: &[u8; MAX_KEY_BYTES], out: &mut [u32]) {
+    out[0] = sbox::<CT>(&S5, z[3])
+        ^ sbox::<CT>(&S6, z[2])
+        ^ sbox::<CT>(&S7, z[12])
+        ^ sbox::<CT>(&S8, z[13])
+        ^ sbox::<CT>(&S5, z[9]);
+    out[1] = sbox::<CT>(&S5, z[1])
+        ^ sbox::<CT>(&S6, z[0])
+        ^ sbox::<CT>(&S7, z[14])
+        ^ sbox::<CT>(&S8, z[15])
+        ^ sbox::<CT>(&S6, z[12]);
+    out[2] = sbox::<CT>(&S5, z[7])
+        ^ sbox::<CT>(&S6, z[6])
+        ^ sbox::<CT>(&S7, z[8])
+        ^ sbox::<CT>(&S8, z[9])
+        ^ sbox::<CT>(&S7, z[2]);
+    out[3] = sbox::<CT>(&S5, z[5])
+        ^ sbox::<CT>(&S6, z[4])
+        ^ sbox::<CT>(&S7, z[10])
+        ^ sbox::<CT>(&S8, z[11])
+        ^ sbox::<CT>(&S8, z[6]);
 }
 
-fn extract_x_b(x: &[u8; MAX_KEY_BYTES], use_ct: bool, out: &mut [u32]) {
-    out[0] = sbox(&S5, x[8], use_ct)
-        ^ sbox(&S6, x[9], use_ct)
-        ^ sbox(&S7, x[7], use_ct)
-        ^ sbox(&S8, x[6], use_ct)
-        ^ sbox(&S5, x[3], use_ct);
-    out[1] = sbox(&S5, x[10], use_ct)
-        ^ sbox(&S6, x[11], use_ct)
-        ^ sbox(&S7, x[5], use_ct)
-        ^ sbox(&S8, x[4], use_ct)
-        ^ sbox(&S6, x[7], use_ct);
-    out[2] = sbox(&S5, x[12], use_ct)
-        ^ sbox(&S6, x[13], use_ct)
-        ^ sbox(&S7, x[3], use_ct)
-        ^ sbox(&S8, x[2], use_ct)
-        ^ sbox(&S7, x[8], use_ct);
-    out[3] = sbox(&S5, x[14], use_ct)
-        ^ sbox(&S6, x[15], use_ct)
-        ^ sbox(&S7, x[1], use_ct)
-        ^ sbox(&S8, x[0], use_ct)
-        ^ sbox(&S8, x[13], use_ct);
+fn extract_x_b<const CT: bool>(x: &[u8; MAX_KEY_BYTES], out: &mut [u32]) {
+    out[0] = sbox::<CT>(&S5, x[8])
+        ^ sbox::<CT>(&S6, x[9])
+        ^ sbox::<CT>(&S7, x[7])
+        ^ sbox::<CT>(&S8, x[6])
+        ^ sbox::<CT>(&S5, x[3]);
+    out[1] = sbox::<CT>(&S5, x[10])
+        ^ sbox::<CT>(&S6, x[11])
+        ^ sbox::<CT>(&S7, x[5])
+        ^ sbox::<CT>(&S8, x[4])
+        ^ sbox::<CT>(&S6, x[7]);
+    out[2] = sbox::<CT>(&S5, x[12])
+        ^ sbox::<CT>(&S6, x[13])
+        ^ sbox::<CT>(&S7, x[3])
+        ^ sbox::<CT>(&S8, x[2])
+        ^ sbox::<CT>(&S7, x[8]);
+    out[3] = sbox::<CT>(&S5, x[14])
+        ^ sbox::<CT>(&S6, x[15])
+        ^ sbox::<CT>(&S7, x[1])
+        ^ sbox::<CT>(&S8, x[0])
+        ^ sbox::<CT>(&S8, x[13]);
 }
 
-fn round_f(data: u32, km: u32, kr: u8, round: usize, use_ct: bool) -> u32 {
+// Inlined into the round loops: as a function of its own per `CT` it stays out
+// of line, which costs the table-driven type a tenth of its throughput.
+#[inline]
+fn round_f<const CT: bool>(data: u32, km: u32, kr: u8, round: usize) -> u32 {
     // CAST cycles through three different mixing formulas. The modulo on the
     // round index is the exact RFC rule for selecting F1 / F2 / F3.
     let i = match round % 3 {
@@ -227,16 +230,16 @@ fn round_f(data: u32, km: u32, kr: u8, round: usize, use_ct: bool) -> u32 {
     };
     let [ia, ib, ic, id] = i.to_be_bytes();
     match round % 3 {
-        0 => (sbox(&S1, ia, use_ct) ^ sbox(&S2, ib, use_ct))
-            .wrapping_sub(sbox(&S3, ic, use_ct))
-            .wrapping_add(sbox(&S4, id, use_ct)),
+        0 => (sbox::<CT>(&S1, ia) ^ sbox::<CT>(&S2, ib))
+            .wrapping_sub(sbox::<CT>(&S3, ic))
+            .wrapping_add(sbox::<CT>(&S4, id)),
         1 => {
-            (sbox(&S1, ia, use_ct).wrapping_sub(sbox(&S2, ib, use_ct)))
-                .wrapping_add(sbox(&S3, ic, use_ct))
-                ^ sbox(&S4, id, use_ct)
+            (sbox::<CT>(&S1, ia).wrapping_sub(sbox::<CT>(&S2, ib)))
+                .wrapping_add(sbox::<CT>(&S3, ic))
+                ^ sbox::<CT>(&S4, id)
         }
-        _ => ((sbox(&S1, ia, use_ct).wrapping_add(sbox(&S2, ib, use_ct))) ^ sbox(&S3, ic, use_ct))
-            .wrapping_sub(sbox(&S4, id, use_ct)),
+        _ => ((sbox::<CT>(&S1, ia).wrapping_add(sbox::<CT>(&S2, ib))) ^ sbox::<CT>(&S3, ic))
+            .wrapping_sub(sbox::<CT>(&S4, id)),
     }
 }
 
@@ -287,7 +290,7 @@ fn check_key_len(len: usize) {
 
 /// Expand a 5- to 16-byte key into `subkeys` (the caller's struct field).
 /// Panics if the key length is outside RFC 2144 §2.5's range.
-fn expand_subkeys(key: &[u8], use_ct: bool, subkeys: &mut Subkeys) {
+fn expand_subkeys<const CT: bool>(key: &[u8], subkeys: &mut Subkeys) {
     check_key_len(key.len());
 
     let mut x = [0u8; MAX_KEY_BYTES];
@@ -306,14 +309,14 @@ fn expand_subkeys(key: &[u8], use_ct: bool, subkeys: &mut Subkeys) {
     let mut offset = 0usize;
 
     for _ in 0..SCHEDULE_CYCLES {
-        x_to_z(&x, &mut z, use_ct);
-        extract_z_a(&z, use_ct, &mut k[offset..offset + 4]);
-        z_to_x(&z, &mut x, use_ct);
-        extract_x_a(&x, use_ct, &mut k[offset + 4..offset + 8]);
-        x_to_z(&x, &mut z, use_ct);
-        extract_z_b(&z, use_ct, &mut k[offset + 8..offset + 12]);
-        z_to_x(&z, &mut x, use_ct);
-        extract_x_b(&x, use_ct, &mut k[offset + 12..offset + 16]);
+        x_to_z::<CT>(&x, &mut z);
+        extract_z_a::<CT>(&z, &mut k[offset..offset + 4]);
+        z_to_x::<CT>(&z, &mut x);
+        extract_x_a::<CT>(&x, &mut k[offset + 4..offset + 8]);
+        x_to_z::<CT>(&x, &mut z);
+        extract_z_b::<CT>(&z, &mut k[offset + 8..offset + 12]);
+        z_to_x::<CT>(&z, &mut x);
+        extract_x_b::<CT>(&x, &mut k[offset + 12..offset + 16]);
         offset += WORDS_PER_CYCLE;
     }
 
@@ -331,7 +334,7 @@ fn expand_subkeys(key: &[u8], use_ct: bool, subkeys: &mut Subkeys) {
     zeroize_slice(&mut k);
 }
 
-fn cast_encrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
+fn cast_encrypt<const CT: bool>(block: [u8; BLOCK_BYTES], subkeys: &Subkeys) -> [u8; BLOCK_BYTES] {
     let mut l = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
     let mut r = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
 
@@ -340,7 +343,7 @@ fn cast_encrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u
         // Standard Feistel step: the right half becomes the next left half,
         // and the previous left half is mixed with F(right, subkey).
         let new_l = r;
-        let new_r = l ^ round_f(r, subkeys.km[i], subkeys.kr[i], i, use_ct);
+        let new_r = l ^ round_f::<CT>(r, subkeys.km[i], subkeys.kr[i], i);
         l = new_l;
         r = new_r;
         i += 1;
@@ -352,7 +355,7 @@ fn cast_encrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u
     out
 }
 
-fn cast_decrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
+fn cast_decrypt<const CT: bool>(block: [u8; BLOCK_BYTES], subkeys: &Subkeys) -> [u8; BLOCK_BYTES] {
     let mut l = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
     let mut r = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
 
@@ -362,7 +365,7 @@ fn cast_decrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u
         // Decryption is the same Feistel structure with the round keys applied
         // in reverse order.
         let new_l = r;
-        let new_r = l ^ round_f(r, subkeys.km[idx], subkeys.kr[idx], idx, use_ct);
+        let new_r = l ^ round_f::<CT>(r, subkeys.km[idx], subkeys.kr[idx], idx);
         l = new_l;
         r = new_r;
     }
@@ -396,7 +399,7 @@ impl Cast128 {
         let mut cipher = Self {
             subkeys: Subkeys::empty(),
         };
-        expand_subkeys(key, false, &mut cipher.subkeys);
+        expand_subkeys::<false>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -408,7 +411,7 @@ impl Cast128 {
             subkeys: Subkeys::empty(),
         };
         if key_len_is_valid(key.len()) {
-            expand_subkeys(key, false, &mut cipher.subkeys);
+            expand_subkeys::<false>(key, &mut cipher.subkeys);
         }
         zeroize_slice(key);
         check_key_len(key.len());
@@ -426,14 +429,14 @@ impl Cast128 {
     /// by the key size; not constant-time.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        cast_encrypt(*block, &self.subkeys, false)
+        cast_encrypt::<false>(*block, &self.subkeys)
     }
 
     /// Decrypt one 8-byte block by applying the rounds with the subkeys in
     /// reverse order; not constant-time.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        cast_decrypt(*block, &self.subkeys, false)
+        cast_decrypt::<false>(*block, &self.subkeys)
     }
 }
 
@@ -462,7 +465,7 @@ impl Cast128Ct {
         let mut cipher = Self {
             subkeys: Subkeys::empty(),
         };
-        expand_subkeys(key, true, &mut cipher.subkeys);
+        expand_subkeys::<true>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -474,7 +477,7 @@ impl Cast128Ct {
             subkeys: Subkeys::empty(),
         };
         if key_len_is_valid(key.len()) {
-            expand_subkeys(key, true, &mut cipher.subkeys);
+            expand_subkeys::<true>(key, &mut cipher.subkeys);
         }
         zeroize_slice(key);
         check_key_len(key.len());
@@ -493,7 +496,7 @@ impl Cast128Ct {
     /// indexing.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        cast_encrypt(*block, &self.subkeys, true)
+        cast_encrypt::<true>(*block, &self.subkeys)
     }
 
     /// Decrypt one 8-byte block by applying the rounds with the subkeys in
@@ -501,7 +504,7 @@ impl Cast128Ct {
     /// indexing.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        cast_decrypt(*block, &self.subkeys, true)
+        cast_decrypt::<true>(*block, &self.subkeys)
     }
 }
 

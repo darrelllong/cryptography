@@ -90,40 +90,75 @@ const RCON: [u32; 10] = [
 // ─────────────────────────────────────────────────────────────────────────────
 // GF(2⁸) arithmetic  (mod x⁸ + x⁴ + x³ + x + 1 = 0x11b)
 //
-// All `const fn`s so the compiler evaluates them at compile time when building
-// the T-tables.  None of these appear in any hot path.
+// `xtime` and the two column transforms exist in two forms generated from one
+// statement. The const form builds the T-tables at compile time. The barrier
+// form, over `ct::gf2_mul_x_ct`, is the run-time arithmetic of the `Ct` types
+// on secret state.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// x^4 + x^3 + x + 1: the FIPS 197 §4.2 polynomial m(x) = x^8 + x^4 + x^3 +
 /// x + 1 less its leading term, which `xtime` folds back.
 const REDUCTION: u8 = 0x1b;
 
-/// Multiply by x (FIPS 197 §4.2.1 `xtime`) modulo m(x).
-const fn xtime(a: u8) -> u8 {
-    crate::ct::gf2_mul_x(a, u8::BITS, REDUCTION)
+macro_rules! define_column_transforms {
+    (
+        $xtime:ident, $mix_column:ident, $inv_mix_column:ident,
+        $times_x:ident, ($($qualifier:tt)*)
+    ) => {
+        /// Multiply by x (FIPS 197 §4.2.1 `xtime`) modulo m(x).
+        #[inline]
+        $($qualifier)* fn $xtime(a: u8) -> u8 {
+            crate::ct::$times_x(a, u8::BITS, REDUCTION)
+        }
+
+        /// MixColumns on one column (FIPS 197 §5.1.3, equation 5.6). With
+        /// {03}·a = {02}·a ⊕ a and t = a₀ ⊕ a₁ ⊕ a₂ ⊕ a₃, row i of the
+        /// equation is aᵢ ⊕ t ⊕ {02}·(aᵢ ⊕ aᵢ₊₁), indices modulo 4.
+        #[inline]
+        $($qualifier)* fn $mix_column(a: [u8; WORD_BYTES]) -> [u8; WORD_BYTES] {
+            let t = a[0] ^ a[1] ^ a[2] ^ a[3];
+            [
+                a[0] ^ t ^ $xtime(a[0] ^ a[1]),
+                a[1] ^ t ^ $xtime(a[1] ^ a[2]),
+                a[2] ^ t ^ $xtime(a[2] ^ a[3]),
+                a[3] ^ t ^ $xtime(a[3] ^ a[0]),
+            ]
+        }
+
+        /// InvMixColumns on one column (FIPS 197 §5.3.3, equation 5.10).
+        /// Its coefficients are sums of powers of x: {09} = x³ + 1,
+        /// {0b} = x³ + x + 1, {0d} = x³ + x² + 1 and {0e} = x³ + x² + x. The
+        /// four products of each byte are assembled from its three
+        /// doublings, taken once.
+        #[inline]
+        $($qualifier)* fn $inv_mix_column(a: [u8; WORD_BYTES]) -> [u8; WORD_BYTES] {
+            let mut by_09 = [0u8; WORD_BYTES];
+            let mut by_0b = [0u8; WORD_BYTES];
+            let mut by_0d = [0u8; WORD_BYTES];
+            let mut by_0e = [0u8; WORD_BYTES];
+            let mut i = 0;
+            while i < WORD_BYTES {
+                let x1 = $xtime(a[i]);
+                let x2 = $xtime(x1);
+                let x3 = $xtime(x2);
+                by_09[i] = x3 ^ a[i];
+                by_0b[i] = x3 ^ x1 ^ a[i];
+                by_0d[i] = x3 ^ x2 ^ a[i];
+                by_0e[i] = x3 ^ x2 ^ x1;
+                i += 1;
+            }
+            [
+                by_0e[0] ^ by_0b[1] ^ by_0d[2] ^ by_09[3],
+                by_09[0] ^ by_0e[1] ^ by_0b[2] ^ by_0d[3],
+                by_0d[0] ^ by_09[1] ^ by_0e[2] ^ by_0b[3],
+                by_0b[0] ^ by_0d[1] ^ by_09[2] ^ by_0e[3],
+            ]
+        }
+    };
 }
 
-const fn mul3(a: u8) -> u8 {
-    xtime(a) ^ a
-}
-const fn mul4(a: u8) -> u8 {
-    xtime(xtime(a))
-}
-const fn mul8(a: u8) -> u8 {
-    xtime(xtime(xtime(a)))
-}
-const fn mul9(a: u8) -> u8 {
-    mul8(a) ^ a
-}
-const fn mul11(a: u8) -> u8 {
-    mul8(a) ^ xtime(a) ^ a
-}
-const fn mul13(a: u8) -> u8 {
-    mul8(a) ^ mul4(a) ^ a
-}
-const fn mul14(a: u8) -> u8 {
-    mul8(a) ^ mul4(a) ^ xtime(a)
-}
+define_column_transforms!(xtime, mix_column, inv_mix_column, gf2_mul_x, (const));
+define_column_transforms!(xtime_ct, mix_column_ct, inv_mix_column_ct, gf2_mul_x_ct, ());
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Encryption T-tables  (computed at compile time from SBOX)
@@ -132,10 +167,10 @@ const fn mul14(a: u8) -> u8 {
 // lookup.  TE1–TE3 are right-rotations of TE0, so together they cover all
 // four output-byte positions.
 //
-// Derivation for TE0 (FIPS 197, § 5.1.3 MixColumns matrix row 0):
+// Derivation for TE0 (FIPS 197, § 5.1.3): MixColumns of the column
+// (S[a], 0, 0, 0), the first column of the MixColumns matrix times S[a]:
 //
 //   TE0[a] = [ 2·S[a],   S[a],   S[a], 3·S[a] ]   (big-endian bytes)
-//           = (xtime(s) << 24) | (s << 16) | (s << 8) | mul3(s)
 //   TE1[a] = TE0[a].rotate_right(8)    ← row 1 contribution
 //   TE2[a] = TE0[a].rotate_right(16)   ← row 2
 //   TE3[a] = TE0[a].rotate_right(24)   ← row 3
@@ -150,9 +185,7 @@ const TE0: [u32; 256] = {
     let mut t = [0u32; 256];
     let mut i = 0usize;
     while i < 256 {
-        let s = SBOX[i];
-        t[i] =
-            ((xtime(s) as u32) << 24) | ((s as u32) << 16) | ((s as u32) << 8) | (mul3(s) as u32);
+        t[i] = u32::from_be_bytes(mix_column([SBOX[i], 0, 0, 0]));
         i += 1;
     }
     t
@@ -189,7 +222,8 @@ const TE3: [u32; 256] = {
 // ─────────────────────────────────────────────────────────────────────────────
 // Decryption T-tables  (computed at compile time from INV_SBOX)
 //
-// Derivation for TD0 (InvMixColumns matrix, FIPS 197, § 5.3.3):
+// Derivation for TD0 (FIPS 197, § 5.3.3): InvMixColumns of the column
+// (Si[a], 0, 0, 0), the first column of the InvMixColumns matrix times Si[a]:
 //
 //   TD0[a] = [ 14·Si[a],  9·Si[a], 13·Si[a], 11·Si[a] ]  (big-endian bytes)
 //   TD1..TD3 are right-rotations of TD0.
@@ -207,11 +241,7 @@ const TD0: [u32; 256] = {
     let mut t = [0u32; 256];
     let mut i = 0usize;
     while i < 256 {
-        let s = INV_SBOX[i];
-        t[i] = ((mul14(s) as u32) << 24)
-            | ((mul9(s) as u32) << 16)
-            | ((mul13(s) as u32) << 8)
-            | (mul11(s) as u32);
+        t[i] = u32::from_be_bytes(inv_mix_column([INV_SBOX[i], 0, 0, 0]));
         i += 1;
     }
     t
@@ -998,33 +1028,17 @@ fn inv_shift_rows_ct(state: &mut [u8; BLOCK_BYTES]) {
 
 #[inline]
 fn mix_columns_ct(state: &mut [u8; BLOCK_BYTES]) {
-    for c in 0..NB {
-        let i = WORD_BYTES * c;
-        let a0 = state[i];
-        let a1 = state[i + 1];
-        let a2 = state[i + 2];
-        let a3 = state[i + 3];
-        let t = a0 ^ a1 ^ a2 ^ a3;
-
-        state[i] = a0 ^ t ^ xtime(a0 ^ a1);
-        state[i + 1] = a1 ^ t ^ xtime(a1 ^ a2);
-        state[i + 2] = a2 ^ t ^ xtime(a2 ^ a3);
-        state[i + 3] = a3 ^ t ^ xtime(a3 ^ a0);
+    for column in state.chunks_exact_mut(WORD_BYTES) {
+        let mixed = mix_column_ct([column[0], column[1], column[2], column[3]]);
+        column.copy_from_slice(&mixed);
     }
 }
 
 #[inline]
 fn inv_mix_columns_ct(state: &mut [u8; BLOCK_BYTES]) {
-    for c in 0..NB {
-        let i = WORD_BYTES * c;
-        let a0 = state[i];
-        let a1 = state[i + 1];
-        let a2 = state[i + 2];
-        let a3 = state[i + 3];
-        state[i] = mul14(a0) ^ mul11(a1) ^ mul13(a2) ^ mul9(a3);
-        state[i + 1] = mul9(a0) ^ mul14(a1) ^ mul11(a2) ^ mul13(a3);
-        state[i + 2] = mul13(a0) ^ mul9(a1) ^ mul14(a2) ^ mul11(a3);
-        state[i + 3] = mul11(a0) ^ mul13(a1) ^ mul9(a2) ^ mul14(a3);
+    for column in state.chunks_exact_mut(WORD_BYTES) {
+        let mixed = inv_mix_column_ct([column[0], column[1], column[2], column[3]]);
+        column.copy_from_slice(&mixed);
     }
 }
 
@@ -1967,16 +1981,17 @@ mod tests {
     // ── Compile-time table spot-checks (verify GF arithmetic) ────────────────
     #[test]
     fn te0_spot_check() {
-        // SBOX[0]=0x63; xtime(0x63)=0xc6; mul3(0x63)=0xc6^0x63=0xa5
+        // SBOX[0] = 0x63; {02}·0x63 = 0xc6; {03}·0x63 = 0xc6 ^ 0x63 = 0xa5
         // TE0[0] = 0xc6_63_63_a5
         assert_eq!(TE0[0], 0xc663_63a5);
-        // SBOX[1]=0x7c; xtime(0x7c)=0xf8; mul3(0x7c)=0xf8^0x7c=0x84
+        // SBOX[1] = 0x7c; {02}·0x7c = 0xf8; {03}·0x7c = 0xf8 ^ 0x7c = 0x84
         assert_eq!(TE0[1], 0xf87c_7c84);
     }
 
     #[test]
     fn td0_spot_check() {
-        // INV_SBOX[0]=0x52; mul14=0x51, mul9=0xf4, mul13=0xa7, mul11=0x50
+        // INV_SBOX[0] = 0x52; {0e}·0x52 = 0x51, {09}·0x52 = 0xf4,
+        // {0d}·0x52 = 0xa7, {0b}·0x52 = 0x50
         assert_eq!(TD0[0], 0x51f4_a750);
     }
 

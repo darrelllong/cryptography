@@ -68,14 +68,20 @@ is implicit. For example, multiplying 0x80 by x in the AES field produces
 | SNOW 3G S1 / S2 mixing | 8 | `0x1b` / `0x69` | Linear layers after byte substitution |
 | Twofish MDS / RS | 8 | `0x69` / `0x4d` | Linear layer / key compressor |
 
-`gf2_mul` and `gf2_mul_x` are const-evaluable. AES, Grasshopper, Twofish and
-SNOW 3G use them in runtime arithmetic as well as public-table construction.
-HQC and UOV use `gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct`, whose mask
-barriers prevent the branch transformation observed in UOV back-substitution.
-The cipher callers' emitted-code coverage is listed in the
-[cipher guide](src/ciphers/README.md#naming-conventions). Their arithmetic and
-the barrier variants share the same field operation; the barrier affects
-compiler optimization.
+`gf2_mul` and `gf2_mul_x` are const-evaluable. They build the public tables,
+serve the table-driven cipher types at run time and multiply public values.
+`gf2_mul_ct`, `gf2_mul_x_ct` and `gf2_inverse_ct` pass each mask through an
+optimization barrier. HQC, UOV and the `Ct` types of AES, Grasshopper, Twofish
+and SNOW 3G use them for every run-time product of a secret, key schedules
+included. Without the barrier the compiler may turn a mask into a branch on
+the multiplier's bits: it did so in UOV back-substitution on
+`aarch64-unknown-linux-gnu` and in Twofish's MDS product on
+`x86_64-unknown-linux-gnu`. One macro in `ct.rs` generates both forms, and in
+AES one macro generates `xtime`, MixColumns and InvMixColumns over each, so
+the arithmetic is stated once. The barrier stores the mask and loads it back,
+so a barrier product costs more than a const one. The emitted-code coverage of
+the cipher callers is listed in the
+[cipher guide](src/ciphers/README.md#naming-conventions).
 
 UOV's packed multiplication accumulates several coefficients in word lanes;
 that layout remains specialized because it processes whole vector words. Its

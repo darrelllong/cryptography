@@ -46,10 +46,13 @@ modes, authenticated encryption and MACs live in `../modes/` and `../hash/`.
   index, so its `Ct` names are aliases of the plain types.
 
 DES and TDEA constructors branch when rejecting weak or repeated keys.
-The assembly checker reads encryption of `Aes128Ct`, `Camellia128Ct`,
-`Cast128Ct`, `DesCt`, `GrasshopperCt`, `MagmaCt`, `Present80Ct`, `SeedCt`,
-`Sm4Ct`, `Twofish128Ct` and `Serpent128`. Its current cipher coverage excludes
-the other key sizes, decrypt paths, `TripleDesCt`, `Snow3gCt` and `Zuc128Ct`.
+The [assembly checker](../../scripts/ct_codegen.sh) reads three operations of
+every `Ct` block-cipher type at every key size, and of Serpent's three types:
+the key schedule, `encrypt_block` and `decrypt_block`. `TripleDesCt` has a
+key-schedule claim for each keying option. For `Snow3gCt` and `Zuc128Ct` it
+reads initialisation and `fill`. In each it lists the conditional branches and
+the loads that index constant data by a register. `new_wiping`, the `BlockCipher`
+and `StreamCipher` trait methods and `next_word` have no claim of their own.
 
 The aliases `Camellia`, `Serpent` and `Twofish` select their 128-bit-key types;
 `Present` selects `Present80`, `Cast5` selects `Cast128`, and `Sms4` selects
@@ -124,11 +127,15 @@ are cipher primitives, not complete telecom bearer/direction framing APIs.
 
 Keep key scheduling separate from rounds when reading known-answer vectors;
 a correct encryption/decryption round trip can hide a shared byte-order error.
-The `Ct` variants must match the plain variants for every key size. AES,
-Grasshopper, Twofish and SNOW 3G use the const-evaluable field helpers in
-[ct.rs](../ct.rs) for runtime arithmetic as well as table construction; HQC and
-UOV use the variants with opaque mask barriers. Review the selected emitted-code
-paths listed above when changing these helpers. The
+The `Ct` variants must match the plain variants for every key size. The `Ct`
+types of AES, Grasshopper, Twofish and SNOW 3G take every run-time field
+product of a secret byte, key schedule included, through `gf2_mul_ct` and
+`gf2_mul_x_ct` in [ct.rs](../ct.rs), whose masks pass an optimization barrier,
+as HQC and UOV do. The const forms `gf2_mul` and `gf2_mul_x` build tables and
+serve the table-driven types. CAST-128, Camellia, Twofish, SNOW 3G and ZUC
+compile the table-driven and `Ct` paths as separate instances of one generic
+function, so a `Ct` type's machine code holds no table-driven arm. Run the
+assembly checker on every target after changing these helpers or a `Ct` path. The
 [architecture guide](../../ANALYSIS.md) explains why
 GF(256) consumers retain their reduction polynomials and why packed arithmetic
 remains specialized.

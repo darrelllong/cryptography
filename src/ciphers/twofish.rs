@@ -163,8 +163,8 @@ fn q_perm_ct(x: u8, which: usize) -> u8 {
 }
 
 #[inline]
-fn q_perm(x: u8, which: usize, use_ct: bool) -> u8 {
-    if use_ct {
+fn q_perm<const CT: bool>(x: u8, which: usize) -> u8 {
+    if CT {
         q_perm_ct(x, which)
     } else if which == 0 {
         Q0[x as usize]
@@ -173,12 +173,19 @@ fn q_perm(x: u8, which: usize, use_ct: bool) -> u8 {
     }
 }
 
+/// A product in the MDS or RS field. With `CT` it is the barrier form, which
+/// the `Ct` types use for every product of a secret byte; the table-driven
+/// types take the const form.
 #[inline]
-fn gf_mul(a: u8, b: u8, reduction: u8) -> u8 {
-    crate::ct::gf2_mul(a, b, FIELD_BITS, reduction)
+fn gf_mul<const CT: bool>(a: u8, b: u8, reduction: u8) -> u8 {
+    if CT {
+        crate::ct::gf2_mul_ct(a, b, FIELD_BITS, reduction)
+    } else {
+        crate::ct::gf2_mul(a, b, FIELD_BITS, reduction)
+    }
 }
 
-fn rs_encode(bytes: [u8; 8]) -> u32 {
+fn rs_encode<const CT: bool>(bytes: [u8; 8]) -> u32 {
     // The RS matrix compresses each 64-bit key chunk into one S-box key word.
     let mut out = [0u8; 4];
     let mut row = 0usize;
@@ -186,7 +193,7 @@ fn rs_encode(bytes: [u8; 8]) -> u32 {
         let mut acc = 0u8;
         let mut col = 0usize;
         while col < 8 {
-            acc ^= gf_mul(RS[row][col], bytes[col], RS_GF_POLY);
+            acc ^= gf_mul::<CT>(RS[row][col], bytes[col], RS_GF_POLY);
             col += 1;
         }
         out[row] = acc;
@@ -200,7 +207,7 @@ fn b(word: u32, idx: usize) -> u8 {
     ((word >> (idx * 8)) & 0xff) as u8
 }
 
-fn mds_multiply(y: [u8; 4]) -> u32 {
+fn mds_multiply<const CT: bool>(y: [u8; 4]) -> u32 {
     // Twofish's keyed `h()` function always ends with the fixed 4x4 MDS mix.
     let mut out = [0u8; 4];
     let mut row = 0usize;
@@ -208,7 +215,7 @@ fn mds_multiply(y: [u8; 4]) -> u32 {
         let mut acc = 0u8;
         let mut col = 0usize;
         while col < 4 {
-            acc ^= gf_mul(MDS[row][col], y[col], MDS_GF_POLY);
+            acc ^= gf_mul::<CT>(MDS[row][col], y[col], MDS_GF_POLY);
             col += 1;
         }
         out[row] = acc;
@@ -221,12 +228,13 @@ fn mds_multiply(y: [u8; 4]) -> u32 {
 // contributes to `mds_multiply`'s output.  Because both the MDS layer and
 // `u32::from_le_bytes` are linear over XOR, `mds_multiply(y)` equals the XOR of
 // `mds_column(j, y[j])` across the four columns — the identity that lets the
-// keyed S-box and the MDS diffusion collapse into one table lookup.
+// keyed S-box and the MDS diffusion collapse into one table lookup. Only the
+// table-driven types build these columns, so the products take the const form.
 fn mds_column(col: usize, val: u8) -> u32 {
     let mut out = [0u8; 4];
     let mut row = 0usize;
     while row < 4 {
-        out[row] = gf_mul(MDS[row][col], val, MDS_GF_POLY);
+        out[row] = gf_mul::<false>(MDS[row][col], val, MDS_GF_POLY);
         row += 1;
     }
     u32::from_le_bytes(out)
@@ -237,42 +245,38 @@ fn mds_column(col: usize, val: u8) -> u32 {
 // `h()` applies it to all four bytes, and the fast-path table builder maps it
 // over all 256 inputs per column. Keeping it per byte is what makes that
 // precomputation possible — each pre-MDS output byte depends only on its input
-// byte. `s` is the key material (`l` in `h`); `use_ct` selects the constant-time
+// byte. `s` is the key material (`l` in `h`); `CT` selects the constant-time
 // q-permutation.
-fn keyed_h_byte(v: u8, j: usize, s: &[u32; 4], words: usize, use_ct: bool) -> u8 {
+fn keyed_h_byte<const CT: bool>(v: u8, j: usize, s: &[u32; 4], words: usize) -> u8 {
     // Which q-permutation each column uses in the extra 192-/256-bit layers.
     const W4: [usize; 4] = [1, 0, 0, 1];
     const W3: [usize; 4] = [1, 1, 0, 0];
 
     let mut y = v;
     if words == 4 {
-        y = q_perm(y, W4[j], use_ct) ^ b(s[3], j);
+        y = q_perm::<CT>(y, W4[j]) ^ b(s[3], j);
     }
     if words >= 3 {
-        y = q_perm(y, W3[j], use_ct) ^ b(s[2], j);
+        y = q_perm::<CT>(y, W3[j]) ^ b(s[2], j);
     }
 
     // The shared 128-bit keyed core from the submission paper.
     match j {
-        0 => q_perm(
-            q_perm(q_perm(y, 0, use_ct) ^ b(s[1], 0), 0, use_ct) ^ b(s[0], 0),
+        0 => q_perm::<CT>(
+            q_perm::<CT>(q_perm::<CT>(y, 0) ^ b(s[1], 0), 0) ^ b(s[0], 0),
             1,
-            use_ct,
         ),
-        1 => q_perm(
-            q_perm(q_perm(y, 1, use_ct) ^ b(s[1], 1), 0, use_ct) ^ b(s[0], 1),
+        1 => q_perm::<CT>(
+            q_perm::<CT>(q_perm::<CT>(y, 1) ^ b(s[1], 1), 0) ^ b(s[0], 1),
             0,
-            use_ct,
         ),
-        2 => q_perm(
-            q_perm(q_perm(y, 0, use_ct) ^ b(s[1], 2), 1, use_ct) ^ b(s[0], 2),
+        2 => q_perm::<CT>(
+            q_perm::<CT>(q_perm::<CT>(y, 0) ^ b(s[1], 2), 1) ^ b(s[0], 2),
             1,
-            use_ct,
         ),
-        3 => q_perm(
-            q_perm(q_perm(y, 1, use_ct) ^ b(s[1], 3), 1, use_ct) ^ b(s[0], 3),
+        3 => q_perm::<CT>(
+            q_perm::<CT>(q_perm::<CT>(y, 1) ^ b(s[1], 3), 1) ^ b(s[0], 3),
             0,
-            use_ct,
         ),
         _ => unreachable!(),
     }
@@ -303,7 +307,7 @@ impl KeyedTables {
         while j < 4 {
             let mut v = 0usize;
             while v < 256 {
-                let hb = keyed_h_byte(v as u8, j, &key.s, key.words, false);
+                let hb = keyed_h_byte::<false>(v as u8, j, &key.s, key.words);
                 tables[j][v] = mds_column(j, hb);
                 v += 1;
             }
@@ -332,17 +336,17 @@ impl Drop for KeyedTables {
 
 // The keyed function `h`: apply the per-byte cascade to each of the four input
 // bytes, then mix the results through the MDS matrix. The Ct path computes this
-// directly (with `use_ct`); the fast path precomputes it as tables via
+// directly (with `CT`); the fast path precomputes it as tables via
 // `KeyedTables::fill`, which maps the same `keyed_h_byte` over every input.
-fn h(x: u32, l: &[u32; 4], words: usize, use_ct: bool) -> u32 {
+fn h<const CT: bool>(x: u32, l: &[u32; 4], words: usize) -> u32 {
     let xb = x.to_le_bytes();
     let y = [
-        keyed_h_byte(xb[0], 0, l, words, use_ct),
-        keyed_h_byte(xb[1], 1, l, words, use_ct),
-        keyed_h_byte(xb[2], 2, l, words, use_ct),
-        keyed_h_byte(xb[3], 3, l, words, use_ct),
+        keyed_h_byte::<CT>(xb[0], 0, l, words),
+        keyed_h_byte::<CT>(xb[1], 1, l, words),
+        keyed_h_byte::<CT>(xb[2], 2, l, words),
+        keyed_h_byte::<CT>(xb[3], 3, l, words),
     ];
-    mds_multiply(y)
+    mds_multiply::<CT>(y)
 }
 
 /// One Twofish key schedule: the 40 whitening and round subkeys, the S-box
@@ -369,10 +373,11 @@ impl TwofishKey {
     }
 
     /// Expand a 16-, 24-, or 32-byte key into this schedule, evaluating `h()`
-    /// through the constant-time q-permutations when `use_ct` is set. Subkeys
+    /// through the constant-time q-permutations and taking the RS and MDS
+    /// products in their barrier form when `CT` is set. Subkeys
     /// and `S` are written straight into `self`; the key's even and odd words
     /// `Me`/`Mo` are wiped before returning.
-    fn expand<const N: usize>(&mut self, key: &[u8; N], use_ct: bool) {
+    fn expand<const N: usize, const CT: bool>(&mut self, key: &[u8; N]) {
         let words = N / KEY_WORD_BYTES;
         debug_assert_eq!(words, self.words);
         let mut me = [0u32; MAX_KEY_WORDS];
@@ -397,7 +402,7 @@ impl TwofishKey {
                 [word_idx * KEY_WORD_BYTES..(word_idx + 1) * KEY_WORD_BYTES]
                 .try_into()
                 .expect("eight key bytes");
-            self.s[words - 1 - word_idx] = rs_encode(*chunk);
+            self.s[words - 1 - word_idx] = rs_encode::<CT>(*chunk);
             word_idx += 1;
         }
 
@@ -407,8 +412,8 @@ impl TwofishKey {
             // remaining 32 words supply the 16 rounds.
             let even_input = u32::try_from(2 * subkey_idx).expect("subkey index fits in u32");
             let odd_input = even_input + 1;
-            let even_g = h(even_input.wrapping_mul(RHO), &me, words, use_ct);
-            let odd_g = h(odd_input.wrapping_mul(RHO), &mo, words, use_ct).rotate_left(8);
+            let even_g = h::<CT>(even_input.wrapping_mul(RHO), &me, words);
+            let odd_g = h::<CT>(odd_input.wrapping_mul(RHO), &mo, words).rotate_left(8);
             self.subkeys[2 * subkey_idx] = even_g.wrapping_add(odd_g);
             self.subkeys[2 * subkey_idx + 1] = even_g
                 .wrapping_add(odd_g.wrapping_add(odd_g))
@@ -553,7 +558,7 @@ macro_rules! define_twofish_type {
                     key: TwofishKey::empty($key_len / KEY_WORD_BYTES),
                     tables: KeyedTables::empty(),
                 };
-                cipher.key.expand(key, false);
+                cipher.key.expand::<$key_len, false>(key);
                 cipher.tables.fill(&cipher.key);
                 cipher
             }
@@ -598,7 +603,7 @@ macro_rules! define_twofish_type {
                 let mut cipher = Self {
                     key: TwofishKey::empty($key_len / KEY_WORD_BYTES),
                 };
-                cipher.key.expand(key, true);
+                cipher.key.expand::<$key_len, true>(key);
                 cipher
             }
 
@@ -613,14 +618,14 @@ macro_rules! define_twofish_type {
             #[must_use]
             pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
                 let key = &self.key;
-                key.encrypt_block(|x| h(x, &key.s, key.words, true), block)
+                key.encrypt_block(|x| h::<true>(x, &key.s, key.words), block)
             }
 
             /// Decrypt one 128-bit block with the software constant-time path.
             #[must_use]
             pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
                 let key = &self.key;
-                key.decrypt_block(|x| h(x, &key.s, key.words, true), block)
+                key.decrypt_block(|x| h::<true>(x, &key.s, key.words), block)
             }
         }
 

@@ -121,14 +121,17 @@ const S1_MIX_POLY: u8 = 0x1B;
 const S2_MIX_POLY: u8 = 0x69;
 
 /// The byte mixing of §3.3.1 and §3.3.2, applied to the substituted bytes.
+///
+/// With `CT`, `MULx` takes the barrier form of [`crate::ct::gf2_mul_x_ct`].
 #[inline]
-fn mix_substituted(a: [u8; 4], c: u8) -> u32 {
-    let x = [
-        mul_x(a[0], c),
-        mul_x(a[1], c),
-        mul_x(a[2], c),
-        mul_x(a[3], c),
-    ];
+fn mix_substituted<const CT: bool>(a: [u8; 4], c: u8) -> u32 {
+    let x = a.map(|byte| {
+        if CT {
+            crate::ct::gf2_mul_x_ct(byte, u8::BITS, c)
+        } else {
+            mul_x(byte, c)
+        }
+    });
     u32::from_be_bytes([
         x[0] ^ a[1] ^ a[2] ^ x[3] ^ a[3],
         x[0] ^ a[0] ^ x[1] ^ a[2] ^ a[3],
@@ -149,7 +152,7 @@ fn fsm_s1<const CT: bool>(w: u32) -> u32 {
             SR[usize::from(byte)]
         }
     });
-    mix_substituted(a, S1_MIX_POLY)
+    mix_substituted::<CT>(a, S1_MIX_POLY)
 }
 
 /// §3.3.2 S-box S2: SQ on each byte, mixed under `MULx(·, 0x69)`.
@@ -164,7 +167,7 @@ fn fsm_s2<const CT: bool>(w: u32) -> u32 {
             SQ[usize::from(byte)]
         }
     });
-    mix_substituted(a, S2_MIX_POLY)
+    mix_substituted::<CT>(a, S2_MIX_POLY)
 }
 
 // ── Clocking and operation (Document 2 §3.4, §4) ─────────────────────────────
@@ -306,14 +309,13 @@ const fn alpha_factors(pows: [u8; 4]) -> [u8; 4] {
     ]
 }
 
+/// MULα or DIVα of the secret byte `input` (§3.4.2, §3.4.3): its four
+/// products by the constant `factors`, each in the barrier form.
 #[inline]
 fn alpha_word_ct(input: u8, factors: [u8; 4]) -> u32 {
-    u32::from_be_bytes([
-        crate::ct::gf2_mul(input, factors[0], u8::BITS, ALPHA_POLY),
-        crate::ct::gf2_mul(input, factors[1], u8::BITS, ALPHA_POLY),
-        crate::ct::gf2_mul(input, factors[2], u8::BITS, ALPHA_POLY),
-        crate::ct::gf2_mul(input, factors[3], u8::BITS, ALPHA_POLY),
-    ])
+    u32::from_be_bytes(
+        factors.map(|factor| crate::ct::gf2_mul_ct(input, factor, u8::BITS, ALPHA_POLY)),
+    )
 }
 
 #[inline]

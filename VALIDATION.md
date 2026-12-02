@@ -124,11 +124,17 @@ bash scripts/ct_codegen.sh x86_64-unknown-linux-gnu
 bash scripts/ct_codegen.sh aarch64-unknown-linux-gnu
 ```
 
-The script builds fresh assembly, resolves aliases, follows selected callees and
-compares branch counts with reviewed budgets. A budget failure requires reading
-the changed code before changing a budget. Passing does not prove constant time:
-branch conditions and memory indices still need review, including backward
-branches and failure guards. [The timing table](README.md#timing-and-secret-handling)
+The script builds fresh assembly, resolves aliases, and follows each claim's
+callees, the functions whose address its code takes among them. For each claim
+it lists the conditional branches and the loads that read constant data at a
+register index, and compares two counts with the reviewed budgets in
+`scripts/ct_budgets/<triple>.txt`: the unclassified branches and the indexed
+loads. It refuses a claim that calls or jumps through a pointer its code did
+not form. A budget failure requires reading the changed code before changing a
+budget. Passing does not prove constant time: every branch condition and every
+index still needs review, including backward branches and failure guards, and
+the load listing does not follow a table passed to a function or kept on the
+stack or the heap. [The timing table](README.md#timing-and-secret-handling)
 states the scope and sampling exceptions. In particular, HQC's complete
 decapsulation remains variable-time in the key.
 

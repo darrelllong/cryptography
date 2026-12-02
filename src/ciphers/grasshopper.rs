@@ -37,7 +37,7 @@ const GF_REDUCTION: u8 = 0xC3;
 
 /// The product for the tables built at compile time: it stops once `b` has
 /// no bits left, which keeps their construction within the const-evaluation
-/// budget. Products taken at run time use [`gf_mul`].
+/// budget. `GrasshopperCt` takes its products at run time through [`gf_mul`].
 const fn gf_mul_const(mut a: u8, mut b: u8) -> u8 {
     let mut r = 0u8;
     while b != 0 {
@@ -50,9 +50,11 @@ const fn gf_mul_const(mut a: u8, mut b: u8) -> u8 {
     r
 }
 
+/// The run-time product of `GrasshopperCt`, on secret state bytes: the
+/// barrier form, which visits every bit of `b` under an opaque mask.
 #[inline]
 fn gf_mul(a: u8, b: u8) -> u8 {
-    crate::ct::gf2_mul(a, b, u8::BITS, GF_REDUCTION)
+    crate::ct::gf2_mul_ct(a, b, u8::BITS, GF_REDUCTION)
 }
 
 // ── S-box and inverse (RFC 7801 §4.1) ────────────────────────────────────────

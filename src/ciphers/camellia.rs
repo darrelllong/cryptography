@@ -305,13 +305,13 @@ fn rot_pair(x: u128, bits: u32) -> [u64; 2] {
     [left, right]
 }
 
-fn derive_ka(kl: u128, kr: u128, use_ct: bool) -> u128 {
+fn derive_ka<const CT: bool>(kl: u128, kr: u128) -> u128 {
     // RFC 3713 §2.2 key schedule "KA" derivation.
     let x = kl ^ kr;
     let (mut d1, mut d2) = halves(x);
     let (kl_l, kl_r) = halves(kl);
 
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     d2 ^= f(d1, SIGMA[0]);
     d1 ^= f(d2, SIGMA[1]);
@@ -323,12 +323,12 @@ fn derive_ka(kl: u128, kr: u128, use_ct: bool) -> u128 {
     (u128::from(d1) << 64) | u128::from(d2)
 }
 
-fn derive_kb(ka: u128, kr: u128, use_ct: bool) -> u128 {
+fn derive_kb<const CT: bool>(ka: u128, kr: u128) -> u128 {
     // RFC 3713 §2.2 key schedule "KB" derivation (192/256-bit keys only).
     let (kr_l, kr_r) = halves(kr);
     let (mut d1, mut d2) = halves(ka);
 
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     d1 ^= kr_l;
     d2 ^= kr_r;
@@ -342,9 +342,9 @@ fn derive_kb(ka: u128, kr: u128, use_ct: bool) -> u128 {
 /// (`out` is the cipher struct's own field, so no separately owned subkey
 /// set exists during setup). Every intermediate that holds key material is
 /// wiped before return.
-fn expand_128(key: &[u8; KEY128_BYTES], use_ct: bool, out: &mut Subkeys18) {
+fn expand_128<const CT: bool>(key: &[u8; KEY128_BYTES], out: &mut Subkeys18) {
     let mut kl = u128::from_be_bytes(*key);
-    let mut ka = derive_ka(kl, 0, use_ct);
+    let mut ka = derive_ka::<CT>(kl, 0);
 
     // RFC 3713 §2.2 rotation schedule for 128-bit keys (KL and KA branches).
     let mut left_key_rotations = [
@@ -404,9 +404,9 @@ fn expand_128(key: &[u8; KEY128_BYTES], use_ct: bool, out: &mut Subkeys18) {
 
 /// RFC 3713 § 2.2 key schedule for 192- and 256-bit keys from `KL` and `KR`,
 /// written into `out` in place as [`expand_128`] does.
-fn expand_192_256(mut kl: u128, mut kr: u128, use_ct: bool, out: &mut Subkeys24) {
-    let mut ka = derive_ka(kl, kr, use_ct);
-    let mut kb = derive_kb(ka, kr, use_ct);
+fn expand_192_256<const CT: bool>(mut kl: u128, mut kr: u128, out: &mut Subkeys24) {
+    let mut ka = derive_ka::<CT>(kl, kr);
+    let mut kb = derive_kb::<CT>(ka, kr);
 
     // RFC 3713 §2.2 rotation schedule for 192/256-bit keys.
     // KL, KR, KA, and KB each contribute specific rotated 64-bit halves.
@@ -486,16 +486,15 @@ fn expand_192_256(mut kl: u128, mut kr: u128, use_ct: bool, out: &mut Subkeys24)
 /// Camellia-192 key setup into `out`: `KL` is the first 128 bits, and per
 /// RFC 3713 §2.2 `KR` is the 64-bit key tail followed by its bitwise
 /// complement. The byte and word forms of the key are wiped before returning.
-fn expand_192(key: &[u8; KEY192_BYTES], use_ct: bool, out: &mut Subkeys24) {
+fn expand_192<const CT: bool>(key: &[u8; KEY192_BYTES], out: &mut Subkeys24) {
     let mut kl_bytes = [0u8; KEY_PART_BYTES];
     kl_bytes.copy_from_slice(&key[..16]);
     let mut tail_bytes = [0u8; 8];
     tail_bytes.copy_from_slice(&key[16..]);
     let mut tail = u64::from_be_bytes(tail_bytes);
-    expand_192_256(
+    expand_192_256::<CT>(
         u128::from_be_bytes(kl_bytes),
         (u128::from(tail) << 64) | u128::from(!tail),
-        use_ct,
         out,
     );
     crate::ct::zeroize_slice(kl_bytes.as_mut_slice());
@@ -505,29 +504,27 @@ fn expand_192(key: &[u8; KEY192_BYTES], use_ct: bool, out: &mut Subkeys24) {
 
 /// Camellia-256 key setup into `out`: the key halves are `KL` and `KR`
 /// directly. The byte halves are wiped before returning.
-fn expand_256(key: &[u8; KEY256_BYTES], use_ct: bool, out: &mut Subkeys24) {
+fn expand_256<const CT: bool>(key: &[u8; KEY256_BYTES], out: &mut Subkeys24) {
     let mut kl_bytes = [0u8; KEY_PART_BYTES];
     kl_bytes.copy_from_slice(&key[..16]);
     let mut kr_bytes = [0u8; KEY_PART_BYTES];
     kr_bytes.copy_from_slice(&key[16..]);
-    expand_192_256(
+    expand_192_256::<CT>(
         u128::from_be_bytes(kl_bytes),
         u128::from_be_bytes(kr_bytes),
-        use_ct,
         out,
     );
     crate::ct::zeroize_slice(kl_bytes.as_mut_slice());
     crate::ct::zeroize_slice(kr_bytes.as_mut_slice());
 }
 
-fn camellia_encrypt_18(
+fn camellia_encrypt_18<const CT: bool>(
     block: [u8; BLOCK_BYTES],
     sk: &Subkeys18,
-    use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
     let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block"));
     let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block"));
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     d1 ^= sk.kw[0];
     d2 ^= sk.kw[1];
@@ -561,16 +558,15 @@ fn camellia_encrypt_18(
     out
 }
 
-fn camellia_decrypt_18(
+fn camellia_decrypt_18<const CT: bool>(
     block: [u8; BLOCK_BYTES],
     sk: &Subkeys18,
-    use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
     let mut d2 =
         u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block")) ^ sk.kw[2];
     let mut d1 =
         u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block")) ^ sk.kw[3];
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     let mut idx = ROUNDS_18;
     while idx > 2 * ROUNDS_PER_STAGE {
@@ -601,14 +597,13 @@ fn camellia_decrypt_18(
     out
 }
 
-fn camellia_encrypt_24(
+fn camellia_encrypt_24<const CT: bool>(
     block: [u8; BLOCK_BYTES],
     sk: &Subkeys24,
-    use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
     let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block"));
     let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block"));
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     d1 ^= sk.kw[0];
     d2 ^= sk.kw[1];
@@ -650,16 +645,15 @@ fn camellia_encrypt_24(
     out
 }
 
-fn camellia_decrypt_24(
+fn camellia_decrypt_24<const CT: bool>(
     block: [u8; BLOCK_BYTES],
     sk: &Subkeys24,
-    use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
     let mut d2 =
         u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block")) ^ sk.kw[2];
     let mut d1 =
         u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block")) ^ sk.kw[3];
-    let f = if use_ct { camellia_f_ct } else { camellia_f };
+    let f = if CT { camellia_f_ct } else { camellia_f };
 
     let mut idx = ROUNDS_24;
     while idx > 3 * ROUNDS_PER_STAGE {
@@ -711,7 +705,7 @@ impl Camellia128 {
         let mut cipher = Self {
             subkeys: Subkeys18::zeroed(),
         };
-        expand_128(key, false, &mut cipher.subkeys);
+        expand_128::<false>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -726,14 +720,14 @@ impl Camellia128 {
     /// `FL`/`FLINV` layers) using the direct S-box tables; not constant-time.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_18(*block, &self.subkeys, false)
+        camellia_encrypt_18::<false>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block by applying the 18 rounds with the subkeys
     /// in reverse order; not constant-time.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_18(*block, &self.subkeys, false)
+        camellia_decrypt_18::<false>(*block, &self.subkeys)
     }
 }
 
@@ -750,7 +744,7 @@ impl Camellia128Ct {
         let mut cipher = Self {
             subkeys: Subkeys18::zeroed(),
         };
-        expand_128(key, true, &mut cipher.subkeys);
+        expand_128::<true>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -765,14 +759,14 @@ impl Camellia128Ct {
     /// S-box: no secret-indexed table reads, slower than `Camellia128`.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_18(*block, &self.subkeys, true)
+        camellia_encrypt_18::<true>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block through the 18 rounds (subkeys reversed)
     /// with the ANF-evaluated S-box; no secret-indexed table reads.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_18(*block, &self.subkeys, true)
+        camellia_decrypt_18::<true>(*block, &self.subkeys)
     }
 }
 
@@ -791,7 +785,7 @@ impl Camellia192 {
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
-        expand_192(key, false, &mut cipher.subkeys);
+        expand_192::<false>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -807,14 +801,14 @@ impl Camellia192 {
     /// constant-time.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_24(*block, &self.subkeys, false)
+        camellia_encrypt_24::<false>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block by applying the 24 rounds with the subkeys
     /// in reverse order; not constant-time.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_24(*block, &self.subkeys, false)
+        camellia_decrypt_24::<false>(*block, &self.subkeys)
     }
 }
 
@@ -833,7 +827,7 @@ impl Camellia192Ct {
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
-        expand_192(key, true, &mut cipher.subkeys);
+        expand_192::<true>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -848,14 +842,14 @@ impl Camellia192Ct {
     /// S-box: no secret-indexed table reads, slower than `Camellia192`.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_24(*block, &self.subkeys, true)
+        camellia_encrypt_24::<true>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block through the 24 rounds (subkeys reversed)
     /// with the ANF-evaluated S-box; no secret-indexed table reads.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_24(*block, &self.subkeys, true)
+        camellia_decrypt_24::<true>(*block, &self.subkeys)
     }
 }
 
@@ -873,7 +867,7 @@ impl Camellia256 {
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
-        expand_256(key, false, &mut cipher.subkeys);
+        expand_256::<false>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -889,14 +883,14 @@ impl Camellia256 {
     /// constant-time.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_24(*block, &self.subkeys, false)
+        camellia_encrypt_24::<false>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block by applying the 24 rounds with the subkeys
     /// in reverse order; not constant-time.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_24(*block, &self.subkeys, false)
+        camellia_decrypt_24::<false>(*block, &self.subkeys)
     }
 }
 
@@ -913,7 +907,7 @@ impl Camellia256Ct {
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
-        expand_256(key, true, &mut cipher.subkeys);
+        expand_256::<true>(key, &mut cipher.subkeys);
         cipher
     }
 
@@ -928,14 +922,14 @@ impl Camellia256Ct {
     /// S-box: no secret-indexed table reads, slower than `Camellia256`.
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_encrypt_24(*block, &self.subkeys, true)
+        camellia_encrypt_24::<true>(*block, &self.subkeys)
     }
 
     /// Decrypt one 16-byte block through the 24 rounds (subkeys reversed)
     /// with the ANF-evaluated S-box; no secret-indexed table reads.
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
-        camellia_decrypt_24(*block, &self.subkeys, true)
+        camellia_decrypt_24::<true>(*block, &self.subkeys)
     }
 }
 

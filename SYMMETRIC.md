@@ -86,8 +86,8 @@ block size and the mode.
 The shared byte-field helpers retain each algorithm's reduction polynomial.
 AES uses `0x1b`, Grasshopper `0xc3`; byte widths alone do not make their field
 multiplications interchangeable. See [ANALYSIS.md](ANALYSIS.md#small-binary-fields-share-the-operation-retain-its-parameters)
-for the shared helpers, the symmetric ciphers' const-evaluable arithmetic and
-HQC/UOV's runtime mask barriers.
+for the shared helpers, their const forms for tables and table-driven types,
+and the barrier forms that the `Ct` types, HQC and UOV use on secrets.
 
 ### Stream Ciphers
 

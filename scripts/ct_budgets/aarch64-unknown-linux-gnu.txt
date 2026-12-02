@@ -70,27 +70,87 @@
 # what the constructor returns.
 #
 # `scripts/ct_codegen.sh --accept` rewrites this file; the header stays.
-tag-comparison 5
-aes128-ct 0
-camellia128-ct 0
-cast128-ct 20
-des-ct 1
-grasshopper-ct 0
-magma-ct 0
-present80-ct 0
-seed-ct 1
-sm4-ct 0
-twofish128-ct 9
-serpent128 0
-x25519-ladder 1
-x448-ladder 3
-x25519-agree 1
-ed25519-sign 9
-ml-kem-decaps 28
-ntru-hps509-decaps 2
-chacha20-keystream 19
-poly1305-mac 2
-chacha20poly1305-open 4
-uov-sign-gf16 234
-uov-sign-gf256 236
-hqc-decaps 212
+tag-comparison 5 1
+aes128-ct-new 1 1
+aes128-ct-encrypt 0 0
+aes128-ct-decrypt 0 0
+aes192-ct-new 1 1
+aes192-ct-encrypt 0 0
+aes192-ct-decrypt 0 0
+aes256-ct-new 1 1
+aes256-ct-encrypt 0 0
+aes256-ct-decrypt 0 0
+camellia128-ct-new 0 0
+camellia128-ct-encrypt 0 0
+camellia128-ct-decrypt 0 0
+camellia192-ct-new 0 0
+camellia192-ct-encrypt 0 0
+camellia192-ct-decrypt 0 0
+camellia256-ct-new 0 0
+camellia256-ct-encrypt 0 0
+camellia256-ct-decrypt 0 0
+cast128-ct-new 0 0
+cast128-ct-encrypt 7 0
+cast128-ct-decrypt 3 0
+des-ct-new 1 1
+des-ct-encrypt 0 0
+des-ct-decrypt 0 0
+grasshopper-ct-new 0 1
+grasshopper-ct-encrypt 0 1
+grasshopper-ct-decrypt 0 1
+magma-ct-new 0 0
+magma-ct-encrypt 0 0
+magma-ct-decrypt 0 0
+present80-ct-new 0 0
+present80-ct-encrypt 0 0
+present80-ct-decrypt 0 0
+present128-ct-new 0 0
+present128-ct-encrypt 0 0
+present128-ct-decrypt 0 0
+seed-ct-new 1 1
+seed-ct-encrypt 0 0
+seed-ct-decrypt 0 0
+sm4-ct-new 0 1
+sm4-ct-encrypt 0 0
+sm4-ct-decrypt 0 0
+twofish128-ct-new 8 2
+twofish128-ct-encrypt 8 1
+twofish128-ct-decrypt 8 1
+twofish192-ct-new 8 2
+twofish192-ct-encrypt 8 1
+twofish192-ct-decrypt 8 1
+twofish256-ct-new 8 2
+twofish256-ct-encrypt 8 1
+twofish256-ct-decrypt 8 1
+serpent128-new 0 1
+serpent128-encrypt 0 1
+serpent128-decrypt 0 1
+serpent192-new 0 1
+serpent192-encrypt 0 1
+serpent192-decrypt 0 1
+serpent256-new 0 1
+serpent256-encrypt 0 1
+serpent256-decrypt 0 1
+tdea3-ct-new 5 1
+tdea2-ct-new 3 1
+tdea-ct-encrypt 0 0
+tdea-ct-decrypt 0 0
+snow3g-ct-new 0 0
+snow3g-ct-fill 17 0
+zuc128-ct-new 0 0
+zuc128-ct-fill 17 0
+x25519-ladder 1 0
+x448-ladder 3 0
+x25519-agree 1 0
+x448-agree 1 0
+ed25519-sign 9 1
+ed25519-from-seed 64 1
+ed25519-generate 84 1
+ml-kem-decaps 28 3
+ntru-hps509-decaps 2 0
+chacha20-keystream 19 0
+poly1305-mac 2 0
+chacha20poly1305-open 4 0
+uov-sign-gf16 234 38
+uov-sign-gf256 236 38
+hqc-decaps 212 3

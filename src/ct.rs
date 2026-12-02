@@ -13,8 +13,8 @@
 //!   visiting every byte whatever the carry does.
 //! - **Small binary fields** (`gf2_mul_x_ct`, `gf2_mul_ct`, `gf2_inverse_ct`):
 //!   multiplication and inversion in GF(2^k) for k ≤ 8 with barriers on
-//!   secret masks. Const variants share the arithmetic for table generation
-//!   and multiplication by public constants.
+//!   secret masks. Const variants share the arithmetic for table generation,
+//!   the table-driven cipher types and products of public values.
 //! - **Full-table scans** (`ct_lookup_u32`, `ct_lookup_u8_16`): index into a
 //!   table by scanning every entry and masking, so the memory-access pattern
 //!   never reveals the index.
@@ -317,10 +317,13 @@ macro_rules! define_binary_field_mul {
     };
 }
 
-// The const form serves table generation and symmetric-cipher arithmetic.
-// HQC and UOV use the runtime mask barrier: LLVM otherwise introduced branches
-// on b's bits in UOV back-substitution on aarch64-unknown-linux-gnu. The cipher
-// callers' emitted-code checks cover the paths named in scripts/ct_codegen.sh.
+// The const form serves compile-time table generation, the run-time
+// arithmetic of the table-driven cipher types and products of public values.
+// Every run-time product that involves a secret in HQC, in UOV and in a `Ct`
+// cipher type, its key schedule included, takes the barrier form: without the
+// barrier LLVM turned the mask into a branch on b's bits in UOV
+// back-substitution on aarch64-unknown-linux-gnu. scripts/ct_codegen.sh reads
+// the emitted code of the callers its claims table names.
 define_binary_field_mul!(gf2_mul_x, gf2_mul, (const), const);
 define_binary_field_mul!(gf2_mul_x_ct, gf2_mul_ct, (), runtime);
 
