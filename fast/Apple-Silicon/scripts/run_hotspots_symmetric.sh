@@ -15,7 +15,8 @@ build_bins symmetric
     echo "## Ct Gap Pairs (MB/s)"
     echo
     # The CI columns are the full width of the confidence interval, as
-    # pilot-bench prints it; the interval is the mean plus or minus half of it.
+    # pilot-bench prints it. A rate is averaged by its harmonic mean and its
+    # interval is not symmetric about that mean.
     echo "| Pair | Fast MB/s | Fast CI width (${CI_PCT}%) | Fast Runs | Ct MB/s | Ct CI width (${CI_PCT}%) | Ct Runs | Fast/Ct |"
     echo "|---|---:|---:|---:|---:|---:|---:|---:|"
 

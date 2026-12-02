@@ -37,8 +37,9 @@ All three measured cryptography `dc10608`, the 0.8.2 commit, with rump
 `87a6e46`. The commits after it change documents, rustdoc comments and the
 documentation checks.
 `<host>/host.txt` has the kernel, the scaling settings, the commits and the
-SHA-256 of each binary, and `<host>/frequency.txt` summarises the frequency
-log. `singerie` has a resident llama.cpp server, which used no processor time
+SHA-256 of each binary, and `<host>/frequency.txt` is what
+[`frequency_summary.py`](frequency_summary.py) prints for the frequency log
+of that run; the log itself stays on the host. `singerie` has a resident llama.cpp server, which used no processor time
 while sampled; the other two hosts were idle. The scaling settings were left
 as found.
 
@@ -76,6 +77,17 @@ python3 scripts/build_radar_csvs.py --sweep sweep-2026-12-01 \
 python3 scripts/generate_platform_radar.py --csv bench/sweep-2026-12-01/csv/<set>.csv \
   --out assets/sweep-2026-12-01-<set>-radar.svg --title "…" --units "…" \
   --legend "Cortex-A76 (Raspberry Pi 5);Cortex-X925 (NVIDIA GB10);Ryzen AI Max+ 395"
+python3 scripts/splice_pilot_tables.py SYMMETRIC.md \
+  bench/sweep-2026-12-01/merged/symmetric.md bench/sweep-2026-12-01/merged/hash.md
+python3 scripts/splice_pilot_tables.py ASYMMETRIC.md bench/sweep-2026-12-01/merged/pk.md
+python3 scripts/splice_pilot_tables.py POSTQUANTUM.md bench/sweep-2026-12-01/merged/pk.md \
+  --rename "HQC (code-based KEM)=HQC (specification v5.1)"
+python3 scripts/compare_pilot_sweeps.py \
+  --before bench/sweep-2026-12-01/singerie-before \
+  --before bench/sweep-2026-12-01/singerie-before-2 \
+  --after bench/sweep-2026-12-01/singerie \
+  --before-label 0.8.1 --after-label 0.8.2 \
+  --title "0.8.1 and 0.8.2 on the Ryzen AI Max+ 395" --out bench/sweep-2026-12-01/comparison.md
 ```
 
 ## 0.8.1 and 0.8.2 on the Ryzen

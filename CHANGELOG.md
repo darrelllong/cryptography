@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 0.x.y patch bumps are compatible).
 
-## [Unreleased]
+## Unreleased
 
 ## [0.8.2] — 2026-12-01
 
@@ -95,6 +95,26 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 - `scripts/splice_pilot_tables.py` replaces a document's benchmark tables
   with merged ones by section heading, and `scripts/compare_pilot_sweeps.py`
   writes a case-by-case comparison of two releases from their sweep tables.
+- `BENCHMARKING.md` is rewritten from the scripts and the workload binaries:
+  what each binary times, every case name with its iteration count, the
+  variables the suites read, how to read a table (a throughput is a harmonic
+  mean, and its interval is not symmetric about it), the procedure of a
+  published sweep, the commands that take the hosts' tables into the guides,
+  how far two runs and two builds differ, and the criterion, `fast/` and
+  reference-implementation measurements. Pilot is built with
+  `cmake --build`, which does not need `nproc`.
+- The guides are rewritten against the source. `SYMMETRIC.md`,
+  `ASYMMETRIC.md` and `POSTQUANTUM.md` give, for each family, what is
+  implemented, the contract of each call (sizes, bounds, what fails and
+  how), worked examples and what is and is not constant time. `MANUAL.md`,
+  `ANALYSIS.md`, `SPECIFICATIONS.md`, `BIBLIOGRAPHY.md` and the
+  `src/*/README.md` guides are revised with them, and `TODO.md` lists open
+  work only. Every `rust` block of the three family guides and of the
+  cipher, mode, hash, generator and public-key READMEs is compiled and run
+  by `cargo test --doc`, as those of the README and the manual were.
+  `scripts/check_docs.py`, which CI runs, checks every local link and anchor
+  of the 24 guides, the files the bibliography names and the functions the
+  guides cite by name.
 - Rewrote the README around current algorithms, setup, examples and validation;
   updated the manual and timing policy; replaced the duplicate method inventory
   with generated rustdoc guidance. The bibliography links every local source,
@@ -1215,9 +1235,8 @@ First publish under the post-NTRU-refactor architecture. Validated against all
 
 Initial publish to crates.io under the `cryptography-rs` name.
 
-[Unreleased]: https://github.com/darrelllong/cryptography/compare/v0.8.2...HEAD
-[0.8.2]: https://github.com/darrelllong/cryptography/compare/v0.8.1...v0.8.2
-[0.8.1]: https://github.com/darrelllong/cryptography/compare/v0.8.0...v0.8.1
+[0.8.2]: https://github.com/darrelllong/cryptography/compare/31f0617db3b2c91e3bb681f71b3aeb451a19e24c...main
+[0.8.1]: https://github.com/darrelllong/cryptography/compare/v0.8.0...31f0617db3b2c91e3bb681f71b3aeb451a19e24c
 [0.8.0]: https://github.com/darrelllong/cryptography/compare/v0.6.2...v0.8.0
 [0.6.2]: https://github.com/darrelllong/cryptography/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/darrelllong/cryptography/compare/v0.6.0...v0.6.1

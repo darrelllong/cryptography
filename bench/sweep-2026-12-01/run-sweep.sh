@@ -1,7 +1,7 @@
 #!/bin/bash
 # One Pilot sweep of the cryptography crate on this host, pinned to one core.
 #
-#   [BENCH_CPU=n] [SAMPLER_CPU=m] run-sweep3.sh <tag> <commit> <scripts-commit>
+#   [BENCH_CPU=n] [SAMPLER_CPU=m] run-sweep.sh <tag> <commit> <scripts-commit>
 #
 # Builds the three workload binaries from <commit> in
 # ~/crypto-build-check/cryptography (rump beside it), takes the driver
