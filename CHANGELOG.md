@@ -9,6 +9,57 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## [Unreleased]
 
+### Fixed
+- The key-blob, PEM and XML decoders of EdDSA, Edwards-DH and
+  Edwards-ElGamal accepted the neutral element written as the coordinates
+  `(0, 1)` as a public key. Under that EdDSA key `S·G = R + e·A` reduces to
+  `S·G = R`, so `(S·G, S)` verified for every message; Edwards-DH agreed on
+  the neutral element's encoding whatever the private scalar; and an
+  Edwards-ElGamal ciphertext's `C2` was the plaintext point.
+  `EdwardsPoint::new` now gives the neutral element for `(0, 1)` and
+  `is_neutral` answers by value, so every decoder refuses it. The compressed
+  wire form was not affected. `EdDsaPrivateKey::sign_message` also tries at
+  most `MAX_NONCE_DRAWS` nonces, where it looped without end on a curve
+  built with a base point of the wrong order.
+- `Paillier::from_primes_with_base` accepted a base that is not a unit modulo
+  `n`. A multiple of `n` made the constructor panic where it documents
+  `None`; a base sharing one prime with `n` could yield a key pair whose
+  public base reveals that prime. The constructor checks `gcd(g, n) = 1`.
+- AES-GCM-SIV decryption panicked on a ciphertext or additional data longer
+  than 2^36 bytes. RFC 8452 §5 has decryption fail, so it returns `false`,
+  as the other AEADs do.
+- Secrets that outlived their use: the clamped scalar bytes of a dropped
+  `Ed25519PrivateKey`; the registers of SNOW 3G and ZUC and Rabbit's counter
+  carry, which plain assignments cleared and a compiler may remove; the
+  minimal-length copy of the encoded message in RSA's I2OSP during OAEP
+  decoding; the last keystream block of CTR_DRBG's `generate`; the copy of
+  `C` in Hash_DRBG's `generate`; and the first X25519 agreement of HPKE's
+  `AuthEncap` and `AuthDecap` when the second fails.
+- The counter increments of CTR, GCM, SIV, EAX and CTR_DRBG stopped at the
+  first byte that did not carry, so their time depended on the counter's
+  trailing `0xff` bytes, and some of those counters are secret (CTR_DRBG's
+  `V`, GCM's pre-counter block for an IV that is not 96 bits). They share
+  `ct::increment_be`, which visits every byte.
+- The README's command for the RFC 7748 million-iteration test ran no test.
+
+### Changed
+- An audit of the whole tree for duplication, comments and constructs; no
+  output, wire format or public name changes. Block ciphers implement
+  `BlockCipher` through one macro and stream ciphers `StreamCipher` through
+  another; MD5, SHA-1, RIPEMD-160 and the two SHA-2 lines share one
+  streaming core; the sixteen named curves are built by two
+  functions from tables of their constants; DSA's and Diffie-Hellman's key
+  types have one definition, as their parameter types had; EC-ElGamal and
+  Edwards-ElGamal share one baby-step giant-step search; finite-field and
+  factoring keys hold a `MontgomeryContext` rather than an `Option` of one;
+  and fixed-count integer blobs decode through `io::decode_biguint_array`.
+- Tests draw their arbitrary inputs from one generator
+  (`test_utils::Xorshift64Star`) and observe drops through one probe
+  (`test_utils::drop_probe`), where several modules each had their own; test
+  bodies repeated per curve, per cipher or per parameter set are tables.
+- Comments describe the present design and cite the sections they rely on;
+  constants carry a name and a derivation.
+
 ## [0.8.1] — 2026-11-30
 
 ### Added
@@ -1100,7 +1151,8 @@ First publish under the post-NTRU-refactor architecture. Validated against all
 
 Initial publish to crates.io under the `cryptography-rs` name.
 
-[Unreleased]: https://github.com/darrelllong/cryptography/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/darrelllong/cryptography/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/darrelllong/cryptography/compare/v0.6.2...v0.8.0
 [0.6.2]: https://github.com/darrelllong/cryptography/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/darrelllong/cryptography/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/darrelllong/cryptography/compare/v0.5.0...v0.6.0
