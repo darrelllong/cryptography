@@ -14,7 +14,7 @@ use crate::ct::{ct_lookup_u32, zeroize_slice};
 
 include!("cast128_tables.rs");
 
-/// CAST-128 enciphers a 64-bit block (RFC 2144 §2.1); its key sizes are named
+/// CAST-128 enciphers a 64-bit block (RFC 2144 §2); its key sizes are named
 /// with the schedule below.
 const BLOCK_BYTES: usize = 8;
 
@@ -28,6 +28,10 @@ const ROUNDS: usize = 16;
 /// intermediate `K` words: masking subkeys first, then rotation subkeys.
 const SCHEDULE_CYCLES: usize = 2;
 const WORDS_PER_CYCLE: usize = 16;
+
+/// A rotation subkey is the least significant five bits of its `K` word
+/// (RFC 2144 §2.4.1).
+const ROTATION_MASK: u32 = 0x1f;
 
 #[inline]
 fn sbox(table: &[u32; 256], idx: u8, use_ct: bool) -> u32 {
@@ -241,8 +245,8 @@ fn round_f(data: u32, km: u32, kr: u8, round: usize, use_ct: bool) -> u32 {
 /// Not `Copy`, so it is never silently duplicated by value; it wipes itself on
 /// drop, which covers both `Cast128` and `Cast128Ct`.
 struct Subkeys {
-    km: [u32; 16],
-    kr: [u8; 16],
+    km: [u32; ROUNDS],
+    kr: [u8; ROUNDS],
     rounds: usize,
 }
 
@@ -250,8 +254,8 @@ impl Subkeys {
     /// An all-zero schedule, to be filled in place by [`expand_subkeys`].
     const fn empty() -> Self {
         Self {
-            km: [0u32; 16],
-            kr: [0u8; 16],
+            km: [0u32; ROUNDS],
+            kr: [0u8; ROUNDS],
             rounds: 0,
         }
     }
@@ -314,9 +318,9 @@ fn expand_subkeys(key: &[u8], use_ct: bool, subkeys: &mut Subkeys) {
     }
 
     let mut i = 0usize;
-    while i < 16 {
+    while i < ROUNDS {
         subkeys.km[i] = k[i];
-        subkeys.kr[i] = (k[16 + i] & 0x1f) as u8;
+        subkeys.kr[i] = (k[WORDS_PER_CYCLE + i] & ROTATION_MASK) as u8;
         i += 1;
     }
 
@@ -327,9 +331,9 @@ fn expand_subkeys(key: &[u8], use_ct: bool, subkeys: &mut Subkeys) {
     zeroize_slice(&mut k);
 }
 
-fn cast_encrypt(block: [u8; 8], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
-    let mut l = u32::from_be_bytes(block[0..4].try_into().unwrap());
-    let mut r = u32::from_be_bytes(block[4..8].try_into().unwrap());
+fn cast_encrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
+    let mut l = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
+    let mut r = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
 
     let mut i = 0usize;
     while i < subkeys.rounds {
@@ -342,15 +346,15 @@ fn cast_encrypt(block: [u8; 8], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_B
         i += 1;
     }
 
-    let mut out = [0u8; 8];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&r.to_be_bytes());
     out[4..8].copy_from_slice(&l.to_be_bytes());
     out
 }
 
-fn cast_decrypt(block: [u8; 8], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
-    let mut l = u32::from_be_bytes(block[0..4].try_into().unwrap());
-    let mut r = u32::from_be_bytes(block[4..8].try_into().unwrap());
+fn cast_decrypt(block: [u8; BLOCK_BYTES], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_BYTES] {
+    let mut l = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
+    let mut r = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
 
     let mut idx = subkeys.rounds;
     while idx > 0 {
@@ -363,7 +367,7 @@ fn cast_decrypt(block: [u8; 8], subkeys: &Subkeys, use_ct: bool) -> [u8; BLOCK_B
         r = new_r;
     }
 
-    let mut out = [0u8; 8];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&r.to_be_bytes());
     out[4..8].copy_from_slice(&l.to_be_bytes());
     out
@@ -380,7 +384,7 @@ impl Cast128 {
     /// rotation subkeys, written directly into the new instance; the cipher
     /// then runs all 16 rounds.
     #[must_use]
-    pub fn new(key: &[u8; 16]) -> Self {
+    pub fn new(key: &[u8; MAX_KEY_BYTES]) -> Self {
         Self::with_key_bytes(key)
     }
 
@@ -412,7 +416,7 @@ impl Cast128 {
     }
 
     /// Expand the key as `new` does, then wipe the caller-owned key buffer.
-    pub fn new_wiping(key: &mut [u8; 16]) -> Self {
+    pub fn new_wiping(key: &mut [u8; MAX_KEY_BYTES]) -> Self {
         let out = Self::new(key);
         zeroize_slice(key);
         out
@@ -445,7 +449,7 @@ impl Cast128Ct {
     /// rotation subkeys with fixed-scan S-box lookups, written directly into
     /// the new instance; all 16 rounds are used.
     #[must_use]
-    pub fn new(key: &[u8; 16]) -> Self {
+    pub fn new(key: &[u8; MAX_KEY_BYTES]) -> Self {
         Self::with_key_bytes(key)
     }
 
@@ -478,7 +482,7 @@ impl Cast128Ct {
     }
 
     /// Expand the key as `new` does, then wipe the caller-owned key buffer.
-    pub fn new_wiping(key: &mut [u8; 16]) -> Self {
+    pub fn new_wiping(key: &mut [u8; MAX_KEY_BYTES]) -> Self {
         let out = Self::new(key);
         zeroize_slice(key);
         out

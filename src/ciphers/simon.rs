@@ -178,7 +178,7 @@ macro_rules! simon_variant {
         /// The name `Simon{B}_{K}` encodes the block size B and key size K
         /// in bits; word size, key-word count, round count, and Z sequence
         /// come from Table 3.1. The struct holds only the expanded round
-        /// keys — one word per Feistel round — and zeroizes them on drop.
+        /// keys, one word per Feistel round, and zeroizes them on drop.
         pub struct $Name {
             round_keys: [u64; $T],
         }
@@ -195,8 +195,6 @@ macro_rules! simon_variant {
             }
             /// Expand the key and then wipe the caller-owned key buffer.
             pub fn new_wiping(key: &mut [u8; $key_len]) -> Self {
-                // Mirrors `new`, but clears the caller-owned key bytes after
-                // expansion so only the internal round keys remain live.
                 let out = Self::new(key);
                 crate::ct::zeroize_slice(key.as_mut_slice());
                 out
@@ -219,8 +217,6 @@ macro_rules! simon_variant {
         super::impl_block_cipher!($blk_len; $Name);
         impl Drop for $Name {
             fn drop(&mut self) {
-                // SIMON already avoids table lookups; this handles the
-                // remaining concern of clearing stored round keys.
                 crate::ct::zeroize_slice(self.round_keys.as_mut_slice());
             }
         }
@@ -229,7 +225,7 @@ macro_rules! simon_variant {
 
 // All parameters transcribed from Table 3.1 of the 2013 paper.
 // Each row: (n=word bits, m=key words, T=rounds, z=Z-seq index).
-// T is ALSO the compile-time array size for round_keys — a wrong value
+// T is also the compile-time array size for round_keys. A wrong value
 // silently produces a wrong cipher, so each row cites the paper directly.
 // The KAT vectors in the tests below provide a second, independent check.
 //
@@ -247,7 +243,7 @@ simon_variant!(Simon128_256, 64, 4, 72, 4, u64::MAX, 32, 16); // Table 3.1 T=72
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests — known-answer vectors from Appendix B of the 2013 paper, one per
-//         variant (all ten), plus encrypt→decrypt round trips.
+//         variant (all ten), each checked in both directions.
 //
 // Block bytes: (x ∥ y) little-endian, x first.
 // Key bytes:   (k₀ ∥ ℓ₀ ∥ … ∥ ℓ_{m-2}) little-endian, k₀ first.

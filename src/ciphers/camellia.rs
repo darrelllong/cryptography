@@ -49,6 +49,7 @@ const WHITENING_SUBKEYS: usize = 4;
 const FL_SUBKEYS_18: usize = 2 * (ROUNDS_18 / ROUNDS_PER_STAGE - 1);
 const FL_SUBKEYS_24: usize = 2 * (ROUNDS_24 / ROUNDS_PER_STAGE - 1);
 
+/// SBOX1 (RFC 3713 §2.4.1).
 #[rustfmt::skip]
 const SBOX1: [u8; 256] = [
     112, 130,  44, 236, 179,  39, 192, 229, 228, 133,  87,  53, 234,  12, 174,  65,
@@ -69,7 +70,7 @@ const SBOX1: [u8; 256] = [
      64,  40, 211, 123, 187, 201,  67, 193,  21, 227, 173, 244, 119, 199, 128, 158,
 ];
 
-// RFC 3713 §2.4 base constants.
+/// The key-schedule constants Sigma1 to Sigma6 (RFC 3713 §2.2).
 const SIGMA: [u64; 6] = [
     0xA09E_667F_3BCC_908B,
     0xB67A_E858_4CAA_73B2,
@@ -81,43 +82,37 @@ const SIGMA: [u64; 6] = [
 
 const SBOX1_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&SBOX1);
 
-const fn build_sbox2() -> [u8; 256] {
+// RFC 3713 §2.4.1 defines the other three S-boxes from SBOX1:
+//
+//     SBOX2[x] = SBOX1[x] <<< 1
+//     SBOX3[x] = SBOX1[x] <<< 7
+//     SBOX4[x] = SBOX1[x <<< 1]
+
+/// `SBOX1` with every output rotated left by `bits`: `SBOX2` and `SBOX3`.
+const fn build_output_rotated_sbox(bits: u32) -> [u8; 256] {
     let mut out = [0u8; 256];
     let mut i = 0usize;
     while i < 256 {
-        let v = SBOX1[i];
-        out[i] = v.rotate_left(1);
+        out[i] = SBOX1[i].rotate_left(bits);
         i += 1;
     }
     out
 }
 
-const fn build_sbox3() -> [u8; 256] {
-    let mut out = [0u8; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let v = SBOX1[i];
-        out[i] = v.rotate_left(7);
-        i += 1;
-    }
-    out
-}
-
+/// `SBOX1` with every input rotated left by one bit: `SBOX4`.
 const fn build_sbox4() -> [u8; 256] {
     let mut out = [0u8; 256];
     let mut i = 0usize;
     while i < 256 {
-        // sbox4(x) = sbox1(x.rotate_left(1)) = sbox1((x<<1)|(x>>7))
         let x = i as u8;
-        let rotated = x.rotate_left(1);
-        out[i] = SBOX1[rotated as usize];
+        out[i] = SBOX1[x.rotate_left(1) as usize];
         i += 1;
     }
     out
 }
 
-const SBOX2: [u8; 256] = build_sbox2();
-const SBOX3: [u8; 256] = build_sbox3();
+const SBOX2: [u8; 256] = build_output_rotated_sbox(1);
+const SBOX3: [u8; 256] = build_output_rotated_sbox(7);
 const SBOX4: [u8; 256] = build_sbox4();
 
 /// Whitening (`kw`), round (`k`), and `FL` (`ke`) subkeys for the 18-round
@@ -351,7 +346,7 @@ fn expand_128(key: &[u8; KEY128_BYTES], use_ct: bool, out: &mut Subkeys18) {
     let mut kl = u128::from_be_bytes(*key);
     let mut ka = derive_ka(kl, 0, use_ct);
 
-    // RFC 3713 §2.4 rotation schedule for 128-bit keys (KL and KA branches).
+    // RFC 3713 §2.2 rotation schedule for 128-bit keys (KL and KA branches).
     let mut left_key_rotations = [
         rot_pair(kl, 0),
         rot_pair(kl, 15),
@@ -413,7 +408,7 @@ fn expand_192_256(mut kl: u128, mut kr: u128, use_ct: bool, out: &mut Subkeys24)
     let mut ka = derive_ka(kl, kr, use_ct);
     let mut kb = derive_kb(ka, kr, use_ct);
 
-    // RFC 3713 §2.4 rotation schedule for 192/256-bit keys.
+    // RFC 3713 §2.2 rotation schedule for 192/256-bit keys.
     // KL, KR, KA, and KB each contribute specific rotated 64-bit halves.
     let mut left_key_rotations = [
         rot_pair(kl, 0),
@@ -530,8 +525,8 @@ fn camellia_encrypt_18(
     sk: &Subkeys18,
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().unwrap());
-    let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().unwrap());
+    let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block"));
+    let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block"));
     let f = if use_ct { camellia_f_ct } else { camellia_f };
 
     d1 ^= sk.kw[0];
@@ -571,8 +566,10 @@ fn camellia_decrypt_18(
     sk: &Subkeys18,
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut d2 = u64::from_be_bytes(block[..HALF_BYTES].try_into().unwrap()) ^ sk.kw[2];
-    let mut d1 = u64::from_be_bytes(block[HALF_BYTES..].try_into().unwrap()) ^ sk.kw[3];
+    let mut d2 =
+        u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block")) ^ sk.kw[2];
+    let mut d1 =
+        u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block")) ^ sk.kw[3];
     let f = if use_ct { camellia_f_ct } else { camellia_f };
 
     let mut idx = ROUNDS_18;
@@ -609,8 +606,8 @@ fn camellia_encrypt_24(
     sk: &Subkeys24,
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().unwrap());
-    let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().unwrap());
+    let mut d1 = u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block"));
+    let mut d2 = u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block"));
     let f = if use_ct { camellia_f_ct } else { camellia_f };
 
     d1 ^= sk.kw[0];
@@ -658,8 +655,10 @@ fn camellia_decrypt_24(
     sk: &Subkeys24,
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut d2 = u64::from_be_bytes(block[..HALF_BYTES].try_into().unwrap()) ^ sk.kw[2];
-    let mut d1 = u64::from_be_bytes(block[HALF_BYTES..].try_into().unwrap()) ^ sk.kw[3];
+    let mut d2 =
+        u64::from_be_bytes(block[..HALF_BYTES].try_into().expect("half a block")) ^ sk.kw[2];
+    let mut d1 =
+        u64::from_be_bytes(block[HALF_BYTES..].try_into().expect("half a block")) ^ sk.kw[3];
     let f = if use_ct { camellia_f_ct } else { camellia_f };
 
     let mut idx = ROUNDS_24;
@@ -709,7 +708,6 @@ impl Camellia128 {
     /// 18-round variant, using the direct S-box tables.
     #[must_use]
     pub fn new(key: &[u8; KEY128_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys18::zeroed(),
         };
@@ -749,7 +747,6 @@ impl Camellia128Ct {
     /// in packed ANF form so key setup performs no secret-indexed table reads.
     #[must_use]
     pub fn new(key: &[u8; KEY128_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys18::zeroed(),
         };
@@ -791,7 +788,6 @@ impl Camellia192 {
     /// complement.
     #[must_use]
     pub fn new(key: &[u8; KEY192_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
@@ -834,7 +830,6 @@ impl Camellia192Ct {
     /// table reads.
     #[must_use]
     pub fn new(key: &[u8; KEY192_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
@@ -875,7 +870,6 @@ impl Camellia256 {
     /// directly to `KL` and `KR`.
     #[must_use]
     pub fn new(key: &[u8; KEY256_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };
@@ -916,7 +910,6 @@ impl Camellia256Ct {
     /// in packed ANF form so key setup performs no secret-indexed table reads.
     #[must_use]
     pub fn new(key: &[u8; KEY256_BYTES]) -> Self {
-        // Expanded straight into the new instance's own subkey field.
         let mut cipher = Self {
             subkeys: Subkeys24::zeroed(),
         };

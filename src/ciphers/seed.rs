@@ -8,7 +8,6 @@
 //! ANF form so the round function and key schedule avoid secret-indexed table
 //! reads.
 
-// Byte masks from the SEED G-function linear map (RFC 4269 Appendix A).
 /// SEED is a 128-bit block cipher with a 128-bit key, both held as four
 /// 32-bit words (RFC 4269 §2).
 const BLOCK_BYTES: usize = 16;
@@ -24,6 +23,7 @@ const ROUND_KEYS: usize = 2 * ROUNDS;
 /// (RFC 4269 §2.3).
 const KEY_ROTATION: u32 = 8;
 
+/// The byte masks `m0..m3` of the function G (RFC 4269 §2.2).
 const M0: u8 = 0xfc;
 const M1: u8 = 0xf3;
 const M2: u8 = 0xcf;
@@ -69,8 +69,8 @@ const S1: [u8; 256] = [
     0x37, 0xE7, 0x24, 0xA4, 0xCB, 0x53, 0x0A, 0x87, 0xD9, 0x4C, 0x83, 0x8F, 0xCE, 0x3B, 0x4A, 0xB7,
 ];
 
-// Round constants KC[0..15] from RFC 4269 Appendix A.
-const KC: [u32; 16] = [
+/// The key-schedule constants `KC1..KC16` (RFC 4269 §2.3).
+const KC: [u32; ROUNDS] = [
     0x9e37_79b9,
     0x3c6e_f373,
     0x78dd_e6e6,
@@ -155,7 +155,7 @@ fn expand_round_keys(key: &[u8; KEY_BYTES], use_ct: bool, out: &mut [u32; ROUND_
     // are the user key in other shapes; both are wiped before returning.
     let mut k = [0u32; KEY_WORDS];
     for (word, chunk) in k.iter_mut().zip(key.chunks_exact(WORD_BYTES)) {
-        *word = u32::from_be_bytes(chunk.try_into().unwrap());
+        *word = u32::from_be_bytes(chunk.try_into().expect("four key bytes"));
     }
 
     let apply_g = if use_ct { g_ct } else { g };
@@ -188,10 +188,10 @@ fn seed_encrypt(
     round_keys: &[u32; ROUND_KEYS],
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut l0 = u32::from_be_bytes(block[..4].try_into().unwrap());
-    let mut l1 = u32::from_be_bytes(block[4..8].try_into().unwrap());
-    let mut r0 = u32::from_be_bytes(block[8..12].try_into().unwrap());
-    let mut r1 = u32::from_be_bytes(block[12..].try_into().unwrap());
+    let mut l0 = u32::from_be_bytes(block[..4].try_into().expect("four block bytes"));
+    let mut l1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
+    let mut r0 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes"));
+    let mut r1 = u32::from_be_bytes(block[12..].try_into().expect("four block bytes"));
 
     let mut i = 0usize;
     while i < ROUNDS {
@@ -207,7 +207,7 @@ fn seed_encrypt(
         i += 1;
     }
 
-    let mut out = [0u8; 16];
+    let mut out = [0u8; BLOCK_BYTES];
     out[..4].copy_from_slice(&r0.to_be_bytes());
     out[4..8].copy_from_slice(&r1.to_be_bytes());
     out[8..12].copy_from_slice(&l0.to_be_bytes());
@@ -220,12 +220,12 @@ fn seed_decrypt(
     round_keys: &[u32; ROUND_KEYS],
     use_ct: bool,
 ) -> [u8; BLOCK_BYTES] {
-    let mut r0 = u32::from_be_bytes(block[..4].try_into().unwrap());
-    let mut r1 = u32::from_be_bytes(block[4..8].try_into().unwrap());
-    let mut l0 = u32::from_be_bytes(block[8..12].try_into().unwrap());
-    let mut l1 = u32::from_be_bytes(block[12..].try_into().unwrap());
+    let mut r0 = u32::from_be_bytes(block[..4].try_into().expect("four block bytes"));
+    let mut r1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
+    let mut l0 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes"));
+    let mut l1 = u32::from_be_bytes(block[12..].try_into().expect("four block bytes"));
 
-    let mut i = 16usize;
+    let mut i = ROUNDS;
     while i > 0 {
         i -= 1;
         let (f0, f1) = round_f(l0, l1, round_keys[2 * i], round_keys[2 * i + 1], use_ct);
@@ -239,7 +239,7 @@ fn seed_decrypt(
         r1 = prior_right1;
     }
 
-    let mut out = [0u8; 16];
+    let mut out = [0u8; BLOCK_BYTES];
     out[..4].copy_from_slice(&l0.to_be_bytes());
     out[4..8].copy_from_slice(&l1.to_be_bytes());
     out[8..12].copy_from_slice(&r0.to_be_bytes());
@@ -260,7 +260,7 @@ impl Seed {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u32; 32],
+            round_keys: [0u32; ROUND_KEYS],
         };
         expand_round_keys(key, false, &mut cipher.round_keys);
         cipher
@@ -310,7 +310,7 @@ impl SeedCt {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u32; 32],
+            round_keys: [0u32; ROUND_KEYS],
         };
         expand_round_keys(key, true, &mut cipher.round_keys);
         cipher

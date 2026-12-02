@@ -187,6 +187,15 @@ const SBOXES: [[u8; SBOX_INPUTS]; SBOX_COUNT] = [
     ],
 ];
 
+/// The entry of S-box `sbox_idx` for the six input bits `b6` (FIPS 46-3
+/// Appendix 1): the first and last bits select one of the four rows, the
+/// middle four bits one of the sixteen columns.
+const fn sbox_entry(sbox_idx: usize, b6: usize) -> u8 {
+    let row = ((b6 & 0x20) >> 4) | (b6 & 0x01);
+    let col = (b6 >> 1) & 0x0f;
+    SBOXES[sbox_idx][row * 16 + col]
+}
+
 /// Build packed ANF coefficients for `DesCt`: 64-bit monomial masks per output
 /// bit, one mask per S-box.  Runtime evaluates via subset-mask intersection and
 /// parity, avoiding secret-indexed S-box lookups entirely.
@@ -199,9 +208,7 @@ const fn build_sbox_anf() -> [[u64; SBOX_OUTPUT_BITS]; SBOX_COUNT] {
             let mut coeffs = [0u8; SBOX_INPUTS];
             let mut x = 0usize;
             while x < SBOX_INPUTS {
-                let row = ((x & 0x20) >> 4) | (x & 0x01);
-                let col = (x >> 1) & 0x0f;
-                coeffs[x] = (SBOXES[sbox_idx][row * 16 + col] >> bit_idx) & 1;
+                coeffs[x] = (sbox_entry(sbox_idx, x) >> bit_idx) & 1;
                 x += 1;
             }
 
@@ -220,7 +227,7 @@ const fn build_sbox_anf() -> [[u64; SBOX_OUTPUT_BITS]; SBOX_COUNT] {
 
             let mut packed = 0u64;
             let mut monomial = 0usize;
-            while monomial < 64 {
+            while monomial < SBOX_INPUTS {
                 packed |= (coeffs[monomial] as u64) << monomial;
                 monomial += 1;
             }
@@ -241,37 +248,23 @@ const SBOX_ANF: [[u64; SBOX_OUTPUT_BITS]; SBOX_COUNT] = build_sbox_anf();
 // OR-ing all eight byte contributions gives the full result.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const fn build_perm64(perm: &[u8; BLOCK_BITS]) -> [[u64; 256]; BLOCK_BYTES] {
-    let mut table = [[0u64; 256]; BLOCK_BYTES];
+/// Byte tables for a FIPS 46-3 bit selection of `OUT_BITS` bits from an
+/// input of `IN_BYTES` bytes: `perm[i]` is the 1-indexed source bit (1 = MSB
+/// of the input) of output bit `i + 1`, and the output is right-aligned in a
+/// `u64`. IP and FP select 64 bits from 8 bytes, E selects 48 from 4.
+const fn build_perm_table<const OUT_BITS: usize, const IN_BYTES: usize>(
+    perm: &[u8; OUT_BITS],
+) -> [[u64; 256]; IN_BYTES] {
+    let mut table = [[0u64; 256]; IN_BYTES];
     let mut i = 0usize;
-    while i < BLOCK_BITS {
-        let src = (perm[i] - 1) as usize; // 0-indexed (0 = MSB of u64)
+    while i < OUT_BITS {
+        let src = (perm[i] - 1) as usize; // 0-indexed (0 = MSB of the input)
         let src_byte = src / BYTE_BITS;
         let src_bit = src % BYTE_BITS; // 0 = MSB of that byte
-        let out_bit = BLOCK_BITS - 1 - i;
+        let out_bit = OUT_BITS - 1 - i;
         let mut v = 0usize;
         while v < 256 {
-            if (v >> (7 - src_bit)) & 1 == 1 {
-                table[src_byte][v] |= 1u64 << out_bit;
-            }
-            v += 1;
-        }
-        i += 1;
-    }
-    table
-}
-
-const fn build_perm_e(perm: &[u8; EXPANDED_BITS]) -> [[u64; 256]; HALF_BITS / BYTE_BITS] {
-    let mut table = [[0u64; 256]; HALF_BITS / BYTE_BITS];
-    let mut i = 0usize;
-    while i < EXPANDED_BITS {
-        let src = (perm[i] - 1) as usize; // 0-indexed (0 = MSB of 32-bit R)
-        let src_byte = src / BYTE_BITS;
-        let src_bit = src % BYTE_BITS;
-        let out_bit = EXPANDED_BITS - 1 - i;
-        let mut v = 0usize;
-        while v < 256 {
-            if (v >> (7 - src_bit)) & 1 == 1 {
+            if (v >> (BYTE_BITS - 1 - src_bit)) & 1 == 1 {
                 table[src_byte][v] |= 1u64 << out_bit;
             }
             v += 1;
@@ -307,29 +300,26 @@ const fn apply_p_to_partial(s: u32) -> u32 {
 /// Since P is a linear permutation, P(s0|s1|…|s7) = P(s0)|P(s1)|…|P(s7),
 /// so OR-ing all 8 entries gives the correct f-function output.
 /// Reduces 8 S-box + 4 P byte-table lookups per round to 8 SP lookups.
-const fn build_sp() -> [[u32; 64]; 8] {
-    let mut sp = [[0u32; 64]; 8];
-    let mut i = 0u32;
-    while i < 8 {
-        let mut j = 0usize; // raw 6-bit input b6
-        while j < 64 {
-            let row = ((j & 0x20) >> 4) | (j & 0x01); // bits 5 and 0
-            let col = (j >> 1) & 0x0F; // bits 4..1
-            let sval = SBOXES[i as usize][row * 16 + col] as u32;
-            // S-box i places its 4-bit output at u32 bits [28−4i .. 31−4i].
-            let partial = sval << (28u32 - 4 * i);
-            sp[i as usize][j] = apply_p_to_partial(partial);
-            j += 1;
+const fn build_sp() -> [[u32; SBOX_INPUTS]; SBOX_COUNT] {
+    let mut sp = [[0u32; SBOX_INPUTS]; SBOX_COUNT];
+    let mut i = 0usize;
+    while i < SBOX_COUNT {
+        // S-box i places its 4-bit output at u32 bits [28−4i .. 31−4i].
+        let shift = HALF_BITS - SBOX_OUTPUT_BITS * (i + 1);
+        let mut b6 = 0usize;
+        while b6 < SBOX_INPUTS {
+            sp[i][b6] = apply_p_to_partial((sbox_entry(i, b6) as u32) << shift);
+            b6 += 1;
         }
         i += 1;
     }
     sp
 }
 
-static IP_TABLE: [[u64; 256]; 8] = build_perm64(&IP);
-static FP_TABLE: [[u64; 256]; 8] = build_perm64(&FP);
-static E_TABLE: [[u64; 256]; 4] = build_perm_e(&E);
-static SP_TABLE: [[u32; 64]; 8] = build_sp();
+static IP_TABLE: [[u64; 256]; BLOCK_BYTES] = build_perm_table(&IP);
+static FP_TABLE: [[u64; 256]; BLOCK_BYTES] = build_perm_table(&FP);
+static E_TABLE: [[u64; 256]; HALF_BITS / BYTE_BITS] = build_perm_table(&E);
+static SP_TABLE: [[u32; SBOX_INPUTS]; SBOX_COUNT] = build_sp();
 
 #[inline]
 fn fast_perm64(x: u64, t: &[[u64; 256]; BLOCK_BYTES]) -> u64 {
@@ -387,8 +377,8 @@ pub type KeySchedule = [u64; ROUNDS];
 /// Generate the key schedule from a 64-bit key (including parity bits).
 /// Returns 16 subkeys, each 48 bits (stored in the low 48 bits of u64).
 ///
-/// For decryption, pass the returned schedule reversed to the block
-/// function (`Des::decrypt` does this internally).
+/// Decryption runs the same rounds with the schedule reversed, which `Des`
+/// and `DesCt` keep beside the forward schedule.
 #[must_use]
 pub fn key_schedule(mut key: u64) -> KeySchedule {
     // PC-1: select and permute 56 bits.
@@ -695,7 +685,7 @@ impl Des {
         let mut k = u64::from_be_bytes(*key);
         let mut cipher = Des {
             enc_schedule: key_schedule(k),
-            dec_schedule: [0u64; 16],
+            dec_schedule: [0u64; ROUNDS],
         };
         cipher.dec_schedule = cipher.enc_schedule;
         cipher.dec_schedule.reverse();
@@ -741,7 +731,7 @@ impl DesCt {
         let mut k = u64::from_be_bytes(*key);
         let mut cipher = DesCt {
             enc_schedule: key_schedule(k),
-            dec_schedule: [0u64; 16],
+            dec_schedule: [0u64; ROUNDS],
         };
         cipher.dec_schedule = cipher.enc_schedule;
         cipher.dec_schedule.reverse();
@@ -923,11 +913,11 @@ impl TdeaSchedules {
     fn from_keys(mut k1: u64, mut k2: u64, mut k3: u64, mode: TDesMode) -> Self {
         let mut keys = TdeaSchedules {
             k1_enc: key_schedule(k1),
-            k1_dec: [0u64; 16],
+            k1_dec: [0u64; ROUNDS],
             k2_enc: key_schedule(k2),
-            k2_dec: [0u64; 16],
+            k2_dec: [0u64; ROUNDS],
             k3_enc: key_schedule(k3),
-            k3_dec: [0u64; 16],
+            k3_dec: [0u64; ROUNDS],
             mode,
         };
         keys.k1_dec = keys.k1_enc;

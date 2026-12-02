@@ -364,10 +364,10 @@ fn make_dec_rk(enc_rk: &[u32], dec_rk: &mut [u32], nr: usize) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn aes_encrypt(block: &[u8; BLOCK_BYTES], rk: &[u32], nr: usize) -> [u8; BLOCK_BYTES] {
-    let mut s0 = u32::from_be_bytes(block[0..4].try_into().unwrap()) ^ rk[0];
-    let mut s1 = u32::from_be_bytes(block[4..8].try_into().unwrap()) ^ rk[1];
-    let mut s2 = u32::from_be_bytes(block[8..12].try_into().unwrap()) ^ rk[2];
-    let mut s3 = u32::from_be_bytes(block[12..16].try_into().unwrap()) ^ rk[3];
+    let mut s0 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes")) ^ rk[0];
+    let mut s1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes")) ^ rk[1];
+    let mut s2 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes")) ^ rk[2];
+    let mut s3 = u32::from_be_bytes(block[12..16].try_into().expect("four block bytes")) ^ rk[3];
 
     for r in 1..nr {
         let k = NB * r;
@@ -424,10 +424,10 @@ fn aes_encrypt(block: &[u8; BLOCK_BYTES], rk: &[u32], nr: usize) -> [u8; BLOCK_B
 }
 
 fn aes_decrypt(block: &[u8; BLOCK_BYTES], dk: &[u32], nr: usize) -> [u8; BLOCK_BYTES] {
-    let mut s0 = u32::from_be_bytes(block[0..4].try_into().unwrap()) ^ dk[0];
-    let mut s1 = u32::from_be_bytes(block[4..8].try_into().unwrap()) ^ dk[1];
-    let mut s2 = u32::from_be_bytes(block[8..12].try_into().unwrap()) ^ dk[2];
-    let mut s3 = u32::from_be_bytes(block[12..16].try_into().unwrap()) ^ dk[3];
+    let mut s0 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes")) ^ dk[0];
+    let mut s1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes")) ^ dk[1];
+    let mut s2 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes")) ^ dk[2];
+    let mut s3 = u32::from_be_bytes(block[12..16].try_into().expect("four block bytes")) ^ dk[3];
 
     for r in 1..nr {
         let k = NB * r;
@@ -924,9 +924,9 @@ fn sub_word_bool(w: u32) -> u32 {
 // T-table path, there is no equivalent-inverse table transform here.
 fn make_dec_rk_ct(enc_rk: &[u32], dec_rk: &mut [u32], nr: usize) {
     for r in 0..=nr {
-        let src = (nr - r) * 4;
-        let dst = r * 4;
-        dec_rk[dst..dst + 4].copy_from_slice(&enc_rk[src..src + 4]);
+        let src = (nr - r) * NB;
+        let dst = r * NB;
+        dec_rk[dst..dst + NB].copy_from_slice(&enc_rk[src..src + NB]);
     }
 }
 

@@ -23,8 +23,10 @@ const NONCE_BYTES: usize = 12;
 /// carried into the inner `ChaCha20` nonce.
 const XNONCE_BYTES: usize = 24;
 
+/// The little-endian word in the four bytes of `bytes`, the byte order of
+/// every ChaCha and Salsa20 state word. Panics on any other length.
 #[inline]
-fn load_u32_le(bytes: &[u8]) -> u32 {
+pub(super) fn load_u32_le(bytes: &[u8]) -> u32 {
     let mut tmp = [0u8; 4];
     tmp.copy_from_slice(bytes);
     u32::from_le_bytes(tmp)
@@ -162,7 +164,7 @@ fn hchacha20(key: &[u8; KEY_BYTES], nonce: &[u8; 16]) -> [u8; KEY_BYTES] {
     // HChaCha20 keeps the "outer" words after 20 rounds; that is exactly the
     // subkey extraction step the XChaCha construction uses to turn a 24-byte
     // nonce into a one-time ChaCha20 key.
-    let mut out = [0u8; 32];
+    let mut out = [0u8; KEY_BYTES];
     for (i, word) in [0usize, 1, 2, 3, 12, 13, 14, 15].into_iter().enumerate() {
         out[4 * i..4 * i + 4].copy_from_slice(&state[word].to_le_bytes());
     }
@@ -205,7 +207,7 @@ impl ChaCha20 {
     pub fn with_counter(key: &[u8; KEY_BYTES], nonce: &[u8; NONCE_BYTES], counter: u32) -> Self {
         Self {
             state: state_from_key_nonce(key, nonce, counter),
-            block: [0u8; 64],
+            block: [0u8; BLOCK_BYTES],
             offset: BLOCK_BYTES,
             exhausted: false,
         }
@@ -339,7 +341,7 @@ impl ChaCha20 {
     /// Panics if fewer than 64 bytes of keystream remain under the 32-bit
     /// block counter.
     pub fn keystream_block(&mut self) -> [u8; BLOCK_BYTES] {
-        let mut out = [0u8; 64];
+        let mut out = [0u8; BLOCK_BYTES];
         self.keystream(&mut out);
         out
     }
@@ -381,7 +383,7 @@ impl XChaCha20 {
         prefix.copy_from_slice(&nonce[..16]);
         let mut subkey = hchacha20(key, &prefix);
 
-        let mut chacha_nonce = [0u8; 12];
+        let mut chacha_nonce = [0u8; NONCE_BYTES];
         chacha_nonce[4..].copy_from_slice(&nonce[16..]);
 
         let inner = ChaCha20::with_counter(&subkey, &chacha_nonce, counter);

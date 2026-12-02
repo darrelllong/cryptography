@@ -46,30 +46,13 @@ const SBOX: [u8; 256] = [
 // where Ti[b] = L(SBOX[b] << (24 - 8*i)).  Four tables × 256 × 4 bytes = 4 KB.
 // The Ct path cannot use these because it must avoid secret-indexed lookups.
 
-/// SM4 encryption linear transform L (GM/T 0002-2012 §6.2.2).
-///
-/// `L(x) = x ⊕ (x ≪ 2) ⊕ (x ≪ 10) ⊕ (x ≪ 18) ⊕ (x ≪ 24)`
-///
-/// The four rotation distances {2, 10, 18, 24} are specified directly by the
-/// standard.  The key-schedule uses a different linear transform L' with
-/// rotations {13, 23} — see the round-key expansion path.
-const fn l_const(x: u32) -> u32 {
-    // SM4 linear diffusion L from GB/T 32907-2016:
-    // L(B) = B xor (B<<<2) xor (B<<<10) xor (B<<<18) xor (B<<<24).
-    let r2 = x.rotate_left(2);
-    let r10 = x.rotate_left(10);
-    let r18 = x.rotate_left(18);
-    let r24 = x.rotate_left(24);
-    x ^ r2 ^ r10 ^ r18 ^ r24
-}
-
 const fn build_t_table(byte_pos: usize) -> [u32; 256] {
     let mut tbl = [0u32; 256];
     let mut b = 0usize;
     while b < 256 {
         let sval = SBOX[b] as u32;
         let shifted = sval << (24 - 8 * byte_pos);
-        tbl[b] = l_const(shifted);
+        tbl[b] = l(shifted);
         b += 1;
     }
     tbl
@@ -80,14 +63,13 @@ static T1: [u32; 256] = build_t_table(1);
 static T2: [u32; 256] = build_t_table(2);
 static T3: [u32; 256] = build_t_table(3);
 
-/// Build the packed ANF coefficients for the SM4 S-box.
+/// Packed ANF coefficients of the SM4 S-box.
 ///
-/// Each output bit becomes two `u128` masks covering the 256 monomials in
-/// eight variables. `Sm4Ct` expands the active monomial set for an input byte
-/// and then recovers each output bit by parity over the selected terms.
+/// Each output bit is two `u128` masks covering the 256 monomials in eight
+/// variables. `Sm4Ct` expands the active monomial set for an input byte and
+/// then recovers each output bit by parity over the selected terms.
 const SBOX_ANF: [[u128; 2]; 8] = crate::ct::build_byte_sbox_anf(&SBOX);
 
-// System parameter FK and round constants CK from GB/T 32907-2016.
 /// Block and key size in bytes: SM4 is a 128-bit block cipher with a 128-bit
 /// key, both held as four 32-bit words (GB/T 32907-2016 §5).
 const BLOCK_BYTES: usize = 16;
@@ -97,8 +79,10 @@ const STATE_WORDS: usize = 4;
 /// Thirty-two rounds, each with its own round key (§6.1, §7.3).
 const ROUNDS: usize = 32;
 
+/// The system parameter FK of the key expansion (GB/T 32907-2016).
 const FK: [u32; STATE_WORDS] = [0xa3b1_bac6, 0x56aa_3350, 0x677d_9197, 0xb270_22dc];
 
+/// The round constants CK of the key expansion (GB/T 32907-2016).
 const CK: [u32; ROUNDS] = [
     0x0007_0e15,
     0x1c23_2a31,
@@ -155,11 +139,17 @@ fn tau_ct(x: u32) -> u32 {
         | u32::from(sbox_ct_byte((x & 0xff) as u8))
 }
 
+/// The linear transform L of encryption (GM/T 0002-2012 §6.2.2):
+/// `L(x) = x ⊕ (x ≪ 2) ⊕ (x ≪ 10) ⊕ (x ≪ 18) ⊕ (x ≪ 24)`. It serves the
+/// `Ct` round function directly and builds the fast path's T-tables at
+/// compile time.
 #[inline]
-fn l(x: u32) -> u32 {
+const fn l(x: u32) -> u32 {
     x ^ x.rotate_left(2) ^ x.rotate_left(10) ^ x.rotate_left(18) ^ x.rotate_left(24)
 }
 
+/// The linear transform L' of the key schedule: `L'(x) = x ⊕ (x ≪ 13) ⊕
+/// (x ≪ 23)`.
 #[inline]
 fn l_prime(x: u32) -> u32 {
     x ^ x.rotate_left(13) ^ x.rotate_left(23)
@@ -198,9 +188,9 @@ fn expand_round_keys(
     enc: &mut [u32; ROUNDS],
     dec: &mut [u32; ROUNDS],
 ) {
-    let mut k = [0u32; 36];
+    let mut k = [0u32; STATE_WORDS + ROUNDS];
     for i in 0..STATE_WORDS {
-        let mk = u32::from_be_bytes(key[4 * i..4 * i + 4].try_into().unwrap());
+        let mk = u32::from_be_bytes(key[4 * i..4 * i + 4].try_into().expect("four key bytes"));
         k[i] = mk ^ FK[i];
     }
 
@@ -216,10 +206,10 @@ fn expand_round_keys(
 
 #[inline]
 fn sm4_core(block: &[u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] {
-    let mut x0 = u32::from_be_bytes(block[0..4].try_into().unwrap());
-    let mut x1 = u32::from_be_bytes(block[4..8].try_into().unwrap());
-    let mut x2 = u32::from_be_bytes(block[8..12].try_into().unwrap());
-    let mut x3 = u32::from_be_bytes(block[12..16].try_into().unwrap());
+    let mut x0 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
+    let mut x1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
+    let mut x2 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes"));
+    let mut x3 = u32::from_be_bytes(block[12..16].try_into().expect("four block bytes"));
 
     for &rki in rk {
         let x4 = x0 ^ t(x1 ^ x2 ^ x3 ^ rki);
@@ -229,7 +219,7 @@ fn sm4_core(block: &[u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] 
         x3 = x4;
     }
 
-    let mut out = [0u8; 16];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&x3.to_be_bytes());
     out[4..8].copy_from_slice(&x2.to_be_bytes());
     out[8..12].copy_from_slice(&x1.to_be_bytes());
@@ -239,10 +229,10 @@ fn sm4_core(block: &[u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] 
 
 #[inline]
 fn sm4_core_ct(block: &[u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] {
-    let mut x0 = u32::from_be_bytes(block[0..4].try_into().unwrap());
-    let mut x1 = u32::from_be_bytes(block[4..8].try_into().unwrap());
-    let mut x2 = u32::from_be_bytes(block[8..12].try_into().unwrap());
-    let mut x3 = u32::from_be_bytes(block[12..16].try_into().unwrap());
+    let mut x0 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
+    let mut x1 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
+    let mut x2 = u32::from_be_bytes(block[8..12].try_into().expect("four block bytes"));
+    let mut x3 = u32::from_be_bytes(block[12..16].try_into().expect("four block bytes"));
 
     for &rki in rk {
         let x4 = x0 ^ t_ct(x1 ^ x2 ^ x3 ^ rki);
@@ -252,7 +242,7 @@ fn sm4_core_ct(block: &[u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTE
         x3 = x4;
     }
 
-    let mut out = [0u8; 16];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&x3.to_be_bytes());
     out[4..8].copy_from_slice(&x2.to_be_bytes());
     out[8..12].copy_from_slice(&x1.to_be_bytes());
@@ -284,8 +274,8 @@ impl Sm4 {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Self {
-            enc_rk: [0u32; 32],
-            dec_rk: [0u32; 32],
+            enc_rk: [0u32; ROUNDS],
+            dec_rk: [0u32; ROUNDS],
         };
         expand_round_keys(key, t_prime, &mut cipher.enc_rk, &mut cipher.dec_rk);
         cipher
@@ -323,8 +313,8 @@ impl Sm4Ct {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Self {
-            enc_rk: [0u32; 32],
-            dec_rk: [0u32; 32],
+            enc_rk: [0u32; ROUNDS],
+            dec_rk: [0u32; ROUNDS],
         };
         expand_round_keys(key, t_prime_ct, &mut cipher.enc_rk, &mut cipher.dec_rk);
         cipher

@@ -33,9 +33,14 @@ use super::simon_speck_util::{load_le, rotl, rotr, store_le};
 //   ℓ[i+m−1] = (rk[i] + S^{−α}(ℓ[i])) ⊕ i
 //   rk[i+1]  = S^β(rk[i]) ⊕ ℓ[i+m−1]
 //
-// The ℓ-array is maintained as a plain slice; max index = T−2+m−1 ≤ 35.
-// A 40-entry stack buffer covers every variant.
+// The ℓ-array is a fixed buffer of `L_WORDS` entries, enough for every
+// variant.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Entries of the ℓ-array: the schedule writes ℓ[0] to ℓ[T−2+m−1], which is
+/// T + m − 2 words, and Table 4.1's largest is Speck128/256 with T = 34
+/// rounds and m = 4 key words.
+const L_WORDS: usize = 34 + 4 - 2;
 
 #[derive(Clone, Copy)]
 struct SpeckParams {
@@ -49,7 +54,7 @@ struct SpeckParams {
 
 fn speck_expand(key: &[u8], params: SpeckParams, rk: &mut [u64]) {
     let wb = (params.word_bits / 8) as usize;
-    let mut l = [0u64; 40];
+    let mut l = [0u64; L_WORDS];
     rk[0] = load_le(&key[0..wb]);
     for j in 0..params.key_words - 1 {
         l[j] = load_le(&key[(j + 1) * wb..(j + 2) * wb]);
@@ -128,8 +133,8 @@ macro_rules! speck_variant {
         /// The name `Speck{B}_{K}` encodes the block size B and key size K
         /// in bits; word size, key-word count, round count, and the α/β
         /// rotation amounts come from Table 4.1. The struct holds only the
-        /// expanded round keys — one word per ARX round — and zeroizes them
-        /// on drop.
+        /// expanded round keys, one word per ARX round, and zeroizes them on
+        /// drop.
         pub struct $Name {
             round_keys: [u64; $T],
         }
@@ -157,8 +162,6 @@ macro_rules! speck_variant {
             }
             /// Expand the key and then wipe the caller-owned key buffer.
             pub fn new_wiping(key: &mut [u8; $key_len]) -> Self {
-                // Mirrors `new`, but clears the caller-owned key bytes after
-                // expansion so only the internal round keys remain live.
                 let out = Self::new(key);
                 crate::ct::zeroize_slice(key.as_mut_slice());
                 out
@@ -181,8 +184,6 @@ macro_rules! speck_variant {
         super::impl_block_cipher!($blk_len; $Name);
         impl Drop for $Name {
             fn drop(&mut self) {
-                // SPECK's round function is already ARX-only; wipe the cached
-                // round keys when the instance is released.
                 crate::ct::zeroize_slice(self.round_keys.as_mut_slice());
             }
         }
@@ -203,7 +204,7 @@ speck_variant!(Speck128_256, 64, 4, 34, 8, 3, u64::MAX, 32, 16);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests — known-answer vectors from Appendix C of the 2013 paper, one per
-//         variant (all ten), plus encrypt→decrypt round trips.
+//         variant (all ten), each checked in both directions.
 //
 // Block bytes: (x ∥ y) little-endian, x first.
 // Key bytes:   (k₀ ∥ ℓ₀ ∥ … ∥ ℓ_{m-2}) little-endian, k₀ first.

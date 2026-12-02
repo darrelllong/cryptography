@@ -18,6 +18,10 @@ const KEY_BYTES: usize = 32;
 /// Round keys, `K₁..K₁₀` (RFC 7801 §4.4).
 const ROUND_KEYS: usize = 10;
 
+/// Encryption is nine rounds of `X[K]`, `S`, `L`, then `X[K₁₀]` alone
+/// (RFC 7801 §4.5.1).
+const FULL_ROUNDS: usize = ROUND_KEYS - 1;
+
 /// The key schedule runs 32 Feistel steps, emitting a pair of round keys
 /// every eighth step (RFC 7801 §4.4): `K₁, K₂` are the key itself, and each
 /// of the four groups yields the next two.
@@ -119,9 +123,9 @@ const L_COEFF: [u8; BLOCK_BYTES] = [
 ];
 
 const fn build_l_tables() -> [[u8; 256]; BLOCK_BYTES] {
-    let mut t = [[0u8; 256]; 16];
+    let mut t = [[0u8; 256]; BLOCK_BYTES];
     let mut i = 0usize;
-    while i < 16 {
+    while i < BLOCK_BYTES {
         let mut v = 0u8;
         loop {
             t[i][v as usize] = gf_mul_const(L_COEFF[i], v);
@@ -169,7 +173,7 @@ static L_TABLES: [[u8; 256]; BLOCK_BYTES] = build_l_tables();
 const fn l_func_const(block: &[u8; BLOCK_BYTES]) -> u8 {
     let mut r = 0u8;
     let mut i = 0;
-    while i < 16 {
+    while i < BLOCK_BYTES {
         r ^= gf_mul_const(L_COEFF[i], block[i]);
         i += 1;
     }
@@ -179,9 +183,9 @@ const fn l_func_const(block: &[u8; BLOCK_BYTES]) -> u8 {
 /// Const L = R¹⁶ (compile-time only).
 const fn apply_l_const(mut block: [u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
     let mut n = 0;
-    while n < 16 {
+    while n < BLOCK_BYTES {
         let lc = l_func_const(&block);
-        let mut i = 15;
+        let mut i = BLOCK_BYTES - 1;
         while i > 0 {
             block[i] = block[i - 1];
             i -= 1;
@@ -195,16 +199,16 @@ const fn apply_l_const(mut block: [u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
 /// Const L⁻¹ = (R⁻¹)¹⁶ (compile-time only).
 const fn apply_l_inv_const(mut block: [u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
     let mut n = 0;
-    while n < 16 {
+    while n < BLOCK_BYTES {
         let mut sum = 0u8;
         let mut i = 0;
-        while i < 15 {
+        while i < BLOCK_BYTES - 1 {
             sum ^= gf_mul_const(L_COEFF[i], block[i + 1]);
             i += 1;
         }
         let new_last = block[0] ^ sum;
         let mut j = 0;
-        while j < 15 {
+        while j < BLOCK_BYTES - 1 {
             block[j] = block[j + 1];
             j += 1;
         }
@@ -221,10 +225,10 @@ const fn apply_l_inv_const(mut block: [u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
 /// vector with value 1 at position `i`; by GF(2⁸)-linearity the contribution of
 /// input byte value `v` at position `i` is `v · col[i]` componentwise.
 const fn build_fused_tables(inv: bool) -> [[u128; 256]; BLOCK_BYTES] {
-    let mut col = [[0u8; 16]; 16];
+    let mut col = [[0u8; BLOCK_BYTES]; BLOCK_BYTES];
     let mut i = 0;
-    while i < 16 {
-        let mut e = [0u8; 16];
+    while i < BLOCK_BYTES {
+        let mut e = [0u8; BLOCK_BYTES];
         e[i] = 1;
         col[i] = if inv {
             apply_l_inv_const(e)
@@ -234,9 +238,9 @@ const fn build_fused_tables(inv: bool) -> [[u128; 256]; BLOCK_BYTES] {
         i += 1;
     }
 
-    let mut t = [[0u128; 256]; 16];
+    let mut t = [[0u128; 256]; BLOCK_BYTES];
     let mut idx = 0;
-    while idx < 16 {
+    while idx < BLOCK_BYTES {
         let mut x = 0u16;
         while x < 256 {
             let s = if inv {
@@ -244,9 +248,9 @@ const fn build_fused_tables(inv: bool) -> [[u128; 256]; BLOCK_BYTES] {
             } else {
                 PI[x as usize]
             };
-            let mut bytes = [0u8; 16];
+            let mut bytes = [0u8; BLOCK_BYTES];
             let mut j = 0;
-            while j < 16 {
+            while j < BLOCK_BYTES {
                 bytes[j] = gf_mul_const(s, col[idx][j]);
                 j += 1;
             }
@@ -414,15 +418,15 @@ fn apply_l_inv_ct(block: &mut [u8; BLOCK_BYTES]) {
 // using constants C₁–C₃₂.
 
 fn round_const(i: u8) -> [u8; BLOCK_BYTES] {
-    let mut v = [0u8; 16];
-    v[15] = i;
+    let mut v = [0u8; BLOCK_BYTES];
+    v[BLOCK_BYTES - 1] = i;
     apply_l(&mut v);
     v
 }
 
 fn round_const_ct(i: u8) -> [u8; BLOCK_BYTES] {
-    let mut v = [0u8; 16];
-    v[15] = i;
+    let mut v = [0u8; BLOCK_BYTES];
+    v[BLOCK_BYTES - 1] = i;
     apply_l_ct(&mut v);
     v
 }
@@ -504,15 +508,14 @@ fn key_schedule_ct(key: &[u8; KEY_BYTES], rk: &mut [[u8; BLOCK_BYTES]; ROUND_KEY
 /// Kuznyechik (Grasshopper) block cipher — RFC 7801 / GOST R 34.12-2015,
 /// fast software path.
 ///
-/// 128-bit block, 256-bit key.  Pure Rust, no unsafe, no heap allocation.
-/// The rounds run through the fused S∘L tables, indexed by secret state
+/// 128-bit block, 256-bit key. The rounds run through the fused S∘L tables, indexed by secret state
 /// bytes: not constant-time (see the table comments); [`GrasshopperCt`] is
 /// the constant-time path.
 pub struct Grasshopper {
     rk: [[u8; BLOCK_BYTES]; ROUND_KEYS],
     /// `dk[i] = L⁻¹(rk[i])` for i = 1..=8, used by the fully-fused decryption
-    /// path (index 0 is unused). Derived key material — zeroized on drop.
-    dk: [[u8; BLOCK_BYTES]; 9],
+    /// path (index 0 is unused). Derived key material, zeroized on drop.
+    dk: [[u8; BLOCK_BYTES]; FULL_ROUNDS],
 }
 
 impl Grasshopper {
@@ -522,13 +525,13 @@ impl Grasshopper {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Grasshopper {
-            rk: [[0u8; 16]; 10],
-            dk: [[0u8; 16]; 9],
+            rk: [[0u8; BLOCK_BYTES]; ROUND_KEYS],
+            dk: [[0u8; BLOCK_BYTES]; FULL_ROUNDS],
         };
         key_schedule(key, &mut cipher.rk);
         // L⁻¹-transformed round keys for the restructured decryption that
         // uses the fused inverse table (see `decrypt_block`).
-        for i in 1..9 {
+        for i in 1..FULL_ROUNDS {
             cipher.dk[i] = cipher.rk[i];
             apply_l_inv(&mut cipher.dk[i]);
         }
@@ -546,12 +549,12 @@ impl Grasshopper {
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
         let mut s = *block;
-        for round_key in &self.rk[..9] {
+        for round_key in &self.rk[..FULL_ROUNDS] {
             xor_block(&mut s, round_key);
             // Fused S then L: one round in 16 u128 lookups instead of 256.
             s = fused_round(&LS_ENC, &s).to_be_bytes();
         }
-        xor_block(&mut s, &self.rk[9]);
+        xor_block(&mut s, &self.rk[FULL_ROUNDS]);
         s
     }
 
@@ -568,12 +571,12 @@ impl Grasshopper {
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
         let mut s = *block;
-        xor_block(&mut s, &self.rk[9]);
+        xor_block(&mut s, &self.rk[FULL_ROUNDS]);
         // v₀ = L⁻¹(c ⊕ K₁₀). Since LS_DEC folds in S⁻¹, feed it S(c ⊕ K₁₀) so the
         // S⁻¹ cancels, leaving a pure L⁻¹ via the fused table.
         apply_s(&mut s);
         s = fused_round(&LS_DEC, &s).to_be_bytes();
-        for i in (1..9).rev() {
+        for i in (1..FULL_ROUNDS).rev() {
             let acc = fused_round(&LS_DEC, &s) ^ u128::from_be_bytes(self.dk[i]);
             s = acc.to_be_bytes();
         }
@@ -598,7 +601,7 @@ impl GrasshopperCt {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = GrasshopperCt {
-            rk: [[0u8; 16]; 10],
+            rk: [[0u8; BLOCK_BYTES]; ROUND_KEYS],
         };
         key_schedule_ct(key, &mut cipher.rk);
         cipher
@@ -615,12 +618,12 @@ impl GrasshopperCt {
     #[must_use]
     pub fn encrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
         let mut s = *block;
-        for round_key in &self.rk[..9] {
+        for round_key in &self.rk[..FULL_ROUNDS] {
             xor_block(&mut s, round_key);
             apply_s_ct(&mut s);
             apply_l_ct(&mut s);
         }
-        xor_block(&mut s, &self.rk[9]);
+        xor_block(&mut s, &self.rk[FULL_ROUNDS]);
         s
     }
 
@@ -628,8 +631,8 @@ impl GrasshopperCt {
     #[must_use]
     pub fn decrypt_block(&self, block: &[u8; BLOCK_BYTES]) -> [u8; BLOCK_BYTES] {
         let mut s = *block;
-        xor_block(&mut s, &self.rk[9]);
-        for i in (0..9).rev() {
+        xor_block(&mut s, &self.rk[FULL_ROUNDS]);
+        for i in (0..FULL_ROUNDS).rev() {
             apply_l_inv_ct(&mut s);
             apply_s_inv_ct(&mut s);
             xor_block(&mut s, &self.rk[i]);

@@ -115,9 +115,6 @@ fn inv_sbox_layer_ct(state: u64) -> u64 {
 /// destination and set that bit in the output.
 #[inline]
 fn p_layer(state: u64) -> u64 {
-    // PRESENT bit permutation:
-    // P(i) = 16*i mod 63 for i in [0, 62], and P(63) = 63.
-    // (Bogdanov et al., CHES 2007; ISO/IEC 29192-2.)
     let mut out = 0u64;
     let mut bit = 0usize;
     while bit < BLOCK_BITS - 1 {
@@ -151,30 +148,30 @@ fn inv_p_layer(state: u64) -> u64 {
 fn present_encrypt(state: u64, round_keys: &[u64; ROUND_KEYS]) -> u64 {
     let mut s = state;
     let mut round = 0usize;
-    while round < 31 {
+    while round < ROUNDS {
         s ^= round_keys[round];
         s = sbox_layer(s);
         s = p_layer(s);
         round += 1;
     }
-    s ^ round_keys[31]
+    s ^ round_keys[ROUNDS]
 }
 
 fn present_encrypt_ct(state: u64, round_keys: &[u64; ROUND_KEYS]) -> u64 {
     let mut s = state;
     let mut round = 0usize;
-    while round < 31 {
+    while round < ROUNDS {
         s ^= round_keys[round];
         s = sbox_layer_ct(s);
         s = p_layer(s);
         round += 1;
     }
-    s ^ round_keys[31]
+    s ^ round_keys[ROUNDS]
 }
 
 fn present_decrypt(state: u64, round_keys: &[u64; ROUND_KEYS]) -> u64 {
-    let mut s = state ^ round_keys[31];
-    let mut round = 31usize;
+    let mut s = state ^ round_keys[ROUNDS];
+    let mut round = ROUNDS;
     while round > 0 {
         round -= 1;
         s = inv_p_layer(s);
@@ -185,8 +182,8 @@ fn present_decrypt(state: u64, round_keys: &[u64; ROUND_KEYS]) -> u64 {
 }
 
 fn present_decrypt_ct(state: u64, round_keys: &[u64; ROUND_KEYS]) -> u64 {
-    let mut s = state ^ round_keys[31];
-    let mut round = 31usize;
+    let mut s = state ^ round_keys[ROUNDS];
+    let mut round = ROUNDS;
     while round > 0 {
         round -= 1;
         s = inv_p_layer(s);
@@ -281,7 +278,7 @@ impl Present80 {
     #[must_use]
     pub fn new(key: &[u8; KEY80_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u64; 32],
+            round_keys: [0u64; ROUND_KEYS],
         };
         expand_round_keys_80(key, sbox_fast_nibble, &mut cipher.round_keys);
         cipher
@@ -323,7 +320,7 @@ impl Present80Ct {
     #[must_use]
     pub fn new(key: &[u8; KEY80_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u64; 32],
+            round_keys: [0u64; ROUND_KEYS],
         };
         expand_round_keys_80(key, sbox_ct_nibble, &mut cipher.round_keys);
         cipher
@@ -367,7 +364,7 @@ impl Present128 {
     #[must_use]
     pub fn new(key: &[u8; KEY128_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u64; 32],
+            round_keys: [0u64; ROUND_KEYS],
         };
         expand_round_keys_128(key, sbox_fast_nibble, &mut cipher.round_keys);
         cipher
@@ -409,7 +406,7 @@ impl Present128Ct {
     #[must_use]
     pub fn new(key: &[u8; KEY128_BYTES]) -> Self {
         let mut cipher = Self {
-            round_keys: [0u64; 32],
+            round_keys: [0u64; ROUND_KEYS],
         };
         expand_round_keys_128(key, sbox_ct_nibble, &mut cipher.round_keys);
         cipher

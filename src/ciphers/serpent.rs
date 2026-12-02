@@ -40,8 +40,6 @@
 
 use crate::ct::zeroize_slice;
 
-// Serpent key-schedule constant PHI = floor(2^32 * (sqrt(5)-1)/2).
-
 /// Block size in bytes: Serpent is a 128-bit block cipher, held as four
 /// 32-bit words (paper §2).
 const BLOCK_BYTES: usize = 16;
@@ -67,6 +65,8 @@ const SBOX_COUNT: usize = 8;
 const PREKEY_SEED_WORDS: usize = PADDED_KEY_BYTES / WORD_BYTES;
 const PREKEY_WORDS: usize = PREKEY_SEED_WORDS + STATE_WORDS * ROUND_KEYS;
 
+/// The key schedule's φ, "the fractional part of the golden ratio
+/// (√5 + 1)/2" (paper §4): floor(2^32 · (√5 − 1)/2).
 const PHI: u32 = 0x9E37_79B9;
 
 // S-boxes from the Serpent AES submission (Anderson/Biham/Knudsen, 1998).
@@ -94,9 +94,9 @@ const INV_SBOXES: [[u8; 16]; SBOX_COUNT] = [
 ];
 
 const fn build_sboxes_anf(sboxes: &[[u8; 16]; SBOX_COUNT]) -> [[u16; STATE_WORDS]; SBOX_COUNT] {
-    let mut out = [[0u16; 4]; 8];
+    let mut out = [[0u16; STATE_WORDS]; SBOX_COUNT];
     let mut i = 0usize;
-    while i < 8 {
+    while i < SBOX_COUNT {
         out[i] = crate::ct::build_nibble_sbox_anf(&sboxes[i]);
         i += 1;
     }
@@ -108,22 +108,21 @@ const INV_SBOXES_ANF: [[u16; STATE_WORDS]; SBOX_COUNT] = build_sboxes_anf(&INV_S
 
 /// Apply one 4-bit S-box to all 32 bitslice lanes at once, word-parallel.
 ///
-/// **Bitslice representation.**  Serpent stores one 128-bit block as four 32-bit
-/// words `[x0, x1, x2, x3]`.  Bit `i` of word `j` is the `j`th input bit of the
-/// `i`th of the 32 parallel 4-bit S-box "lanes" (`x0` = least-significant nibble
-/// bit).
+/// Serpent stores one 128-bit block as four 32-bit words `[x0, x1, x2, x3]`.
+/// Bit `i` of word `j` is the `j`th input bit of the `i`th of the 32 parallel
+/// 4-bit S-box lanes (`x0` holds the least significant bit of each nibble).
 ///
-/// **How it works.**  Every S-box output bit is a GF(2) multilinear polynomial
-/// (Algebraic Normal Form) in the four input bits.  `coeffs[j]` packs the ANF of
-/// output bit `j`: bit `m` is set iff monomial `m` is present, where `m` is the
-/// 4-bit subset mask over `{x0, x1, x2, x3}`.  Building the 16 monomial products
-/// once and XOR-accumulating the selected ones evaluates the S-box on all 32
-/// lanes simultaneously with a fixed sequence of word-wide `AND`/`XOR`s — no
-/// per-lane loop, no table read.
+/// Every S-box output bit is a GF(2) multilinear polynomial (algebraic normal
+/// form) in the four input bits. `coeffs[j]` packs the ANF of output bit `j`:
+/// bit `m` is set iff monomial `m` is present, where `m` is the 4-bit subset
+/// mask over `{x0, x1, x2, x3}`. Building the 16 monomial products once and
+/// XOR-accumulating the selected ones evaluates the S-box on all 32 lanes
+/// with a fixed sequence of word-wide `AND`s and `XOR`s, with no per-lane
+/// loop and no table read.
 ///
 /// The operation sequence and memory-access pattern depend only on the
 /// (public) round-selected `coeffs`, never on block or key data, so this is
-/// constant-time.  The `coeffs` are compile-time constants from
+/// constant-time. The `coeffs` are compile-time constants from
 /// [`crate::ct::build_nibble_sbox_anf`], so the output is bit-for-bit identical
 /// to a direct table lookup.
 #[inline]
@@ -172,12 +171,12 @@ fn apply_sbox_words(words: [u32; STATE_WORDS], coeffs: [u16; STATE_WORDS]) -> [u
 
 #[inline]
 fn apply_sbox_round(words: [u32; STATE_WORDS], round: usize) -> [u32; STATE_WORDS] {
-    apply_sbox_words(words, SBOXES_ANF[round & 7])
+    apply_sbox_words(words, SBOXES_ANF[round & (SBOX_COUNT - 1)])
 }
 
 #[inline]
 fn apply_inv_sbox_round(words: [u32; STATE_WORDS], round: usize) -> [u32; STATE_WORDS] {
-    apply_sbox_words(words, INV_SBOXES_ANF[round & 7])
+    apply_sbox_words(words, INV_SBOXES_ANF[round & (SBOX_COUNT - 1)])
 }
 
 /// Lane-by-lane table lookup: the S-box definition applied directly, kept as
@@ -239,16 +238,16 @@ fn inv_lt(words: [u32; STATE_WORDS]) -> [u32; STATE_WORDS] {
 #[inline]
 fn words_from_block(block: &[u8; BLOCK_BYTES]) -> [u32; STATE_WORDS] {
     [
-        u32::from_le_bytes(block[0..4].try_into().unwrap()),
-        u32::from_le_bytes(block[4..8].try_into().unwrap()),
-        u32::from_le_bytes(block[8..12].try_into().unwrap()),
-        u32::from_le_bytes(block[12..16].try_into().unwrap()),
+        u32::from_le_bytes(block[0..4].try_into().expect("four block bytes")),
+        u32::from_le_bytes(block[4..8].try_into().expect("four block bytes")),
+        u32::from_le_bytes(block[8..12].try_into().expect("four block bytes")),
+        u32::from_le_bytes(block[12..16].try_into().expect("four block bytes")),
     ]
 }
 
 #[inline]
 fn block_from_words(words: [u32; STATE_WORDS]) -> [u8; BLOCK_BYTES] {
-    let mut out = [0u8; 16];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&words[0].to_le_bytes());
     out[4..8].copy_from_slice(&words[1].to_le_bytes());
     out[8..12].copy_from_slice(&words[2].to_le_bytes());
@@ -275,7 +274,11 @@ fn expand_round_keys<const N: usize>(
     let mut i = 0usize;
     while i < PREKEY_SEED_WORDS {
         let off = WORD_BYTES * i;
-        words[i] = u32::from_le_bytes(padded[off..off + WORD_BYTES].try_into().unwrap());
+        words[i] = u32::from_le_bytes(
+            padded[off..off + WORD_BYTES]
+                .try_into()
+                .expect("four key bytes"),
+        );
         i += 1;
     }
     while i < PREKEY_WORDS {

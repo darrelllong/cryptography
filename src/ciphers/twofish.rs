@@ -20,7 +20,6 @@
 
 use crate::ct::zeroize_slice;
 
-// Twofish key-schedule stride constant from the submission.
 /// Twofish is a 128-bit block cipher held as four 32-bit words, with sixteen
 /// rounds and keys of 128, 192 or 256 bits (Schneier et al., §3).
 const BLOCK_BYTES: usize = 16;
@@ -41,7 +40,11 @@ const SUBKEYS: usize = WHITENING_SUBKEYS + 2 * ROUNDS;
 /// Bits in the field elements the MDS and RS matrices work over (§4.3).
 const FIELD_BITS: u32 = 8;
 
+/// ρ = 2^24 + 2^16 + 2^8 + 2^0 (§4.3.4): `i·ρ` is the byte `i` in all four
+/// positions of a word, the form in which the key schedule feeds its subkey
+/// index to `h`.
 const RHO: u32 = 0x0101_0101;
+
 // Twofish uses two GF(2^8) reduction polynomials, each held without its
 // leading x^8:
 // - MDS matrix multiply: v(x) = x^8 + x^6 + x^5 + x^3 + 1 (0x169)
@@ -59,7 +62,8 @@ const Q1_T1: [u8; 16] = [1, 14, 2, 11, 4, 12, 3, 7, 6, 13, 10, 5, 15, 9, 0, 8];
 const Q1_T2: [u8; 16] = [4, 12, 7, 5, 1, 6, 9, 10, 0, 14, 13, 8, 2, 11, 3, 15];
 const Q1_T3: [u8; 16] = [11, 9, 5, 1, 12, 3, 13, 14, 6, 4, 7, 15, 2, 0, 8, 10];
 
-// Reed-Solomon matrix used to compress each 64-bit key chunk into S-box key words.
+// Reed-Solomon matrix used to compress each 64-bit key chunk into S-box key
+// words (§4.3).
 const RS: [[u8; 8]; 4] = [
     [0x01, 0xA4, 0x55, 0x87, 0x5A, 0x58, 0xDB, 0x9E],
     [0xA4, 0x56, 0x82, 0xF3, 0x1E, 0xC6, 0x68, 0xE5],
@@ -67,7 +71,8 @@ const RS: [[u8; 8]; 4] = [
     [0xA4, 0x55, 0x87, 0x5A, 0x58, 0xDB, 0x9E, 0x03],
 ];
 
-// Maximum-distance-separable matrix for the `h()` output diffusion layer.
+// Maximum-distance-separable matrix for the `h()` output diffusion layer
+// (§4.2).
 const MDS: [[u8; 4]; 4] = [
     [0x01, 0xEF, 0x5B, 0x5B],
     [0x5B, 0xEF, 0xEF, 0x01],
@@ -306,7 +311,7 @@ impl KeyedTables {
         }
     }
 
-    /// FAST-path evaluation of the keyed `h()` via the precomputed tables.
+    /// Fast-path evaluation of the keyed `h()` via the precomputed tables.
     #[inline]
     fn h(&self, x: u32) -> u32 {
         let tables = &self.0;
@@ -328,7 +333,7 @@ impl Drop for KeyedTables {
 // The keyed function `h`: apply the per-byte cascade to each of the four input
 // bytes, then mix the results through the MDS matrix. The Ct path computes this
 // directly (with `use_ct`); the fast path precomputes it as tables via
-// `KeyedTables::build`, which maps the same `keyed_h_byte` over every input.
+// `KeyedTables::fill`, which maps the same `keyed_h_byte` over every input.
 fn h(x: u32, l: &[u32; 4], words: usize, use_ct: bool) -> u32 {
     let xb = x.to_le_bytes();
     let y = [
@@ -381,17 +386,17 @@ impl TwofishKey {
             me[word_idx] = u32::from_le_bytes(
                 key[word_idx * KEY_WORD_BYTES..word_idx * KEY_WORD_BYTES + WORD_BYTES]
                     .try_into()
-                    .unwrap(),
+                    .expect("four key bytes"),
             );
             mo[word_idx] = u32::from_le_bytes(
                 key[word_idx * KEY_WORD_BYTES + WORD_BYTES..(word_idx + 1) * KEY_WORD_BYTES]
                     .try_into()
-                    .unwrap(),
+                    .expect("four key bytes"),
             );
             let chunk: &[u8; KEY_WORD_BYTES] = key
                 [word_idx * KEY_WORD_BYTES..(word_idx + 1) * KEY_WORD_BYTES]
                 .try_into()
-                .unwrap();
+                .expect("eight key bytes");
             self.s[words - 1 - word_idx] = rs_encode(*chunk);
             word_idx += 1;
         }
@@ -438,13 +443,17 @@ impl TwofishKey {
         h_round: impl Fn(u32) -> u32,
         block: &[u8; BLOCK_BYTES],
     ) -> [u8; BLOCK_BYTES] {
-        let mut x0 = u32::from_le_bytes(block[0..4].try_into().unwrap()) ^ self.subkeys[0];
-        let mut x1 = u32::from_le_bytes(block[4..8].try_into().unwrap()) ^ self.subkeys[1];
-        let mut x2 = u32::from_le_bytes(block[8..12].try_into().unwrap()) ^ self.subkeys[2];
-        let mut x3 = u32::from_le_bytes(block[12..16].try_into().unwrap()) ^ self.subkeys[3];
+        let mut x0 =
+            u32::from_le_bytes(block[0..4].try_into().expect("four block bytes")) ^ self.subkeys[0];
+        let mut x1 =
+            u32::from_le_bytes(block[4..8].try_into().expect("four block bytes")) ^ self.subkeys[1];
+        let mut x2 = u32::from_le_bytes(block[8..12].try_into().expect("four block bytes"))
+            ^ self.subkeys[2];
+        let mut x3 = u32::from_le_bytes(block[12..16].try_into().expect("four block bytes"))
+            ^ self.subkeys[3];
 
         let mut round = 0usize;
-        while round < 8 {
+        while round < ROUNDS / 2 {
             // Two rounds are grouped per loop so the Feistel word swap stays
             // explicit without introducing a separate temporary block shuffle.
             let (f0, f1) = self.round_f(&h_round, x0, x1, 2 * round);
@@ -463,7 +472,7 @@ impl TwofishKey {
         let c2 = x0 ^ self.subkeys[6];
         let c3 = x1 ^ self.subkeys[7];
 
-        let mut out = [0u8; 16];
+        let mut out = [0u8; BLOCK_BYTES];
         out[0..4].copy_from_slice(&c0.to_le_bytes());
         out[4..8].copy_from_slice(&c1.to_le_bytes());
         out[8..12].copy_from_slice(&c2.to_le_bytes());
@@ -477,12 +486,16 @@ impl TwofishKey {
         h_round: impl Fn(u32) -> u32,
         block: &[u8; BLOCK_BYTES],
     ) -> [u8; BLOCK_BYTES] {
-        let mut x2 = u32::from_le_bytes(block[0..4].try_into().unwrap()) ^ self.subkeys[4];
-        let mut x3 = u32::from_le_bytes(block[4..8].try_into().unwrap()) ^ self.subkeys[5];
-        let mut x0 = u32::from_le_bytes(block[8..12].try_into().unwrap()) ^ self.subkeys[6];
-        let mut x1 = u32::from_le_bytes(block[12..16].try_into().unwrap()) ^ self.subkeys[7];
+        let mut x2 =
+            u32::from_le_bytes(block[0..4].try_into().expect("four block bytes")) ^ self.subkeys[4];
+        let mut x3 =
+            u32::from_le_bytes(block[4..8].try_into().expect("four block bytes")) ^ self.subkeys[5];
+        let mut x0 = u32::from_le_bytes(block[8..12].try_into().expect("four block bytes"))
+            ^ self.subkeys[6];
+        let mut x1 = u32::from_le_bytes(block[12..16].try_into().expect("four block bytes"))
+            ^ self.subkeys[7];
 
-        let mut round = 8usize;
+        let mut round = ROUNDS / 2;
         while round > 0 {
             round -= 1;
 
@@ -502,7 +515,7 @@ impl TwofishKey {
         let p2 = x2 ^ self.subkeys[2];
         let p3 = x3 ^ self.subkeys[3];
 
-        let mut out = [0u8; 16];
+        let mut out = [0u8; BLOCK_BYTES];
         out[0..4].copy_from_slice(&p0.to_le_bytes());
         out[4..8].copy_from_slice(&p1.to_le_bytes());
         out[8..12].copy_from_slice(&p2.to_le_bytes());
@@ -537,7 +550,7 @@ macro_rules! define_twofish_type {
             #[must_use]
             pub fn new(key: &[u8; $key_len]) -> Self {
                 let mut cipher = Self {
-                    key: TwofishKey::empty($key_len / 8),
+                    key: TwofishKey::empty($key_len / KEY_WORD_BYTES),
                     tables: KeyedTables::empty(),
                 };
                 cipher.key.expand(key, false);
@@ -583,7 +596,7 @@ macro_rules! define_twofish_type {
             #[must_use]
             pub fn new(key: &[u8; $key_len]) -> Self {
                 let mut cipher = Self {
-                    key: TwofishKey::empty($key_len / 8),
+                    key: TwofishKey::empty($key_len / KEY_WORD_BYTES),
                 };
                 cipher.key.expand(key, true);
                 cipher

@@ -8,7 +8,8 @@
 //! ChaCha-like form so the state words remain easy to compare directly against
 //! the published eSTREAM-family vectors.
 
-// Salsa20 specification constants for 256-bit (`sigma`) and 128-bit (`tau`) keys.
+use super::chacha20::load_u32_le;
+
 /// Salsa20's state is sixteen 32-bit words, and one permutation of it yields
 /// a 64-byte keystream block (Bernstein, "Salsa20 specification", §§4–8).
 const STATE_WORDS: usize = 16;
@@ -23,15 +24,10 @@ const KEY_BYTES: usize = 32;
 const SHORT_KEY_BYTES: usize = 16;
 const NONCE_BYTES: usize = 8;
 
+/// The constant strings: `sigma` goes with a 256-bit key and `tau` with a
+/// 128-bit key.
 const SIGMA: [u8; 16] = *b"expand 32-byte k";
 const TAU: [u8; 16] = *b"expand 16-byte k";
-
-#[inline]
-fn load_u32_le(bytes: &[u8]) -> u32 {
-    let mut tmp = [0u8; 4];
-    tmp.copy_from_slice(bytes);
-    u32::from_le_bytes(tmp)
-}
 
 #[inline]
 fn quarter_round(y0: &mut u32, y1: &mut u32, y2: &mut u32, y3: &mut u32) {
@@ -82,8 +78,8 @@ fn salsa20_block(state: &[u32; STATE_WORDS]) -> [u8; BLOCK_BYTES] {
     }
 
     let mut out = [0u8; BLOCK_BYTES];
-    for i in 0..16 {
-        out[4 * i..4 * i + 4].copy_from_slice(&x[i].wrapping_add(state[i]).to_le_bytes());
+    for (bytes, (word, input)) in out.chunks_exact_mut(WORD_BYTES).zip(x.iter().zip(state)) {
+        bytes.copy_from_slice(&word.wrapping_add(*input).to_le_bytes());
     }
     // The permuted working copy differs from the keystream block by exactly
     // the input state, so together they would give back the key.
@@ -95,7 +91,17 @@ fn salsa20_block(state: &[u32; STATE_WORDS]) -> [u8; BLOCK_BYTES] {
 /// `sigma` constants, 16 bytes with `tau`.
 #[inline]
 fn is_valid_key_len(len: usize) -> bool {
-    len == 16 || len == 32
+    len == SHORT_KEY_BYTES || len == KEY_BYTES
+}
+
+/// The 64-bit block counter as state words 8 (low half) and 9 (high half).
+#[inline]
+fn counter_words(counter: u64) -> [u32; 2] {
+    let bytes = counter.to_le_bytes();
+    [
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+    ]
 }
 
 #[inline]
@@ -113,22 +119,9 @@ fn key_setup(key: &[u8], nonce: [u8; NONCE_BYTES], counter: u64) -> [u32; STATE_
     let k1 = if key.len() == KEY_BYTES {
         &key[SHORT_KEY_BYTES..KEY_BYTES]
     } else {
-        &key[..16]
+        k0
     };
-
-    let counter_bytes = counter.to_le_bytes();
-    let counter_low = u32::from_le_bytes([
-        counter_bytes[0],
-        counter_bytes[1],
-        counter_bytes[2],
-        counter_bytes[3],
-    ]);
-    let counter_high = u32::from_le_bytes([
-        counter_bytes[4],
-        counter_bytes[5],
-        counter_bytes[6],
-        counter_bytes[7],
-    ]);
+    let [counter_low, counter_high] = counter_words(counter);
 
     [
         load_u32_le(&constants[0..4]),
@@ -188,8 +181,8 @@ impl Salsa20 {
     pub fn with_counter(key: &[u8], nonce: &[u8; NONCE_BYTES], counter: u64) -> Self {
         Self {
             state: key_setup(key, *nonce, counter),
-            block: [0u8; 64],
-            offset: 64,
+            block: [0u8; BLOCK_BYTES],
+            offset: BLOCK_BYTES,
         }
     }
 
@@ -220,8 +213,8 @@ impl Salsa20 {
         );
         Self {
             state: state.expect("state was built when the key length was valid"),
-            block: [0u8; 64],
-            offset: 64,
+            block: [0u8; BLOCK_BYTES],
+            offset: BLOCK_BYTES,
         }
     }
 
@@ -239,12 +232,13 @@ impl Salsa20 {
     pub fn apply_keystream(&mut self, buf: &mut [u8]) {
         let mut done = 0usize;
         while done < buf.len() {
-            if self.offset == 64 {
+            if self.offset == BLOCK_BYTES {
                 self.refill();
             }
-            let take = core::cmp::min(64 - self.offset, buf.len() - done);
-            for i in 0..take {
-                buf[done + i] ^= self.block[self.offset + i];
+            let take = core::cmp::min(BLOCK_BYTES - self.offset, buf.len() - done);
+            let keystream = &self.block[self.offset..self.offset + take];
+            for (b, k) in buf[done..done + take].iter_mut().zip(keystream) {
+                *b ^= k;
             }
             self.offset += take;
             done += take;
@@ -257,7 +251,7 @@ impl Salsa20 {
     }
 
     /// Return the next 64 bytes of keystream, respecting the current stream position.
-    pub fn keystream_block(&mut self) -> [u8; 64] {
+    pub fn keystream_block(&mut self) -> [u8; BLOCK_BYTES] {
         let mut out = [0u8; BLOCK_BYTES];
         self.apply_keystream(&mut out);
         out
@@ -265,21 +259,9 @@ impl Salsa20 {
 
     /// Seek to a 64-byte block boundary.
     pub fn set_counter(&mut self, counter: u64) {
-        let counter_bytes = counter.to_le_bytes();
-        self.state[8] = u32::from_le_bytes([
-            counter_bytes[0],
-            counter_bytes[1],
-            counter_bytes[2],
-            counter_bytes[3],
-        ]);
-        self.state[9] = u32::from_le_bytes([
-            counter_bytes[4],
-            counter_bytes[5],
-            counter_bytes[6],
-            counter_bytes[7],
-        ]);
+        [self.state[8], self.state[9]] = counter_words(counter);
         crate::ct::zeroize_slice(self.block.as_mut_slice());
-        self.offset = 64;
+        self.offset = BLOCK_BYTES;
     }
 }
 

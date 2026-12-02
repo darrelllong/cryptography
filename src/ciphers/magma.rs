@@ -8,11 +8,6 @@
 //! which is enough to remove secret-indexed lookups from the round function
 //! while keeping the implementation compact.
 
-// ── S-boxes (RFC 8891 §4.1) ────────────────────────────────────────────────
-//
-// Eight 4-bit bijections Pi'_0 .. Pi'_7.
-// Pi'_i processes nibble i of the 32-bit word (nibble 0 = bits [3:0]).
-
 /// Magma is a 64-bit block cipher with a 256-bit key (GOST R 34.12-2015 §5.1),
 /// read as eight 32-bit key words.
 const BLOCK_BYTES: usize = 8;
@@ -27,6 +22,11 @@ const FORWARD_ROUNDS: usize = 3 * KEY_WORDS;
 
 /// The eight four-bit S-boxes of the substitution layer (§5.1.2).
 const SBOX_COUNT: usize = 8;
+
+// ── S-boxes (RFC 8891 §4.1) ────────────────────────────────────────────────
+//
+// Eight 4-bit bijections Pi'_0 .. Pi'_7.
+// Pi'_i processes nibble i of the 32-bit word (nibble 0 = bits [3:0]).
 
 const PI: [[u8; 16]; SBOX_COUNT] = [
     [12, 4, 6, 2, 10, 5, 11, 9, 14, 8, 13, 7, 0, 3, 15, 1], // Pi'_0
@@ -366,7 +366,7 @@ fn build_round_keys(key: &[u8; KEY_BYTES], enc: &mut [u32; ROUNDS], dec: &mut [u
         k[i] = u32::from_be_bytes(
             key[WORD_BYTES * i..WORD_BYTES * (i + 1)]
                 .try_into()
-                .unwrap(),
+                .expect("four key bytes"),
         );
     }
 
@@ -391,39 +391,39 @@ fn build_round_keys(key: &[u8; KEY_BYTES], enc: &mut [u32; ROUNDS], dec: &mut [u
 // Round 32:   G*[k](a₁, a₀) = (g[k](a₀) ⊕ a₁) || a₀  — apply, no swap
 
 fn magma_core(block: [u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] {
-    let mut a1 = u32::from_be_bytes(block[0..4].try_into().unwrap()); // upper
-    let mut a0 = u32::from_be_bytes(block[4..8].try_into().unwrap()); // lower
+    let mut a1 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes")); // upper
+    let mut a0 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes")); // lower
 
-    for &round_key in rk.iter().take(31) {
+    for &round_key in rk.iter().take(ROUNDS - 1) {
         let tmp = g(round_key, a0) ^ a1;
         a1 = a0;
         a0 = tmp;
     }
 
     // G* (final round — no swap)
-    let c1 = g(rk[31], a0) ^ a1; // upper half of output
+    let c1 = g(rk[ROUNDS - 1], a0) ^ a1; // upper half of output
     let c0 = a0; // lower half of output
 
-    let mut out = [0u8; 8];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&c1.to_be_bytes());
     out[4..8].copy_from_slice(&c0.to_be_bytes());
     out
 }
 
 fn magma_core_ct(block: [u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYTES] {
-    let mut a1 = u32::from_be_bytes(block[0..4].try_into().unwrap());
-    let mut a0 = u32::from_be_bytes(block[4..8].try_into().unwrap());
+    let mut a1 = u32::from_be_bytes(block[0..4].try_into().expect("four block bytes"));
+    let mut a0 = u32::from_be_bytes(block[4..8].try_into().expect("four block bytes"));
 
-    for &round_key in rk.iter().take(31) {
+    for &round_key in rk.iter().take(ROUNDS - 1) {
         let tmp = g_ct(round_key, a0) ^ a1;
         a1 = a0;
         a0 = tmp;
     }
 
-    let c1 = g_ct(rk[31], a0) ^ a1;
+    let c1 = g_ct(rk[ROUNDS - 1], a0) ^ a1;
     let c0 = a0;
 
-    let mut out = [0u8; 8];
+    let mut out = [0u8; BLOCK_BYTES];
     out[0..4].copy_from_slice(&c1.to_be_bytes());
     out[4..8].copy_from_slice(&c0.to_be_bytes());
     out
@@ -433,7 +433,7 @@ fn magma_core_ct(block: [u8; BLOCK_BYTES], rk: &[u32; ROUNDS]) -> [u8; BLOCK_BYT
 
 /// Magma block cipher — RFC 8891 / GOST R 34.12-2015.
 ///
-/// 64-bit block, 256-bit key.  Pure Rust, no unsafe, no heap allocation.
+/// 64-bit block, 256-bit key.
 pub struct Magma {
     enc_rk: [u32; ROUNDS],
     dec_rk: [u32; ROUNDS],
@@ -444,8 +444,8 @@ impl Magma {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = Magma {
-            enc_rk: [0u32; 32],
-            dec_rk: [0u32; 32],
+            enc_rk: [0u32; ROUNDS],
+            dec_rk: [0u32; ROUNDS],
         };
         build_round_keys(key, &mut cipher.enc_rk, &mut cipher.dec_rk);
         cipher
@@ -486,8 +486,8 @@ impl MagmaCt {
     #[must_use]
     pub fn new(key: &[u8; KEY_BYTES]) -> Self {
         let mut cipher = MagmaCt {
-            enc_rk: [0u32; 32],
-            dec_rk: [0u32; 32],
+            enc_rk: [0u32; ROUNDS],
+            dec_rk: [0u32; ROUNDS],
         };
         build_round_keys(key, &mut cipher.enc_rk, &mut cipher.dec_rk);
         cipher

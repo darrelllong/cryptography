@@ -1,6 +1,6 @@
-// Generated directly from RFC 2144 Appendix A.
+// The S-boxes S1 to S8 of RFC 2144 Appendix A.
 #[rustfmt::skip]
-pub(crate) const S1: [u32; 256] = [
+const S1: [u32; 256] = [
     0x30fb_40d4, 0x9fa0_ff0b, 0x6bec_cd2f, 0x3f25_8c7a,
     0x1e21_3f2f, 0x9c00_4dd3, 0x6003_e540, 0xcf9f_c949,
     0xbfd4_af27, 0x88bb_bdb5, 0xe203_4090, 0x98d0_9675,
@@ -67,7 +67,7 @@ pub(crate) const S1: [u32; 256] = [
     0x427b_169c, 0x5ac9_f049, 0xdd8f_0f00, 0x5c81_65bf,
 ];
 
-pub(crate) const S2: [u32; 256] = [
+const S2: [u32; 256] = [
     0x1f20_1094, 0xef0b_a75b, 0x69e3_cf7e, 0x393f_4380,
     0xfe61_cf7a, 0xeec5_207a, 0x5588_9c94, 0x72fc_0651,
     0xada7_ef79, 0x4e1d_7235, 0xd55a_63ce, 0xde04_36ba,
@@ -134,7 +134,7 @@ pub(crate) const S2: [u32; 256] = [
     0x7160_a539, 0x73bf_be70, 0x8387_7605, 0x4523_ecf1,
 ];
 
-pub(crate) const S3: [u32; 256] = [
+const S3: [u32; 256] = [
     0x8def_c240, 0x25fa_5d9f, 0xeb90_3dbf, 0xe810_c907,
     0x4760_7fff, 0x369f_e44b, 0x8c1f_c644, 0xaece_ca90,
     0xbeb1_f9bf, 0xeefb_caea, 0xe8cf_1950, 0x51df_07ae,
@@ -201,7 +201,7 @@ pub(crate) const S3: [u32; 256] = [
     0xdfef_4636, 0xa133_c501, 0xe9d3_531c, 0xee35_3783,
 ];
 
-pub(crate) const S4: [u32; 256] = [
+const S4: [u32; 256] = [
     0x9db3_0420, 0x1fb6_e9de, 0xa7be_7bef, 0xd273_a298,
     0x4a4f_7bdb, 0x64ad_8c57, 0x8551_0443, 0xfa02_0ed1,
     0x7e28_7aff, 0xe60f_b663, 0x095f_35a1, 0x79eb_f120,
@@ -268,7 +268,7 @@ pub(crate) const S4: [u32; 256] = [
     0x13ec_f0b0, 0xd3ff_b372, 0x3f85_c5c1, 0x0aef_7ed2,
 ];
 
-pub(crate) const S5: [u32; 256] = [
+const S5: [u32; 256] = [
     0x7ec9_0c04, 0x2c6e_74b9, 0x9b0e_66df, 0xa633_7911,
     0xb86a_7fff, 0x1dd3_58f5, 0x44dd_9d44, 0x1731_167f,
     0x08fb_f1fa, 0xe7f5_11cc, 0xd205_1b00, 0x735a_ba00,
@@ -335,7 +335,7 @@ pub(crate) const S5: [u32; 256] = [
     0x5e76_ffa8, 0xb153_4546, 0x6d47_de08, 0xefe9_e7d4,
 ];
 
-pub(crate) const S6: [u32; 256] = [
+const S6: [u32; 256] = [
     0xf6fa_8f9d, 0x2cac_6ce1, 0x4ca3_4867, 0xe233_7f7c,
     0x95db_08e7, 0x0168_43b4, 0xeced_5cbc, 0x3255_53ac,
     0xbf9f_0960, 0xdfa1_e2ed, 0x83f0_579d, 0x63ed_86b9,
@@ -402,7 +402,7 @@ pub(crate) const S6: [u32; 256] = [
     0x4839_2905, 0xa65b_1db8, 0x851c_97bd, 0xd675_cf2f,
 ];
 
-pub(crate) const S7: [u32; 256] = [
+const S7: [u32; 256] = [
     0x85e0_4019, 0x332b_f567, 0x662d_bfff, 0xcfc6_5693,
     0x2a8d_7f6f, 0xab9b_c912, 0xde60_08a1, 0x2028_da1f,
     0x0227_bce7, 0x4d64_2916, 0x18fa_c300, 0x50f1_8b82,
@@ -469,7 +469,7 @@ pub(crate) const S7: [u32; 256] = [
     0xf2a2_79c7, 0x94e0_1be8, 0x9071_6f4b, 0x954b_8aa3,
 ];
 
-pub(crate) const S8: [u32; 256] = [
+const S8: [u32; 256] = [
     0xe216_300d, 0xbbdd_fffc, 0xa7eb_dabd, 0x3564_8095,
     0x7789_f8b7, 0xe6c1_121b, 0x0e24_1600, 0x052c_e8b5,
     0x11a9_cfb0, 0xe595_2f11, 0xece7_990a, 0x9386_d174,
