@@ -121,6 +121,38 @@ pub(crate) fn private_key_to_pkcs8(
     der
 }
 
+/// What the ML-KEM and ML-DSA tests share for the examples of RFC 9935 and
+/// RFC 9881 Appendix C.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use crate::public_key::pkix::OneAsymmetricKey;
+
+    /// The identifier octet of the private-key `CHOICE` alternative inside the
+    /// DER `OneAsymmetricKey` `der`: 0x80 seed, 0x04 expandedKey, 0x30 both.
+    pub(crate) fn private_key_alternative(der: &[u8]) -> u8 {
+        OneAsymmetricKey::from_der(der)
+            .expect("OneAsymmetricKey")
+            .private_key()[0]
+    }
+
+    /// The textual encoding printed under `heading` in `extract`, an appendix
+    /// saved under `tests/vectors/`: the lines after the heading, through the
+    /// post-encapsulation boundary.
+    pub(crate) fn pem_under_heading<'a>(extract: &'a str, heading: &str) -> &'a str {
+        let marker = format!("\n{heading}\n");
+        let start = extract
+            .find(&marker)
+            .unwrap_or_else(|| panic!("no {heading:?} in the extract"))
+            + marker.len();
+        let text = &extract[start..];
+        let boundary = text
+            .find("-----END ")
+            .expect("a post-encapsulation boundary");
+        let end = boundary + text[boundary..].find('\n').expect("a line end") + 1;
+        &text[..end]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::PrivateKeyChoice;

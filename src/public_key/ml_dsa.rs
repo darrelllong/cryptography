@@ -2640,6 +2640,7 @@ fn use_hint(p: Profile, h: i32, r: i32) -> i32 {
 mod tests {
     use super::*;
     use crate::public_key::io::der_octet_string;
+    use crate::public_key::ml_pkix::test_support::{pem_under_heading, private_key_alternative};
     use crate::public_key::pkix::NULL_PARAMETERS;
     use crate::test_utils::{decode_hex, openssl3, parse_vector_map, ScratchFile, Xorshift64Star};
     use std::collections::HashMap;
@@ -3937,14 +3938,6 @@ mod tests {
         (MlDsaParameterSet::MlDsa87, "ML-DSA-87", 3),
     ];
 
-    /// The identifier octet of the private-key `CHOICE` alternative inside the
-    /// DER `OneAsymmetricKey` `der`: 0x80 seed, 0x04 expandedKey, 0x30 both.
-    fn private_key_alternative(der: &[u8]) -> u8 {
-        OneAsymmetricKey::from_der(der)
-            .expect("OneAsymmetricKey")
-            .private_key()[0]
-    }
-
     #[test]
     fn an_expanded_key_with_s1_out_of_range_is_refused_when_t0_and_tr_agree() {
         let params = MlDsaParameterSet::MlDsa44;
@@ -4015,17 +4008,7 @@ mod tests {
 
     /// The textual encoding printed under `heading` in the extract.
     fn rfc9881_example(heading: &str) -> &'static str {
-        let marker = format!("\n{heading}\n");
-        let start = RFC9881_APPENDIX_C
-            .find(&marker)
-            .unwrap_or_else(|| panic!("no {heading:?} in the RFC 9881 extract"))
-            + marker.len();
-        let text = &RFC9881_APPENDIX_C[start..];
-        let boundary = text
-            .find("-----END ")
-            .expect("a post-encapsulation boundary");
-        let end = boundary + text[boundary..].find('\n').expect("a line end") + 1;
-        &text[..end]
+        pem_under_heading(RFC9881_APPENDIX_C, heading)
     }
 
     #[test]

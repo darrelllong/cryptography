@@ -1869,6 +1869,7 @@ fn dk_pke_is_canonical(dk_pke: &[u8]) -> bool {
 mod tests {
     use super::*;
     use crate::public_key::io::der_octet_string;
+    use crate::public_key::ml_pkix::test_support::{pem_under_heading, private_key_alternative};
     use crate::public_key::pkix::NULL_PARAMETERS;
     use crate::test_utils::{
         decode_hex, decode_hex_array, openssl3, parse_vector_map, ScratchFile, Xorshift64Star,
@@ -2416,14 +2417,6 @@ mod tests {
         (MlKemParameterSet::MlKem1024, "ML-KEM-1024", 3),
     ];
 
-    /// The identifier octet of the private-key `CHOICE` alternative inside the
-    /// DER `OneAsymmetricKey` `der`: 0x80 seed, 0x04 expandedKey, 0x30 both.
-    fn private_key_alternative(der: &[u8]) -> u8 {
-        OneAsymmetricKey::from_der(der)
-            .expect("OneAsymmetricKey")
-            .private_key()[0]
-    }
-
     /// The keys of RFC 9935 Appendix C, under the provenance note in the file.
     const RFC9935_APPENDIX_C: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -2432,17 +2425,7 @@ mod tests {
 
     /// The textual encoding printed under `heading` in the extract.
     fn rfc9935_example(heading: &str) -> &'static str {
-        let marker = format!("\n{heading}\n");
-        let start = RFC9935_APPENDIX_C
-            .find(&marker)
-            .unwrap_or_else(|| panic!("no {heading:?} in the RFC 9935 extract"))
-            + marker.len();
-        let text = &RFC9935_APPENDIX_C[start..];
-        let boundary = text
-            .find("-----END ")
-            .expect("a post-encapsulation boundary");
-        let end = boundary + text[boundary..].find('\n').expect("a line end") + 1;
-        &text[..end]
+        pem_under_heading(RFC9935_APPENDIX_C, heading)
     }
 
     /// The random source the importers' pair-wise consistency test draws from.

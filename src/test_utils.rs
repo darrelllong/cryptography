@@ -414,9 +414,10 @@ pub(crate) fn fastest_of_three(mut f: impl FnMut()) -> std::time::Duration {
 
 /// A private key read by OpenSSL 3 from `stdin` in the form `inform` (`DER`
 /// or `PEM`) and written back as PKCS #8 DER. `pkey -outform DER` is not
-/// used for this: OpenSSL 3.0 writes an EC, DSA or RSA key's traditional
-/// structure there, and later releases write PKCS #8. `pkcs8 -topk8
-/// -nocrypt` writes PKCS #8 on every OpenSSL 3 release.
+/// used for this: what it writes for an EC, DSA or RSA key depends on the
+/// release (3.0 and 3.5 write the key's traditional structure, 3.6 writes
+/// PKCS #8). `pkcs8 -topk8 -nocrypt` writes PKCS #8 on every OpenSSL 3
+/// release.
 pub(crate) fn openssl3_pkcs8_der(inform: &str, stdin: &[u8]) -> OpenSslOutcome {
     openssl3(
         &[
