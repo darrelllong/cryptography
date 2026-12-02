@@ -121,7 +121,7 @@ use crate::public_key::primes::{
     FfcDomain, FfcHash, FfcParameterSize, PrimalityPolicy,
 };
 use crate::Csprng;
-use rump::modular::{mod_pow, MontgomeryContext};
+use rump::modular::MontgomeryContext;
 use rump::BigUint;
 
 const DH_PARAMS_LABEL: &str = "CRYPTOGRAPHY DH PARAMETERS";
@@ -155,7 +155,7 @@ pub struct DhPublicKey {
     /// Public component `y = g^x mod p`.
     y: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Private key for DH.
@@ -169,7 +169,7 @@ pub struct DhPrivateKey {
     /// Cached public component `y = g^x mod p`.
     y: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Namespace wrapper for the Diffie-Hellman construction.
@@ -241,7 +241,7 @@ impl DhPublicKey {
             q: q.clone(),
             g: g.clone(),
             y,
-            p_ctx: MontgomeryContext::new(p).ok(),
+            p_ctx: MontgomeryContext::new(p).ok()?,
         })
     }
 
@@ -286,7 +286,7 @@ impl DhPublicKey {
         {
             return None;
         }
-        let p_ctx = MontgomeryContext::new(&p).ok();
+        let p_ctx = MontgomeryContext::new(&p).ok()?;
         Some(Self { p, q, g, y, p_ctx })
     }
 }
@@ -374,10 +374,7 @@ impl DhPrivateKey {
         if !is_in_prime_order_subgroup(&peer.y, &self.q, &self.p) {
             return None;
         }
-        let z = match &self.p_ctx {
-            Some(ctx) => ctx.pow(&peer.y, &self.x),
-            None => mod_pow(&peer.y, &self.x, &self.p),
-        };
+        let z = self.p_ctx.pow(&peer.y, &self.x);
         if z <= BigUint::one() || z == self.p.sub(&BigUint::one()) {
             return None;
         }
@@ -413,7 +410,7 @@ impl DhPrivateKey {
         {
             return None;
         }
-        Some(Dh::key_pair(&p, &q, &g, x).1)
+        Some(Dh::key_pair(&p, &q, &g, x)?.1)
     }
 }
 
@@ -517,7 +514,7 @@ impl Dh {
         // at least 2^15 and the range `[1, q)` is never empty.
         let x = random_nonzero_below(rng, q)
             .expect("validated DH parameters have a prime subgroup order q >= 2^15");
-        Self::key_pair(p, q, g, x)
+        Self::key_pair(p, q, g, x).expect("validated DH parameters have an odd prime modulus")
     }
 
     /// Derive a DH key pair from explicit subgroup parameters and secret
@@ -552,18 +549,21 @@ impl Dh {
         if secret.is_zero() || secret >= q {
             return None;
         }
-        Some(Self::key_pair(p, q, g, secret.clone()))
+        Self::key_pair(p, q, g, secret.clone())
     }
 
     /// The key pair of the secret `x ∈ [1, q)` over a validated group, with
-    /// its cached Montgomery context.
-    fn key_pair(p: &BigUint, q: &BigUint, g: &BigUint, x: BigUint) -> (DhPublicKey, DhPrivateKey) {
-        let p_ctx = MontgomeryContext::new(p).ok();
-        let y = match &p_ctx {
-            Some(ctx) => ctx.pow(g, &x),
-            None => mod_pow(g, &x, p),
-        };
-        (
+    /// its cached Montgomery context. `None` only for an even `p`, which no
+    /// validated group has.
+    fn key_pair(
+        p: &BigUint,
+        q: &BigUint,
+        g: &BigUint,
+        x: BigUint,
+    ) -> Option<(DhPublicKey, DhPrivateKey)> {
+        let p_ctx = MontgomeryContext::new(p).ok()?;
+        let y = p_ctx.pow(g, &x);
+        Some((
             DhPublicKey {
                 p: p.clone(),
                 q: q.clone(),
@@ -579,7 +579,7 @@ impl Dh {
                 y,
                 p_ctx,
             },
-        )
+        ))
     }
 }
 
@@ -703,7 +703,7 @@ mod tests {
     #[test]
     fn q_equals_two_is_refused_and_z_equals_p_minus_one_would_be_too() {
         assert!(DhParams::new(u(23), u(2), u(22)).is_none());
-        let p_ctx = MontgomeryContext::new(&u(23)).ok();
+        let p_ctx = MontgomeryContext::new(&u(23)).expect("23 is odd");
         let private = DhPrivateKey {
             p: u(23),
             q: u(2),

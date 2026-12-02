@@ -70,7 +70,7 @@ use crate::public_key::primes::{
 };
 use crate::public_key::rfc6979::{bits_to_int, NonceGenerator};
 use crate::Csprng;
-use rump::modular::{mod_inverse, mod_pow, MontgomeryContext};
+use rump::modular::{mod_inverse, MontgomeryContext};
 use rump::BigUint;
 
 const DSA_PUBLIC_LABEL: &str = "CRYPTOGRAPHY DSA PUBLIC KEY";
@@ -106,9 +106,7 @@ pub struct DsaPublicKey {
     /// Public component `y = g^x mod p`.
     y: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
-    /// Cached Montgomery context for arithmetic modulo `q`.
-    q_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Private key for `DSA`.
@@ -125,9 +123,7 @@ pub struct DsaPrivateKey {
     /// Cached public component `y = g^x mod p`.
     y: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
-    /// Cached Montgomery context for arithmetic modulo `q`.
-    q_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Raw `DSA` signature pair `(r, s)`.
@@ -198,8 +194,7 @@ impl DsaPublicKey {
             q: q.clone(),
             g: g.clone(),
             y,
-            p_ctx: MontgomeryContext::new(p).ok(),
-            q_ctx: MontgomeryContext::new(q).ok(),
+            p_ctx: MontgomeryContext::new(p).ok()?,
         })
     }
 
@@ -248,32 +243,12 @@ impl DsaPublicKey {
         // `z = leftmost-N-bits(H(M)) mod q`, then `u1 = z * w mod q` and
         // `u2 = r * w mod q`.
         let z = hash.rem(&self.q);
-        let u1 = if let Some(ctx) = &self.q_ctx {
-            ctx.mul(&z, &w)
-        } else {
-            BigUint::mod_mul(&z, &w, &self.q)
-        };
-        let u2 = if let Some(ctx) = &self.q_ctx {
-            ctx.mul(&signature.r, &w)
-        } else {
-            BigUint::mod_mul(&signature.r, &w, &self.q)
-        };
+        let u1 = BigUint::mod_mul(&z, &w, &self.q);
+        let u2 = BigUint::mod_mul(&signature.r, &w, &self.q);
 
-        let g_term = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&self.g, &u1)
-        } else {
-            mod_pow(&self.g, &u1, &self.p)
-        };
-        let y_term = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&self.y, &u2)
-        } else {
-            mod_pow(&self.y, &u2, &self.p)
-        };
-        let combined = if let Some(ctx) = &self.p_ctx {
-            ctx.mul(&g_term, &y_term)
-        } else {
-            BigUint::mod_mul(&g_term, &y_term, &self.p)
-        };
+        let g_term = self.p_ctx.pow(&self.g, &u1);
+        let y_term = self.p_ctx.pow(&self.y, &u2);
+        let combined = self.p_ctx.mul(&g_term, &y_term);
 
         combined.rem(&self.q) == signature.r
     }
@@ -325,16 +300,8 @@ impl DsaPublicKey {
         {
             return None;
         }
-        let p_ctx = MontgomeryContext::new(&p).ok();
-        let q_ctx = MontgomeryContext::new(&q).ok();
-        Some(Self {
-            p,
-            q,
-            g,
-            y,
-            p_ctx,
-            q_ctx,
-        })
+        let p_ctx = MontgomeryContext::new(&p).ok()?;
+        Some(Self { p, q, g, y, p_ctx })
     }
 }
 
@@ -394,7 +361,6 @@ impl DsaPrivateKey {
             g: self.g.clone(),
             y: self.y.clone(),
             p_ctx: self.p_ctx.clone(),
-            q_ctx: self.q_ctx.clone(),
         }
     }
 
@@ -413,28 +379,15 @@ impl DsaPrivateKey {
         }
 
         let z = digest_to_scalar(digest, &self.q);
-        let r = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&self.g, nonce)
-        } else {
-            mod_pow(&self.g, nonce, &self.p)
-        }
-        .rem(&self.q);
+        let r = self.p_ctx.pow(&self.g, nonce).rem(&self.q);
         if r.is_zero() {
             return None;
         }
 
         let nonce_inv = mod_inverse(nonce, &self.q)?;
-        let xr = if let Some(ctx) = &self.q_ctx {
-            ctx.mul(&self.x, &r)
-        } else {
-            BigUint::mod_mul(&self.x, &r, &self.q)
-        };
+        let xr = BigUint::mod_mul(&self.x, &r, &self.q);
         let sum = z.add(&xr).rem(&self.q);
-        let s = if let Some(ctx) = &self.q_ctx {
-            ctx.mul(&nonce_inv, &sum)
-        } else {
-            BigUint::mod_mul(&nonce_inv, &sum, &self.q)
-        };
+        let s = BigUint::mod_mul(&nonce_inv, &sum, &self.q);
         if s.is_zero() {
             return None;
         }
@@ -566,7 +519,7 @@ impl DsaPrivateKey {
         {
             return None;
         }
-        Some(Dsa::key_pair(&p, &q, &g, x).1)
+        Some(Dsa::key_pair(&p, &q, &g, x)?.1)
     }
 }
 
@@ -678,31 +631,27 @@ impl Dsa {
         if secret.is_zero() || secret >= q {
             return None;
         }
-        Some(Self::key_pair(p, q, g, secret.clone()))
+        Self::key_pair(p, q, g, secret.clone())
     }
 
     /// The key pair of the secret `x ∈ [1, q)` over a validated group, with
-    /// its cached Montgomery contexts.
+    /// its cached Montgomery context. `None` only for an even `p`, which no
+    /// validated group has.
     fn key_pair(
         p: &BigUint,
         q: &BigUint,
         g: &BigUint,
         x: BigUint,
-    ) -> (DsaPublicKey, DsaPrivateKey) {
-        let p_ctx = MontgomeryContext::new(p).ok();
-        let q_ctx = MontgomeryContext::new(q).ok();
-        let y = match &p_ctx {
-            Some(ctx) => ctx.pow(g, &x),
-            None => mod_pow(g, &x, p),
-        };
-        (
+    ) -> Option<(DsaPublicKey, DsaPrivateKey)> {
+        let p_ctx = MontgomeryContext::new(p).ok()?;
+        let y = p_ctx.pow(g, &x);
+        Some((
             DsaPublicKey {
                 p: p.clone(),
                 q: q.clone(),
                 g: g.clone(),
                 y: y.clone(),
                 p_ctx: p_ctx.clone(),
-                q_ctx: q_ctx.clone(),
             },
             DsaPrivateKey {
                 p: p.clone(),
@@ -711,9 +660,8 @@ impl Dsa {
                 x,
                 y,
                 p_ctx,
-                q_ctx,
             },
-        )
+        ))
     }
 
     /// Generate `DSA` domain parameters by FIPS 186-4: `p` and `q` by
@@ -779,7 +727,7 @@ impl Dsa {
         // is never empty.
         let secret = random_nonzero_below(rng, q)
             .expect("validated DSA parameters have a prime subgroup order q >= 2^15");
-        Self::key_pair(p, q, g, secret)
+        Self::key_pair(p, q, g, secret).expect("validated DSA parameters have an odd prime modulus")
     }
 }
 
@@ -933,8 +881,7 @@ mod tests {
             g: u(22),
             x: u(1),
             y: u(22),
-            p_ctx: MontgomeryContext::new(&u(23)).ok(),
-            q_ctx: None,
+            p_ctx: MontgomeryContext::new(&u(23)).expect("23 is odd"),
         };
         assert!(private
             .sign_digest_with_nonce(&[0x09], &BigUint::one())

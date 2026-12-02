@@ -27,7 +27,7 @@ use core::fmt;
 use crate::public_key::io::{decode_biguints, encode_biguints};
 use crate::public_key::primes::{is_probable_prime_untrusted, random_probable_prime};
 use crate::Csprng;
-use rump::modular::{mod_inverse, mod_pow, MontgomeryContext};
+use rump::modular::{mod_inverse, MontgomeryContext};
 use rump::number_theory::lcm;
 use rump::BigUint;
 
@@ -38,7 +38,7 @@ const SCHMIDT_SAMOA_PRIVATE_LABEL: &str = "CRYPTOGRAPHY SCHMIDT-SAMOA PRIVATE KE
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchmidtSamoaPublicKey {
     n: BigUint,
-    n_ctx: Option<MontgomeryContext>,
+    n_ctx: MontgomeryContext,
 }
 
 /// Private key for the Schmidt-Samoa primitive.
@@ -46,7 +46,7 @@ pub struct SchmidtSamoaPublicKey {
 pub struct SchmidtSamoaPrivateKey {
     d: BigUint,
     gamma: BigUint,
-    gamma_ctx: Option<MontgomeryContext>,
+    gamma_ctx: MontgomeryContext,
 }
 
 /// Namespace wrapper for the Schmidt-Samoa construction.
@@ -78,11 +78,7 @@ impl SchmidtSamoaPublicKey {
     /// documentation).
     #[must_use]
     pub fn encrypt_raw(&self, message: &BigUint) -> BigUint {
-        if let Some(ctx) = &self.n_ctx {
-            ctx.pow(message, &self.n)
-        } else {
-            mod_pow(message, &self.n, &self.n)
-        }
+        self.n_ctx.pow(message, &self.n)
     }
 
     /// Encrypt a byte string using the conservative public plaintext bound.
@@ -119,7 +115,7 @@ impl SchmidtSamoaPublicKey {
         if !n.is_odd() || n < BigUint::from_u64(45) {
             return None;
         }
-        let n_ctx = MontgomeryContext::new(&n).ok();
+        let n_ctx = MontgomeryContext::new(&n).ok()?;
         Some(Self { n, n_ctx })
     }
 }
@@ -154,11 +150,7 @@ impl SchmidtSamoaPrivateKey {
     /// the range `[0, gamma)`.
     #[must_use]
     pub fn decrypt_raw(&self, ciphertext: &BigUint) -> BigUint {
-        if let Some(ctx) = &self.gamma_ctx {
-            ctx.pow(ciphertext, &self.d)
-        } else {
-            mod_pow(ciphertext, &self.d, &self.gamma)
-        }
+        self.gamma_ctx.pow(ciphertext, &self.d)
     }
 
     /// Decrypt a ciphertext with [`Self::decrypt_raw`] and return the
@@ -201,7 +193,7 @@ impl SchmidtSamoaPrivateKey {
         if !gamma.is_odd() || gamma < BigUint::from_u64(15) || !d.is_odd() || d >= gamma {
             return None;
         }
-        let gamma_ctx = MontgomeryContext::new(&gamma).ok();
+        let gamma_ctx = MontgomeryContext::new(&gamma).ok()?;
         Some(Self {
             d,
             gamma,
@@ -256,8 +248,8 @@ impl SchmidtSamoa {
         let n = p_squared.mul(q);
         let d = mod_inverse(&n, &lambda)?;
 
-        let n_ctx = MontgomeryContext::new(&n).ok();
-        let gamma_ctx = MontgomeryContext::new(&gamma).ok();
+        let n_ctx = MontgomeryContext::new(&n).ok()?;
+        let gamma_ctx = MontgomeryContext::new(&gamma).ok()?;
         Some((
             SchmidtSamoaPublicKey { n, n_ctx },
             SchmidtSamoaPrivateKey {

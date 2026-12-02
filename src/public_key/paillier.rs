@@ -25,7 +25,7 @@ use crate::public_key::primes::{
     is_probable_prime_untrusted, random_coprime_below, random_probable_prime,
 };
 use crate::Csprng;
-use rump::modular::{mod_inverse, mod_pow, MontgomeryContext};
+use rump::modular::{mod_inverse, MontgomeryContext};
 use rump::number_theory::{gcd, lcm};
 use rump::BigUint;
 
@@ -46,7 +46,7 @@ pub struct PaillierPublicKey {
     /// Public encryption base, typically `n + 1`.
     zeta: BigUint,
     /// Cached Montgomery context for arithmetic modulo `n^2`.
-    n_squared_ctx: Option<MontgomeryContext>,
+    n_squared_ctx: MontgomeryContext,
 }
 
 /// Private key for the Paillier primitive.
@@ -65,9 +65,9 @@ pub struct PaillierPrivateKey {
     /// Precomputed inverse of `L(zeta^lambda mod n^2)` modulo `n`.
     u: BigUint,
     /// Cached Montgomery context for arithmetic modulo `n^2`.
-    n_squared_ctx: Option<MontgomeryContext>,
+    n_squared_ctx: MontgomeryContext,
     /// Cached Montgomery context for arithmetic modulo `n`.
-    n_ctx: Option<MontgomeryContext>,
+    n_ctx: MontgomeryContext,
 }
 
 /// Namespace wrapper for the Paillier construction.
@@ -107,27 +107,9 @@ impl PaillierPublicKey {
             return None;
         }
 
-        let left = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.pow(&self.zeta, message)
-        } else {
-            mod_pow(&self.zeta, message, &self.n_squared)
-        };
-        let right = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.pow(nonce, &self.n)
-        } else {
-            mod_pow(nonce, &self.n, &self.n_squared)
-        };
-        // `n^2` is cached in the key so the hot path does not redo the same
-        // public multiplication on every operation. Valid Paillier keys
-        // always use odd `n`, so `n^2` stays on the Montgomery fast path.
-        // Keep the slow path as a defensive fallback for malformed
-        // caller-supplied state.
-        let product = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.mul(&left, &right)
-        } else {
-            BigUint::mod_mul(&left, &right, &self.n_squared)
-        };
-        Some(product)
+        let left = self.n_squared_ctx.pow(&self.zeta, message);
+        let right = self.n_squared_ctx.pow(nonce, &self.n);
+        Some(self.n_squared_ctx.mul(&left, &right))
     }
 
     /// Encrypt a byte string with a fresh random nonce from `Z_n^*`.
@@ -159,17 +141,8 @@ impl PaillierPublicKey {
             return None;
         }
         let nonce = random_coprime_below(rng, &self.n, &self.n)?;
-        let factor = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.pow(&nonce, &self.n)
-        } else {
-            mod_pow(&nonce, &self.n, &self.n_squared)
-        };
-        let product = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.mul(ciphertext, &factor)
-        } else {
-            BigUint::mod_mul(ciphertext, &factor, &self.n_squared)
-        };
-        Some(product)
+        let factor = self.n_squared_ctx.pow(&nonce, &self.n);
+        Some(self.n_squared_ctx.mul(ciphertext, &factor))
     }
 
     /// Combine two ciphertexts so that decryption adds the plaintexts modulo `n`.
@@ -183,11 +156,7 @@ impl PaillierPublicKey {
         if lhs >= &self.n_squared || rhs >= &self.n_squared {
             return None;
         }
-        if let Some(ctx) = &self.n_squared_ctx {
-            Some(ctx.mul(lhs, rhs))
-        } else {
-            Some(BigUint::mod_mul(lhs, rhs, &self.n_squared))
-        }
+        Some(self.n_squared_ctx.mul(lhs, rhs))
     }
 
     /// Schema fields for the crate-defined serialization formats.
@@ -213,7 +182,7 @@ impl PaillierPublicKey {
         if zeta >= n_squared || gcd(&zeta, &n) != BigUint::one() {
             return None;
         }
-        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok();
+        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok()?;
         Some(Self {
             n,
             n_squared,
@@ -266,11 +235,7 @@ impl PaillierPrivateKey {
         if ciphertext >= &self.n_squared {
             return None;
         }
-        let value = if let Some(ctx) = &self.n_squared_ctx {
-            ctx.pow(ciphertext, &self.lambda)
-        } else {
-            mod_pow(ciphertext, &self.lambda, &self.n_squared)
-        };
+        let value = self.n_squared_ctx.pow(ciphertext, &self.lambda);
         // A valid ciphertext lies in Z*_{n^2}, so `c^lambda mod n^2` is always
         // of the form `1 + k*n` and is never zero. An invalid ciphertext with
         // `c ≡ 0 (mod n)` (e.g. `c ∈ {0, n, 2n, …}`, which an attacker can
@@ -287,11 +252,7 @@ impl PaillierPrivateKey {
         // cancels the fixed `L(zeta^lambda)` factor left by the public base
         // and recovers the plaintext representative `m`.
         let lifted = paillier_l(&value, &self.n);
-        Some(if let Some(ctx) = &self.n_ctx {
-            ctx.mul(&lifted, &self.u)
-        } else {
-            BigUint::mod_mul(&lifted, &self.u, &self.n)
-        })
+        Some(self.n_ctx.mul(&lifted, &self.u))
     }
 
     /// Decrypt a ciphertext with [`Self::decrypt_raw`] and return the
@@ -353,11 +314,11 @@ impl PaillierPrivateKey {
             return None;
         }
         let n_squared = n.mul(&n);
-        if mod_pow(&BigUint::from_u64(2), &n.mul(&lambda), &n_squared) != one {
+        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok()?;
+        if n_squared_ctx.pow(&BigUint::from_u64(2), &n.mul(&lambda)) != one {
             return None;
         }
-        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok();
-        let n_ctx = MontgomeryContext::new(&n).ok();
+        let n_ctx = MontgomeryContext::new(&n).ok()?;
         Some(Self {
             n,
             n_squared,
@@ -424,11 +385,11 @@ impl Paillier {
             return None;
         }
 
-        let lifted = paillier_l(&mod_pow(&zeta, &lambda, &n_squared), &n);
+        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok()?;
+        let lifted = paillier_l(&n_squared_ctx.pow(&zeta, &lambda), &n);
         let u = mod_inverse(&lifted, &n)?;
 
-        let n_squared_ctx = MontgomeryContext::new(&n_squared).ok();
-        let n_ctx = MontgomeryContext::new(&n).ok();
+        let n_ctx = MontgomeryContext::new(&n).ok()?;
         Some((
             PaillierPublicKey {
                 n: n.clone(),

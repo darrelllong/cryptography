@@ -102,7 +102,7 @@ pub struct ElGamalPublicKey {
     /// Public component `b = g^a mod p`.
     b: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Private key for the `ElGamal` primitive.
@@ -116,7 +116,7 @@ pub struct ElGamalPrivateKey {
     /// Secret exponent `a`.
     a: BigUint,
     /// Cached Montgomery context for arithmetic modulo `p`.
-    p_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
 }
 
 /// Raw `ElGamal` ciphertext pair `(gamma, delta)`.
@@ -181,27 +181,12 @@ impl ElGamalPublicKey {
             return None;
         }
 
-        let gamma = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&self.g, ephemeral)
-        } else {
-            mod_pow(&self.g, ephemeral, &self.p)
-        };
+        let gamma = self.p_ctx.pow(&self.g, ephemeral);
         if gamma == self.p.sub(&BigUint::one()) {
             return None;
         }
-        let shared = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&self.b, ephemeral)
-        } else {
-            mod_pow(&self.b, ephemeral, &self.p)
-        };
-        // Every key has an odd prime modulus, so the Montgomery context is
-        // always built; the plain-arithmetic arm is the fallback rump's
-        // constructor leaves for a modulus it cannot serve.
-        let delta = if let Some(ctx) = &self.p_ctx {
-            ctx.mul(message, &shared)
-        } else {
-            BigUint::mod_mul(message, &shared, &self.p)
-        };
+        let shared = self.p_ctx.pow(&self.b, ephemeral);
+        let delta = self.p_ctx.mul(message, &shared);
         Some(ElGamalCiphertext { gamma, delta })
     }
 
@@ -299,7 +284,7 @@ impl ElGamalPublicKey {
         if !members_valid {
             return None;
         }
-        let p_ctx = MontgomeryContext::new(&p).ok();
+        let p_ctx = MontgomeryContext::new(&p).ok()?;
         Some(Self {
             p,
             exponent_bound,
@@ -363,16 +348,8 @@ impl ElGamalPrivateKey {
             return None;
         }
         let exponent = self.exponent_modulus.sub(&self.a);
-        let factor = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(&ciphertext.gamma, &exponent)
-        } else {
-            mod_pow(&ciphertext.gamma, &exponent, &self.p)
-        };
-        Some(if let Some(ctx) = &self.p_ctx {
-            ctx.mul(&factor, &ciphertext.delta)
-        } else {
-            BigUint::mod_mul(&factor, &ciphertext.delta, &self.p)
-        })
+        let factor = self.p_ctx.pow(&ciphertext.gamma, &exponent);
+        Some(self.p_ctx.mul(&factor, &ciphertext.delta))
     }
 
     /// The ciphertext validation of [`Self::decrypt_raw`].
@@ -436,7 +413,7 @@ impl ElGamalPrivateKey {
                 return None;
             }
         }
-        let p_ctx = MontgomeryContext::new(&p).ok();
+        let p_ctx = MontgomeryContext::new(&p).ok()?;
         Some(Self {
             p,
             exponent_modulus,
@@ -537,8 +514,8 @@ impl ElGamal {
             return None;
         }
 
-        let public_component = mod_pow(generator, secret, prime);
-        let p_ctx = MontgomeryContext::new(prime).ok();
+        let p_ctx = MontgomeryContext::new(prime).ok()?;
+        let public_component = p_ctx.pow(generator, secret);
         Some((
             ElGamalPublicKey {
                 p: prime.clone(),
@@ -579,7 +556,7 @@ impl ElGamal {
         hash: FfcHash,
     ) -> Option<(ElGamalPublicKey, ElGamalPrivateKey)> {
         let group = FfcDomain::generate_fips186_4(rng, size, hash, GENERATOR_INDEX)?;
-        Some(Self::keypair_in(&group, rng))
+        Self::keypair_in(&group, rng)
     }
 
     /// Generate an `ElGamal` key pair in a small group for tests. **This is
@@ -603,20 +580,21 @@ impl ElGamal {
         bits: usize,
     ) -> Option<(ElGamalPublicKey, ElGamalPrivateKey)> {
         let group = FfcDomain::generate_toy(rng, bits)?;
-        Some(Self::keypair_in(&group, rng))
+        Self::keypair_in(&group, rng)
     }
 
-    /// A key pair in a generated group: `a` uniform on `[1, q − 1]`.
+    /// A key pair in a generated group: `a` uniform on `[1, q − 1]`. `None`
+    /// only for an even `p`, which no generated group has.
     fn keypair_in<R: Csprng>(
         group: &FfcDomain,
         rng: &mut R,
-    ) -> (ElGamalPublicKey, ElGamalPrivateKey) {
+    ) -> Option<(ElGamalPublicKey, ElGamalPrivateKey)> {
         let (prime, q, generator) = (group.p(), group.q(), group.g());
+        let p_ctx = MontgomeryContext::new(prime).ok()?;
         let secret = random_nonzero_below(rng, q)
             .expect("a generated group has a prime subgroup order q >= 2^15");
-        let public_component = mod_pow(generator, &secret, prime);
-        let p_ctx = MontgomeryContext::new(prime).ok();
-        (
+        let public_component = p_ctx.pow(generator, &secret);
+        Some((
             ElGamalPublicKey {
                 p: prime.clone(),
                 exponent_bound: q.clone(),
@@ -630,7 +608,7 @@ impl ElGamal {
                 a: secret,
                 p_ctx,
             },
-        )
+        ))
     }
 }
 

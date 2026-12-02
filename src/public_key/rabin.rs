@@ -69,9 +69,9 @@ pub struct RabinPrivateKey {
     q_exponent: BigUint,
     p_coeff: Option<BigUint>,
     q_coeff: Option<BigUint>,
-    p_ctx: Option<MontgomeryContext>,
-    q_ctx: Option<MontgomeryContext>,
-    n_ctx: Option<MontgomeryContext>,
+    p_ctx: MontgomeryContext,
+    q_ctx: MontgomeryContext,
+    n_ctx: MontgomeryContext,
     half_n: BigUint,
 }
 
@@ -140,16 +140,19 @@ crate::public_key::io::impl_xml_serialization!(RabinPublicKey, "RabinPublicKey",
 crate::public_key::io::impl_blob_pem_serialization!(RabinPublicKey, RABIN_PUBLIC_LABEL, ["n"]);
 
 impl RabinPrivateKey {
-    fn from_components(n: BigUint, p: BigUint, q: BigUint) -> Self {
+    /// The private key of the Blum primes `p` and `q` with `n = p·q`, and
+    /// the values decryption derives from them. `None` only for an even
+    /// `p` or `q`, which no prime congruent to 3 modulo 4 is.
+    fn from_components(n: BigUint, p: BigUint, q: BigUint) -> Option<Self> {
         let p_exponent = p.add(&BigUint::one()).div_rem(&BigUint::from_u64(4)).0;
         let q_exponent = q.add(&BigUint::one()).div_rem(&BigUint::from_u64(4)).0;
         let p_coeff = mod_inverse(&p, &q);
         let q_coeff = mod_inverse(&q, &p);
-        let p_ctx = MontgomeryContext::new(&p).ok();
-        let q_ctx = MontgomeryContext::new(&q).ok();
-        let n_ctx = MontgomeryContext::new(&n).ok();
+        let p_ctx = MontgomeryContext::new(&p).ok()?;
+        let q_ctx = MontgomeryContext::new(&q).ok()?;
+        let n_ctx = MontgomeryContext::new(&n).ok()?;
         let half_n = half_modulus(&n);
-        Self {
+        Some(Self {
             n,
             p,
             q,
@@ -161,7 +164,7 @@ impl RabinPrivateKey {
             q_ctx,
             n_ctx,
             half_n,
-        }
+        })
     }
 
     /// Return the first Rabin prime.
@@ -189,24 +192,14 @@ impl RabinPrivateKey {
         let tag = BigUint::from_u128(TAG);
         let mut tag_modulus = BigUint::one();
         tag_modulus.shl_bits(TAG_BITS);
-        let m_p = if let Some(ctx) = &self.p_ctx {
-            ctx.pow(ciphertext, &self.p_exponent)
-        } else {
-            mod_pow(ciphertext, &self.p_exponent, &self.p)
-        };
-        let m_q = if let Some(ctx) = &self.q_ctx {
-            ctx.pow(ciphertext, &self.q_exponent)
-        } else {
-            mod_pow(ciphertext, &self.q_exponent, &self.q)
-        };
+        let m_p = self.p_ctx.pow(ciphertext, &self.p_exponent);
+        let m_q = self.q_ctx.pow(ciphertext, &self.q_exponent);
 
         let p_coeff = self.p_coeff.as_ref()?;
         let q_coeff = self.q_coeff.as_ref()?;
         // Standard CRT lifting: rebuild the root that is congruent to `m_p`
         // modulo `p` and to `m_q` modulo `q`.
-        // Valid Rabin keys always have an odd modulus, so the Montgomery path
-        // is the normal case here.
-        let ctx = self.n_ctx.as_ref()?;
+        let ctx = &self.n_ctx;
         let term_from_q = ctx.mul(&ctx.mul(p_coeff, &self.p), &m_q);
         let term_from_p = ctx.mul(&ctx.mul(q_coeff, &self.q), &m_p);
 
@@ -316,11 +309,8 @@ impl Rabin {
         }
 
         let n = p.mul(q);
-
-        Some((
-            RabinPublicKey { n: n.clone() },
-            RabinPrivateKey::from_components(n, p.clone(), q.clone()),
-        ))
+        let private = RabinPrivateKey::from_components(n.clone(), p.clone(), q.clone())?;
+        Some((RabinPublicKey { n }, private))
     }
 
     /// Generate a Rabin key pair with primes congruent to `3` modulo `4`.
