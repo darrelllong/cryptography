@@ -390,9 +390,15 @@ impl Paillier {
     /// Derive a raw Paillier key pair from explicit primes and an explicit
     /// public base.
     ///
+    /// The base is reduced modulo `n^2` to `zeta`. Paillier (1999, §4) takes
+    /// it from `B`, the elements of `Z*_{n^2}` whose order is a nonzero
+    /// multiple of `n`, and recognises them by
+    /// `gcd(L(zeta^lambda mod n^2), n) = 1`; that test has a meaning only for
+    /// a unit, so `gcd(zeta, n) = 1` is checked first.
+    ///
     /// Returns `None` if the primes are invalid, `gcd(n, (p - 1)(q - 1)) != 1`,
-    /// or if the supplied base does not make the `L(zeta^lambda mod n^2)`
-    /// factor invertible modulo `n`.
+    /// `zeta` is at most one or shares a factor with `n`, or
+    /// `L(zeta^lambda mod n^2)` is not invertible modulo `n`.
     #[must_use]
     pub fn from_primes_with_base(
         p: &BigUint,
@@ -414,7 +420,7 @@ impl Paillier {
         let lambda = lcm(&p_minus_one, &q_minus_one);
         let n_squared = n.mul(&n);
         let zeta = base.rem(&n_squared);
-        if zeta <= BigUint::one() {
+        if zeta <= BigUint::one() || gcd(&zeta, &n) != BigUint::one() {
             return None;
         }
 
@@ -616,6 +622,36 @@ mod tests {
         let p = BigUint::from_u64(3);
         let q = BigUint::from_u64(5);
         assert!(Paillier::from_primes_with_base(&p, &q, &BigUint::one()).is_none());
+    }
+
+    /// Paillier's base is a unit of `Z_{n²}` (1999, §4: `g ∈ B ⊂ Z*_{n²}`).
+    /// For `n = 15`, a base that is a multiple of `n` has `ζ^λ ≡ 0`, where
+    /// `L` is undefined, and a base sharing one prime with `n` publishes
+    /// that prime as `gcd(ζ, n)`; both are refused. The unit
+    /// `31 = (1 + n)² mod n²` is a base other than `n + 1`: its key parses
+    /// back and decrypts.
+    #[test]
+    fn base_must_be_a_unit_modulo_n_squared() {
+        let from_base = |base: u64| Paillier::from_primes_with_base(&u(3), &u(5), &u(base));
+        for multiple_of_n in [15, 30, 45, 240] {
+            assert!(from_base(multiple_of_n).is_none(), "base {multiple_of_n}");
+        }
+        for shares_a_prime in [3, 5, 6, 9, 10, 12, 20, 21, 25, 27, 33, 35, 50] {
+            assert!(from_base(shares_a_prime).is_none(), "base {shares_a_prime}");
+        }
+
+        let (public, private) = from_base(31).expect("31 has order 15 modulo 225");
+        assert_eq!(public.generator(), &u(31));
+        assert_eq!(
+            PaillierPublicKey::from_key_blob(&public.to_key_blob()),
+            Some(public.clone())
+        );
+        for message in [0, 1, 7, 14] {
+            let ciphertext = public
+                .encrypt_with_nonce(&u(message), &u(2))
+                .expect("valid Paillier nonce");
+            assert_eq!(private.decrypt_raw(&ciphertext), Some(u(message)));
+        }
     }
 
     #[test]
