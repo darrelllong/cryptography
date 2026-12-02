@@ -207,7 +207,7 @@ fn eq_mask_u32(a: u8, b: u8) -> u32 {
 /// Returns `0xFF` if `a == b` and `0x00` otherwise, by the arithmetic of
 /// [`eq_mask_u32`].
 #[inline]
-fn eq_mask_u8(a: u8, b: u8) -> u8 {
+pub(crate) fn eq_mask_u8(a: u8, b: u8) -> u8 {
     let x = u16::from(a ^ b);
     let is_zero = ((x.wrapping_sub(1) >> 8) & 1) as u8;
     0u8.wrapping_sub(is_zero)

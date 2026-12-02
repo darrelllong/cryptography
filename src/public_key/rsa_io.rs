@@ -29,13 +29,14 @@ const RSA_PUBLIC_KEY_LABEL: &str = "RSA PUBLIC KEY";
 /// Textual label of a bare PKCS #1 `RSAPrivateKey`.
 const RSA_PRIVATE_KEY_LABEL: &str = "RSA PRIVATE KEY";
 
-/// Largest modulus, and largest prime, a private-key parser accepts:
-/// 16 384 bits, the top of the sizes in common use (SP 800-57 Part 1 stops
-/// at 15 360). The parsers prove a private key by rebuilding it from its
-/// primes, which runs the hash-hardened primality test on attacker-chosen
-/// integers; the bound is applied before that test, so a hostile key file
-/// cannot make the parser exponentiate an arbitrarily wide number.
-const MAX_MODULUS_BITS: usize = 16_384;
+/// Largest modulus, and largest prime, a private-key parser accepts: the
+/// resource bound the finite-field parsers apply, which is above the RSA
+/// sizes in common use (SP 800-57 Part 1 stops at 15 360 bits). The parsers
+/// prove a private key by rebuilding it from its primes, which runs the
+/// hash-hardened primality test on attacker-chosen integers; the bound is
+/// applied before that test, so a hostile key file cannot make the parser
+/// exponentiate an arbitrarily wide number.
+const MAX_MODULUS_BITS: usize = crate::public_key::primes::MAX_MODULUS_BITS;
 
 /// `rsaEncryption` with the `NULL` parameters RFC 3279 §2.3.1 requires.
 fn rsa_encryption() -> AlgorithmIdentifier<'static> {

@@ -12,6 +12,7 @@
 
 use core::marker::PhantomData;
 
+use crate::ct::eq_mask_u8;
 use crate::hash::Digest;
 use crate::public_key::rsa::{RsaPrivateKey, RsaPublicKey};
 use crate::zeroize_slice;
@@ -87,22 +88,10 @@ fn os2ip(bytes: &[u8]) -> BigUint {
     BigUint::from_be_bytes(bytes)
 }
 
-/// `0xff` when `a == b`, `0x00` otherwise, with no branch and no fallible
-/// conversion: `a ^ b` is widened to 16 bits so that subtracting one borrows
-/// into bit 8 exactly when it was zero; that bit, negated in two's
-/// complement, is the 16-bit mask, whose low byte is returned.
-#[inline]
-fn ct_eq_u8_mask(a: u8, b: u8) -> u8 {
-    let x = u16::from(a ^ b);
-    let is_zero = (x.wrapping_sub(1) >> 8) & 1;
-    let [low, _] = 0u16.wrapping_sub(is_zero).to_le_bytes();
-    low
-}
-
 /// `0xff` when `x != 0`, `0x00` otherwise.
 #[inline]
 fn ct_nonzero_u8_mask(x: u8) -> u8 {
-    ct_eq_u8_mask(x, 0) ^ u8::MAX
+    !eq_mask_u8(x, 0)
 }
 
 /// The octet mask `0xff` or `0x00` widened to a `usize` of all ones or zero.
@@ -281,8 +270,8 @@ impl<H: Digest> RsaOaep<H> {
         bad_padding |= crate::ct::constant_time_eq_mask(&db[..h_len], &l_hash) ^ u8::MAX;
         let mut msg_idx = 0usize;
         for (idx, &byte) in db[h_len..].iter().enumerate() {
-            let is_zero = ct_eq_u8_mask(byte, 0);
-            let is_one = ct_eq_u8_mask(byte, DB_SEPARATOR);
+            let is_zero = eq_mask_u8(byte, 0);
+            let is_one = eq_mask_u8(byte, DB_SEPARATOR);
             let before_separator = saw_separator ^ u8::MAX;
             bad_padding |= before_separator & (is_zero ^ u8::MAX) & (is_one ^ u8::MAX);
 
@@ -440,7 +429,7 @@ impl<H: Digest> RsaPss<H> {
             return false;
         };
         // Step 4. `emLen ≥ hLen + sLen + 2`, so the last octet exists.
-        let mut bad_padding = ct_eq_u8_mask(encoded[em_len - 1], PSS_TRAILER) ^ u8::MAX;
+        let mut bad_padding = eq_mask_u8(encoded[em_len - 1], PSS_TRAILER) ^ u8::MAX;
 
         // Step 5.
         let h_index = em_len - h_len - 1;
@@ -471,7 +460,7 @@ impl<H: Digest> RsaPss<H> {
         for &byte in &db[..separator] {
             bad_padding |= ct_nonzero_u8_mask(byte);
         }
-        bad_padding |= ct_eq_u8_mask(db[separator], DB_SEPARATOR) ^ u8::MAX;
+        bad_padding |= eq_mask_u8(db[separator], DB_SEPARATOR) ^ u8::MAX;
         // Step 11.
         let salt = &db[separator + 1..];
 

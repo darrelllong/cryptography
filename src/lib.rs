@@ -193,53 +193,18 @@ pub use modes::{
     Ocb, Ofb, Poly1305, Siv, Xts,
 };
 
-impl StreamCipher for ChaCha20 {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
+/// Implements [`StreamCipher`] for a cipher by its inherent `fill`, which an
+/// inherent method call resolves to ahead of the trait's.
+macro_rules! impl_stream_cipher {
+    ($($cipher:ty),+ $(,)?) => {$(
+        impl StreamCipher for $cipher {
+            fn fill(&mut self, buf: &mut [u8]) {
+                self.fill(buf);
+            }
+        }
+    )+};
 }
-
-impl StreamCipher for XChaCha20 {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Salsa20 {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Rabbit {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Snow3g {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Snow3gCt {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Zuc128 {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
-
-impl StreamCipher for Zuc128Ct {
-    fn fill(&mut self, buf: &mut [u8]) {
-        self.fill(buf);
-    }
-}
+impl_stream_cipher!(ChaCha20, XChaCha20, Salsa20, Rabbit, Snow3g, Snow3gCt, Zuc128, Zuc128Ct);
 
 impl<C: BlockCipher> Aead for Gcm<C> {
     type Tag = [u8; 16];
