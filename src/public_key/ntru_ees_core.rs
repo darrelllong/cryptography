@@ -9,12 +9,12 @@
 //! The IEEE and ANSI texts are not freely available. The algorithms are
 //! written from **EESS #1 v3.1**: Consortium for Efficient Embedded Security,
 //! *Efficient Embedded Security Standard (EESS) #1, Version 3.1*, September
-//! 2015, the public edition of the same specification. It was distributed as
-//! `doc/EESS1-v3.1.pdf` in `NTRUOpenSourceProject/ntru-crypto` and is
-//! archived by Software Heritage (SHA-256 `e429bde23ba0a01d…ab3f3245`). The
-//! section numbers below are from it; the 2003 edition, EESS #1 v2
-//! (`pubs/eess1v2.pdf`), defines the same conversion primitives under older
-//! names and numbers.
+//! 2015, the public edition of the same specification, kept in-tree as
+//! `pubs/eess1-v3.1.pdf`. It was distributed as `doc/EESS1-v3.1.pdf` in
+//! `NTRUOpenSourceProject/ntru-crypto` and is archived by Software Heritage
+//! (SHA-256 `e429bde23ba0a01d…ab3f3245`). The section numbers below are from
+//! it; the 2003 edition, EESS #1 v2 (`pubs/eess1v2.pdf`), defines the same
+//! conversion primitives under older names and numbers.
 //!
 //! EESS #1 v3.1 tabulates only product-form parameter sets (`ees443ep1` is
 //! its Table 5, from which every field of that set is taken). The eight dense
@@ -51,9 +51,10 @@
 //!
 //! Where the text is silent or contradicts itself (noted below), the reading
 //! is the one the standard authors' reference implementation exhibits when
-//! run as a black-box oracle, inputs and outputs only. The interoperability vectors in
-//! `tests/vectors/ntru_ees_sves3_reference.txt` (`scripts/ees_ref_vectors/`)
-//! pin the result, and every parameter-set test module checks them.
+//! run as a black-box oracle, inputs and outputs only. The interoperability
+//! vectors in `tests/vectors/ntru_ees_sves3_reference.txt`
+//! (`scripts/ees_ref_vectors/`) pin the result, and every parameter-set test
+//! module checks them.
 //!
 //! # Step p refusals
 //!
@@ -169,13 +170,14 @@
 //!     or −1, about two times in three, and subtracting 2 does so in the
 //!     remaining third, so those two sets are malleable. This module
 //!     therefore goes beyond the letter of §10.2.3: decryption also fails
-//!     unless every decoded bit past `p0` is zero. No honest ciphertext fails this check. Those bits are the
-//!     zeros that §10.2.2 step g appends; the final three-bit quantity lies
-//!     wholly within `p0` and those zeros, so its trits are `(0, 0)`; and
-//!     when the primitive recovers the encryptor's `m'`, every pair decodes
-//!     back to the bits it was made from. The check does reject ciphertexts
-//!     the oracle accepts, but only ones no honest encryptor produces. Every
-//!     check runs, the flags are folded, and the result is selected once.
+//!     unless every decoded bit past `p0` is zero. No honest ciphertext fails
+//!     this check. Those bits are the zeros that §10.2.2 step g appends; the
+//!     final three-bit quantity lies wholly within `p0` and those zeros, so
+//!     its trits are `(0, 0)`; and when the primitive recovers the
+//!     encryptor's `m'`, every pair decodes back to the bits it was made
+//!     from. The check does reject ciphertexts the oracle accepts, but only
+//!     ones no honest encryptor produces. Every check runs, the flags are
+//!     folded, and the result is selected once.
 //! 11. **Key pair validation** (§10.2.4.1, kpv3), applied when a private key
 //!     is imported. `F` must be ternary with exactly the prescribed `±1`
 //!     counts, and `g` must be "ternary with exactly (dg +1) 1s and dg -1s".
@@ -209,8 +211,7 @@
 //! Types built on this module live under [`crate::vt`]: variable time.
 //! Decryption folds every SVES-3 check, and the one convention 10 adds, into
 //! flags selected on once, so a rejected ciphertext runs the same stages as an
-//! accepted one.
-//! Data-dependent timing remains in these places:
+//! accepted one. Data-dependent timing remains in these places:
 //! - `sData` holds `cl` message octets, so `Hash(sData)` runs one extra
 //!   compression per 64 octets of recovered length.
 //! - MGF-TP-1 and IGF-2 precompute `minCallsMask` / `minCallsR` hash
@@ -1382,9 +1383,9 @@ pub fn ciphertext_is_canonical(bytes: &[u8], params: &EesParams) -> bool {
 // ---- key generation ----------------------------------------------------------
 
 /// Consecutive rejected 32-bit draws after which the index sampler declares
-/// the random source broken. A draw is rejected with probability
-/// `(2^32 mod bound) / 2^32`, at most `bound / 2^32 < 2^-21` for every ring
-/// degree here, so a working source comes nowhere near this.
+/// the random source broken. [`random_below`] rejects at most `bound` of the
+/// `2^32` values, a probability of at most `bound / 2^32 < 2^-21` for every
+/// ring degree here, so a working source comes nowhere near this.
 const INDEX_DRAW_LIMIT: usize = 256;
 
 /// Consecutive refused candidates after which key generation declares the
@@ -1412,7 +1413,9 @@ const KEYGEN_DRAW_LIMIT: usize = 8;
 const ENCRYPT_ATTEMPT_LIMIT: usize = 64;
 
 /// A uniform integer in `[0, bound)` by rejection sampling on 32-bit draws:
-/// a draw `v` is accepted when `v < 2^32 − (2^32 mod bound)`.
+/// a draw is accepted when it is below the largest multiple of `bound` that
+/// is at most `2^32 − 1`, so each residue has the same number of accepted
+/// draws.
 ///
 /// # Panics
 ///
@@ -1562,9 +1565,9 @@ pub fn keygen<const N: usize, R: Csprng>(params: &EesParams, rng: &mut R) -> (Ve
     (packed_h, big_f)
 }
 
-/// SVES-3 encryption (EESS #1 v3.1 §10.2.2; conventions 3–6, 8 and 9). `packed_h` is
-/// the packed public key; one random component `b` of `bLen` octets is drawn
-/// from `rng` per attempt.
+/// SVES-3 encryption (EESS #1 v3.1 §10.2.2; conventions 3–6, 8 and 9).
+/// `packed_h` is the packed public key; one random component `b` of `bLen`
+/// octets is drawn from `rng` per attempt.
 ///
 /// # Panics
 ///
@@ -2810,8 +2813,8 @@ pub(crate) mod refusals {
 /// `M` (convention 10), the bits §10.2.3 step i truncates, or, when there
 /// are neither, the last octet of `p0`. [`decrypt`] is `recover` followed by
 /// `Recovered::select`; each tampered ciphertext runs `recover` once. Its
-/// §10.2.3 flag is the verdict decryption reached before convention 10's
-/// check, and `select` gives the verdict now.
+/// §10.2.3 flag is the verdict of the listed checks alone, and `select` gives
+/// decryption's verdict, which also takes convention 10's check.
 #[cfg(test)]
 pub(crate) mod tamper {
     use super::{

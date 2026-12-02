@@ -14,12 +14,12 @@
 //! NIST's `NTRU-Round3.zip`, kept in-tree as
 //! `pubs/ntru-round3-specification.pdf`). The code is written from that
 //! text; the round-3 reference implementation serves only as a known-answer
-//! oracle, through the KAT files it produced. Functions carry the specification's names
-//! in snake_case (`pack_Rq0` is [`pack_rq0`], `DPKE_Decrypt` is
-//! [`dpke_decrypt`], and so on) and cite its section numbers. The
-//! specification leaves the inversion routines, the sort, and all internal
-//! representations to the implementer (§1.8.2, §1.9, §1.10.5); those are
-//! designed here and derived in their doc comments:
+//! oracle, through the KAT files it produced. Functions carry the
+//! specification's names in snake_case (`pack_Rq0` is [`pack_rq0`],
+//! `DPKE_Decrypt` is [`dpke_decrypt`], and so on) and cite its section
+//! numbers. The specification leaves the inversion routines, the sort, and
+//! all internal representations to the implementer (§1.8.2, §1.9, §1.10.5);
+//! those are designed here and derived in their doc comments:
 //!
 //! - inversion in the fields S/2 and S/3 raises to the power p^(n−1) − 2
 //!   (Fermat) along an Itoh–Tsujii addition chain ([`field_inverse`]);
@@ -34,7 +34,7 @@
 //!
 //! The correctness evidence is external: the per-set test modules reproduce
 //! the four known-answer files of the round-3 package (`kat/*.rsp`, see
-//! `kat/README.md`) byte for byte — keys, ciphertexts, shared secrets and
+//! `kat/README.md`) byte for byte: keys, ciphertexts, shared secrets and
 //! decapsulation. `nist_kat` replays [`KAT_DEFAULT_COUNTS`]: eight sampled
 //! entries of each 100-entry file (counts 0, 1, 7, 23, 42, 67, 83, 99) in a
 //! debug build, all 100 in a release build. `nist_kat_full` replays all 100
@@ -63,9 +63,9 @@
 //! sample spaces ([`sample_fg`], [`sample_rm`]), and if so discard them and
 //! draw again. For a uniform source that happens with probability below
 //! 2^−799 per draw, and the branch concerns only coins that are never used.
-//! Secret values meet only additions, subtractions, shifts,
-//! bitwise masks, and multiplications; there are no secret-indexed table
-//! lookups and no `/` or `%` on secret values. The polynomial multiplier
+//! Secret values meet only additions, subtractions, shifts, bitwise masks,
+//! and multiplications; there are no secret-indexed table lookups and no `/`
+//! or `%` on secret values. The polynomial multiplier
 //! ([`crate::public_key::ntru_poly_mul`]) is data-independent in the same
 //! sense. Two caveats: `u16`/`u32` multiplication is constant time only where
 //! the processor's multiplier is (true of the AArch64, x86-64 and RISC-V cores
@@ -1581,7 +1581,7 @@ macro_rules! define_ntru_kem {
                 self.bytes
             }
 
-            /// Borrow the encoding in place — the same bytes
+            /// Borrow the encoding in place: the same bytes
             /// [`Self::to_wire_bytes`] copies out, without the copy.
             #[must_use]
             pub fn as_bytes(&self) -> &[u8; PUBLIC_KEY_BYTES] {
@@ -1608,8 +1608,8 @@ macro_rules! define_ntru_kem {
             /// Copy the packed private key out as a plain array
             /// (`PRIVATE_KEY_BYTES` bytes); round-trips through
             /// [`Self::from_wire_bytes`]. The copy leaves the
-            /// `Drop`-zeroizing wrapper — wiping the returned array after use
-            /// becomes the caller's responsibility.
+            /// `Drop`-zeroizing wrapper, so wiping the returned array after
+            /// use becomes the caller's responsibility.
             #[must_use]
             pub fn to_wire_bytes(&self) -> [u8; PRIVATE_KEY_BYTES] {
                 self.bytes
@@ -1645,7 +1645,7 @@ macro_rules! define_ntru_kem {
                 self.bytes
             }
 
-            /// Borrow the encoding in place — the same bytes
+            /// Borrow the encoding in place: the same bytes
             /// [`Self::to_wire_bytes`] copies out, without the copy.
             #[must_use]
             pub fn as_bytes(&self) -> &[u8; CIPHERTEXT_BYTES] {
@@ -1655,8 +1655,8 @@ macro_rules! define_ntru_kem {
 
         impl $ss_ty {
             /// Copy the 32-byte shared secret out as a plain array. The copy
-            /// leaves the `Drop`-zeroizing wrapper — wiping the returned array
-            /// after use becomes the caller's responsibility.
+            /// leaves the `Drop`-zeroizing wrapper, so wiping the returned
+            /// array after use becomes the caller's responsibility.
             #[must_use]
             pub fn to_wire_bytes(&self) -> [u8; SHARED_SECRET_BYTES] {
                 self.bytes
@@ -1697,7 +1697,7 @@ macro_rules! define_ntru_kem {
         /// Zero-sized namespace for this parameter set's KEM (spec §1.12):
         /// the encoding lengths plus the [`Self::keygen`] /
         /// [`Self::encaps`] / [`Self::decaps`] entry points. Carries no state
-        /// of its own — all state travels in the key, ciphertext, and
+        /// of its own: all state travels in the key, ciphertext, and
         /// shared-secret newtypes.
         pub struct $type_name;
 
@@ -2242,10 +2242,10 @@ pub(crate) const KAT_DEFAULT_COUNTS: &[usize] = &{
     counts
 };
 
-/// A random source for the encapsulation tests: it answers its first
-/// `scripted_requests` requests with copies of `coins` (whose length must be
-/// the request's) and later ones from `inner`, and it counts the requests it
-/// answers.
+/// A random source for the key generation and encapsulation tests: it answers
+/// its first `scripted_requests` requests with copies of `coins` (whose length
+/// must be the request's) and later ones from `inner`, and it counts the
+/// requests it answers.
 #[cfg(test)]
 pub(crate) struct ScriptedCoinSource<R> {
     coins: Vec<u8>,

@@ -1,5 +1,5 @@
-//! Shared polynomial multiplication for the NTRU KEM modules in
-//! $\mathbb{Z}[x] / (x^N - 1)$ over `u16` wrapping arithmetic.
+//! Polynomial multiplication in $\mathbb{Z}[x] / (x^N - 1)$ over `u16`
+//! wrapping arithmetic, shared by the round-3 NTRU KEM and NTRUEncrypt.
 //!
 //! The construction is the classical Karatsuba split (Karatsuba and Ofman,
 //! "Multiplication of multidigit numbers on automata", Soviet Physics
@@ -21,11 +21,11 @@
 //!
 //! # Wiping
 //!
-//! At least one operand is a secret in every call the KEMs make (a private
-//! polynomial, a plaintext, or a blinding value), and the multiplier does not
-//! distinguish public operands from secret ones. All of its heap memory — the
-//! 2N − 1 linear-convolution buffer and the half sums and partial products of
-//! every Karatsuba level — lives in one work buffer that
+//! At least one operand is a secret in every call those schemes make (a
+//! private polynomial, a plaintext, or a blinding value), and the multiplier
+//! does not distinguish public operands from secret ones. All of its heap
+//! memory (the 2N − 1 linear-convolution buffer and the half sums and partial
+//! products of every Karatsuba level) lives in one work buffer that
 //! [`poly_mul_cyclic`] allocates, carves into slices, and scrubs with
 //! [`crate::ct::zeroize_slice`] before it is freed. The recursion allocates
 //! nothing of its own. The output slice `r` and the operands belong to the
@@ -33,7 +33,7 @@
 //!
 //! # Side channels
 //!
-//! The schoolbook base case has no data-dependent branches — every `(i, j)`
+//! The schoolbook base case has no data-dependent branches: every `(i, j)`
 //! pair issues exactly one `wrapping_mul` and one `wrapping_add`, independent
 //! of operand values. Karatsuba's recursion structure (always the same three
 //! sub-multiplies, with data-independent partitioning) lifts that property to
@@ -48,10 +48,10 @@
 
 use crate::ct::zeroize_slice;
 
-// Empirically validated on Apple Silicon (2026-06): 32 is measurably slower
-// (deeper recursion overhead); 48, 64, and 96 are indistinguishable within
-// benchmark noise for the round-3 N values, so the schoolbook crossover
-// stays at 48.
+/// Operand length at or below which [`poly_mul_kara`] multiplies by
+/// schoolbook. Measured on Apple silicon in June 2026 at the round-3 ring
+/// degrees: 32 is slower (deeper recursion), and 48, 64 and 96 are
+/// indistinguishable within benchmark noise.
 const KARA_THRESHOLD: usize = 48;
 
 /// Schoolbook polynomial multiply: `c = a * b` with `|c| = |a| + |b| - 1`.
@@ -59,7 +59,7 @@ const KARA_THRESHOLD: usize = 48;
 /// `c` is overwritten. Coefficient arithmetic is `u16` wrapping. The
 /// inner loop is data-independent: every `(i, j)` pair issues exactly
 /// one `wrapping_mul` and one `wrapping_add` regardless of operand
-/// values. There is no early-continue on zero coefficients — that
+/// values. There is no early-continue on zero coefficients: that
 /// would leak the zero pattern of the secret operand through the
 /// instruction-count side channel, and modern CPUs make `wrapping_mul`
 /// on `u16` fast enough that the early-skip is not a worthwhile
