@@ -787,8 +787,9 @@ impl EciesDhPrimitive {
 }
 
 impl EciesHash {
-    /// `hashmaxlen` of SEC 1 §3.5: messages must be shorter than this many
-    /// octets.
+    /// `hashmaxlen` of SEC 1 §3.5: `2⁶¹ − 1` for SHA-1, SHA-224 and SHA-256
+    /// and `2¹²⁵ − 1` for SHA-384 and SHA-512. Messages must be shorter than
+    /// this many octets.
     const fn max_input_len(self) -> u128 {
         match self {
             Self::Sha1 | Self::Sha224 | Self::Sha256 => (1 << 61) - 1,

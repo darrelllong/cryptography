@@ -4,7 +4,7 @@
 //! [`super::x25519`] and the Edwards arithmetic of [`super::ed25519_group`]
 //! share this one implementation. Every operation here is constant time in
 //! its inputs: no branch and no memory index depends on a field element, and
-//! the conditional forms — [`fe_cswap`], [`fe_cmov`] — touch every limb
+//! the conditional forms, [`fe_cswap`] and [`fe_cmov`], touch every limb
 //! whatever their flag says.
 //!
 //! Representation is "relaxed": limbs may exceed `2^51` between operations,
@@ -33,11 +33,8 @@ const P_LIMBS: [u64; LIMBS] = [
     0x7_ffff_ffff_ffff,
 ];
 
-/// Field element modulo `p = 2^255 - 19`, stored in five limbs of radix 2^51.
-///
-/// Representation is "relaxed" — limbs may exceed 2^51 between operations as
-/// long as the bound is respected by the next operation. `to_bytes`
-/// canonicalises before serialising.
+/// Field element modulo `p = 2^255 - 19`, stored in five limbs of radix 2^51,
+/// in the relaxed representation the module documentation describes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fe([u64; LIMBS]);
 
@@ -222,9 +219,9 @@ pub(crate) fn fe_from_bytes(bytes: &[u8; FE_BYTES]) -> Fe {
 /// Encode a field element into 32 LE bytes, fully canonicalised mod `p`.
 ///
 /// The conditional subtraction of `p` is mask-driven, and the mask goes
-/// through [`crate::ct::select_u64`]: written as a plain select, the compiler
-/// emitted a conditional branch on the borrow, which is a branch on the value
-/// being encoded.
+/// through [`crate::ct::select_u64`]: a plain select compiles to a
+/// conditional branch on the borrow, which is a branch on the value being
+/// encoded.
 pub(crate) fn fe_to_bytes(a: &Fe) -> [u8; FE_BYTES] {
     let mut t = a.0;
     // Two carry passes bring t into [0, 2*p).
@@ -359,7 +356,7 @@ mod tests {
     use super::*;
     use crate::test_utils::decode_hex_array;
 
-    /// Sanity: bytes -> Fe -> bytes round-trips for canonical inputs.
+    /// bytes -> Fe -> bytes round-trips for canonical inputs.
     #[test]
     fn fe_bytes_roundtrip() {
         let bytes = decode_hex_array::<32>(
@@ -377,7 +374,7 @@ mod tests {
         assert_eq!(fe_to_bytes(&fe), bytes);
     }
 
-    /// Sanity: fe_mul(1, x) == x (canonical).
+    /// fe_mul(1, x) == x (canonical).
     #[test]
     fn fe_mul_by_one_is_identity() {
         let x = fe_from_bytes(&decode_hex_array::<32>(
@@ -387,7 +384,7 @@ mod tests {
         assert_eq!(fe_to_bytes(&out), fe_to_bytes(&x));
     }
 
-    /// Sanity: fe_mul(2, fe_invert(2)) == 1.
+    /// fe_mul(2, fe_invert(2)) == 1.
     #[test]
     fn fe_invert_simple() {
         let two = Fe([2, 0, 0, 0, 0]);

@@ -30,8 +30,8 @@
 //!
 //! ## Key encodings
 //!
-//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms remain the
-//! defaults. A key on a named curve also has the standard encodings:
+//! Every key has the crate-defined `to_key_blob`, `to_pem` and `to_xml` forms.
+//! A key on a named curve also has the standard encodings:
 //! [`EcdhPublicKey::to_spki_der`] (RFC 5480 `SubjectPublicKeyInfo`),
 //! [`EcdhPrivateKey::to_sec1_der`] (RFC 5915 `ECPrivateKey`) and
 //! [`EcdhPrivateKey::to_pkcs8_der`] (RFC 5958 `OneAsymmetricKey`), each with
@@ -162,7 +162,7 @@ impl EcdhPrivateKey {
     /// validated only against the curve embedded in its own encoding, so
     /// combining it with this key's scalar would be the invalid-curve
     /// attack), or if the shared point is the point at infinity, which
-    /// indicates that `peer.q` is a low-order point — an invalid key or a
+    /// indicates that `peer.q` is a low-order point: an invalid key or a
     /// small-subgroup attack.
     #[must_use]
     pub fn agree_x_coordinate(&self, peer: &EcdhPublicKey) -> Option<Vec<u8>> {
@@ -182,8 +182,7 @@ impl EcdhPrivateKey {
     /// The key with private scalar `d` on `curve` and its public point
     /// `Q = d·G`, or `None` unless `1 ≤ d < n` (SEC 1 section 3.2.1 draws `d`
     /// from `[1, n − 1]`) and `Q` is a valid public key (section 3.2.2.1),
-    /// which fails only on invalid domain parameters. Every private-key
-    /// constructor goes through here.
+    /// which fails only on invalid domain parameters.
     fn from_scalar(curve: CurveParams, d: BigUint) -> Option<Self> {
         let q = curve.public_point_for_scalar(&d)?;
         Some(Self { curve, d, q })

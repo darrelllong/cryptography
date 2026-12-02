@@ -52,11 +52,11 @@
 //!
 //! ## Key encodings
 //!
-//! The crate-defined `to_key_blob`, `to_pem` and `to_xml` forms remain the
-//! defaults. A key on a named curve (P-192, P-224, P-256, P-384, P-521,
-//! secp256k1, the NIST B- and K- binary curves) also has the standard
-//! encodings: [`EcdsaPublicKey::to_spki_der`] (RFC 5480
-//! `SubjectPublicKeyInfo`, PEM label `PUBLIC KEY`),
+//! Every key has the crate-defined `to_key_blob`, `to_pem` and `to_xml` forms.
+//! A key on a named curve (P-192, P-224, P-256, P-384, P-521, secp256k1, the
+//! NIST B- and K- binary curves) also has the standard encodings:
+//! [`EcdsaPublicKey::to_spki_der`] (RFC 5480 `SubjectPublicKeyInfo`, PEM
+//! label `PUBLIC KEY`),
 //! [`EcdsaPrivateKey::to_sec1_der`] (RFC 5915 `ECPrivateKey`, PEM label
 //! `EC PRIVATE KEY`) and [`EcdsaPrivateKey::to_pkcs8_der`] (RFC 5958
 //! `OneAsymmetricKey`, PEM label `PRIVATE KEY`), each with a PEM form and a
@@ -146,7 +146,8 @@ impl EcdsaPublicKey {
         &self.q
     }
 
-    /// Encode the public point as a compact SEC 1 point string.
+    /// Encode the public point as an uncompressed SEC 1 point octet string
+    /// (§2.3.3), `04 ‖ X ‖ Y`.
     #[must_use]
     pub fn to_wire_bytes(&self) -> Vec<u8> {
         self.curve.encode_point(&self.q)
@@ -894,11 +895,9 @@ mod tests {
         let mut rng = rng();
         let (public, private) = Ecdsa::generate(p256(), &mut rng);
         let derived = private.to_public_key();
-        // Signing with private and verifying with the derived public key must work.
         let msg = b"derived key test";
         let sig = private.sign_message::<Sha256>(msg).expect("sign");
         assert!(derived.verify_message::<Sha256>(msg, &sig));
-        // The derived public point must match the original.
         assert_eq!(derived.q, public.q);
     }
 
@@ -1382,7 +1381,7 @@ mod tests {
         der
     }
 
-    /// AUDIT C5. Under `Q = ∞`, `u₁·G + u₂·Q = u₁·G`, so `s = 1` and
+    /// Under `Q = ∞`, `u₁·G + u₂·Q = u₁·G`, so `s = 1` and
     /// `r = x(z·G) mod n` satisfy the verification equation for a digest `z`
     /// with no private key. Every import path refuses the identity (the SPKI
     /// decoders of all three EC key types included), and verification

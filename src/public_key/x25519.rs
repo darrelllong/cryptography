@@ -16,17 +16,17 @@
 //! digits of the public exponent `p − 2`. None takes the scalar or `u` as
 //! input.
 //!
-//! Measurement is the other half, and it found something the machine code
+//! Measurement is the other half, and it shows something the machine code
 //! does not explain. `scripts/ct_timing` runs the interleaved two-class
 //! experiment over this ladder; its `RESULTS.md` records that one host, an
-//! Apple M4 Pro, separates scalars by how often the conditional swap fires —
-//! an all-zero scalar from a dense one, and alternating bits from long runs —
-//! while an idle x86-64 host separates neither and no host separates two
-//! scalars whose swap counts are alike. The swap count is a property of the
-//! secret: the number of positions where consecutive bits differ, aggregated
-//! over the whole scalar. A countermeasure that made every limb's store change
-//! its value halved the statistic at an 11% cost without removing it, and was
-//! not kept; `RESULTS.md` has the numbers.
+//! Apple M4 Pro, separates scalars by how often the conditional swap fires
+//! (an all-zero scalar from a dense one, and alternating bits from long
+//! runs), while an idle x86-64 host separates neither and no host separates
+//! two scalars whose swap counts are alike. The swap count is a property of
+//! the secret: the number of positions where consecutive bits differ,
+//! aggregated over the whole scalar. Making every limb's store change its
+//! value halves the statistic at an 11% cost and does not remove it, so
+//! `fe_cswap` keeps its plain form; `RESULTS.md` has the numbers.
 //!
 //! Unlike the rest of `crate::vt`, X25519 here is intended to be
 //! constant-time. It is exposed under `crate::vt` because the surrounding
@@ -189,10 +189,9 @@ impl X25519PrivateKey {
     /// conservative recommendation in RFC 7748 §6.1.
     ///
     /// Timing: `scripts/ct_codegen.sh` finds one conditional branch in this
-    /// operation beyond the ladder's own, on both targets it has been run on
-    /// — the test of that all-zero check, which the code folds over all 32
-    /// bytes before testing once, so the branch decides only the value this
-    /// returns.
+    /// operation beyond the ladder's own: the test of that all-zero check,
+    /// which the code folds over all 32 bytes before testing once, so the
+    /// branch decides only the value this returns.
     #[must_use]
     pub fn agree(&self, peer: &X25519PublicKey) -> Option<[u8; X25519_LEN]> {
         let shared = X25519::scalar_mult(&self.0, &peer.0);
@@ -394,7 +393,7 @@ mod tests {
 
     /// RFC 7748 §5.2 iterated test, after 1 000 000 iterations.
     /// Slow (~minutes in debug, ~seconds in release); gated `#[ignore]`.
-    /// Run with: `cargo test --release -- --ignored x25519_iter_1m`.
+    /// Run with: `cargo test --release -- --ignored iter_1m_x25519`.
     #[test]
     #[ignore = "RFC 7748 1M-iteration test; run with --release --ignored"]
     fn rfc7748_section5_2_iter_1m_x25519() {

@@ -9,8 +9,8 @@
 //! The keys also have the standard encodings of RFC 8410: the public key as a
 //! `SubjectPublicKeyInfo` (§4) and the private key as a PKCS #8
 //! `OneAsymmetricKey` (§7), in DER or as RFC 7468 `PUBLIC KEY` and
-//! `PRIVATE KEY` text. The crate-defined `to_key_blob`, `to_pem` and `to_xml`
-//! forms are unchanged.
+//! `PRIVATE KEY` text, beside the crate-defined `to_key_blob`, `to_pem` and
+//! `to_xml` forms.
 //!
 //! Unlike the generic [`crate::public_key::eddsa`] layer, this module follows
 //! the RFC 8032 seed-hash-and-clamp flow exactly:
@@ -29,12 +29,9 @@
 //! and for the `R` of a signature. Verification is §5.1.7 with its cofactored
 //! equation `[8][S]B = [8]R + [8][k]A'`. Points of small order, and points with
 //! a small-order component, therefore decode, and a signature verifies exactly
-//! when RFC 8032 says it is valid. Earlier versions refused the neutral point
-//! and every point outside the subgroup of order `L`, and checked the
-//! uncofactored `[S]B = R + [k]A'`, so they refused some valid signatures.
-//! Under a public key of small order any `(R, S)` with `[8][S]B = [8]R`
-//! verifies for every message, so a caller that needs a key to be bound to a
-//! secret must check the key's order itself.
+//! when RFC 8032 says it is valid. Under a public key of small order any
+//! `(R, S)` with `[8][S]B = [8]R` verifies for every message, so a caller that
+//! needs a key to be bound to a secret must check the key's order itself.
 //!
 //! # Side channels
 //!
@@ -48,10 +45,10 @@
 //! That matters most for the nonce. In a Schnorr signature it is `r`, not the
 //! key, that an attacker collects: partial knowledge of many nonces recovers
 //! the private key by lattice reduction. `scripts/ct_timing` measures the
-//! pair that would show it — one key signing two messages whose reduced
-//! nonces differ in weight, 97 set bits against 157. It separated at `|t|` of
-//! 7.2 to 244 across four machines while the generic arithmetic did this
-//! work; it is at the noise floor now.
+//! pair that would show a nonce-dependent time: one key signing two messages
+//! whose reduced nonces differ in weight, 97 set bits against 157.
+//! `scripts/ct_timing/RESULTS.md` records the readings; on a quiet host the
+//! pair is at the noise floor.
 //!
 //! Verification is variable-time and stays that way. It reads a signature,
 //! a public key and a message, all of them public.
@@ -189,10 +186,11 @@ impl Ed25519PublicKey {
     /// order of its point.
     ///
     /// RFC 8032 does not restrict the order of a key's point, so neither does
-    /// this; §5.1.7 decides what verifies under such a key. Under a key `A'` of small order, `[8][k]A'` is the neutral point,
-    /// so any `(R, S)` with `[8][S]B = [8]R` verifies for every message
-    /// (`R` neutral, `S = 0`, for one): such a key binds no secret. A caller
-    /// that needs the key to belong to someone should check it with
+    /// this; §5.1.7 decides what verifies under such a key. Under a key `A'`
+    /// of small order, `[8][k]A'` is the neutral point, so any `(R, S)` with
+    /// `[8][S]B = [8]R` verifies for every message (`R` neutral, `S = 0`, for
+    /// one): such a key binds no secret. A caller that needs the key to
+    /// belong to someone should check it with
     /// [`TwistedEdwardsCurve::is_valid_public_point`] on [`Self::public_point`].
     #[must_use]
     pub fn from_key_blob(bytes: &[u8]) -> Option<Self> {
@@ -1090,8 +1088,8 @@ mod tests {
 
     /// A key `A' = A + T` or a nonce point `R + T`, `T` of order 8, used with
     /// the honest scalar of `A`: §5.1.7's cofactored equation accepts the
-    /// signature. The uncofactored `[S]B = R + [k]A'` refuses it whenever `[k]T` is not neutral, which is always so for
-    /// the nonce point.
+    /// signature. The uncofactored `[S]B = R + [k]A'` refuses it whenever
+    /// `[k]T` is not neutral, which is always so for the nonce point.
     #[test]
     fn mixed_order_key_and_nonce_verify_by_the_cofactored_equation() {
         let curve = curve();

@@ -129,7 +129,8 @@ impl EcElGamalPublicKey {
         &self.q
     }
 
-    /// Encode the public point as a compact SEC 1 point string.
+    /// Encode the public point as an uncompressed SEC 1 point octet string
+    /// (§2.3.3), `04 ‖ X ‖ Y`.
     #[must_use]
     pub fn to_wire_bytes(&self) -> Vec<u8> {
         self.curve.encode_point(&self.q)
@@ -535,19 +536,6 @@ impl EcElGamal {
 
 // ─── Koblitz byte embedding ───────────────────────────────────────────────────
 
-/// Encode `message` as a point of the subgroup of order `n` using the
-/// Koblitz index trick.
-///
-/// Builds the candidate `02 ‖ message_padded ‖ j` for `j` in `0..=255` and
-/// decodes it as a compressed point (SEC 1 §2.3.4) until one decodes *and*
-/// is a valid public point (§3.2.2.1). The second condition is what the
-/// cofactor curves need: on B-163 or K-163 half of the on-curve points lie
-/// outside the subgroup, and a plaintext there would make an undecryptable
-/// ciphertext. Works on every prime field (decompression takes
-/// `rump::mod_sqrt`) and every binary field (the half-trace).
-///
-/// Message capacity: `koblitz_capacity` bytes, so that `message ‖ j` is
-/// always a field element.
 /// Bytes of message a Koblitz-embedded x-coordinate can carry on `curve`:
 /// `message ‖ j` must stay below `2^(bits − 1)`, where `bits` is `⌈log2 p⌉`
 /// on a prime field (so it is below `p`) and `m` on `F_2^m`, and `j` takes one
@@ -557,6 +545,20 @@ fn koblitz_capacity(curve: &CurveParams) -> usize {
     ((bits - 1) / 8).saturating_sub(1)
 }
 
+/// Encode `message` as a point of the subgroup of order `n` using the
+/// Koblitz index trick.
+///
+/// Builds the candidate `02 ‖ message_padded ‖ j` for `j` in `0..=255` and
+/// decodes it as a compressed point (SEC 1 §2.3.4) until one decodes *and*
+/// is a valid public point (§3.2.2.1). The second condition is what the
+/// cofactor curves need: on B-163 or K-163 half of the on-curve points lie
+/// outside the subgroup, and a plaintext there would make an undecryptable
+/// ciphertext. Works on every prime field (decompression takes
+/// `rump::modular::mod_sqrt`) and every binary field (the half-trace).
+///
+/// Returns `None` for a message longer than [`koblitz_capacity`] octets, the
+/// length up to which `message ‖ j` is always a field element, or when no
+/// index yields a subgroup point.
 fn koblitz_encode(curve: &CurveParams, message: &[u8]) -> Option<AffinePoint> {
     let capacity = koblitz_capacity(curve);
     if message.len() > capacity {
@@ -1318,7 +1320,7 @@ mod tests {
         assert!(EcElGamalPrivateKey::from_key_blob(&broken.to_key_blob()).is_none());
         assert!(EcElGamalPrivateKey::from_pem(&broken.to_pem()).is_none());
         assert!(EcElGamalPrivateKey::from_xml(&broken.to_xml()).is_none());
-        // The same scalar and point under P-256's own parameters are accepted.
+        // A key under P-256's own parameters is accepted.
         let control = EcElGamalPrivateKey {
             curve: named.clone(),
             d: BigUint::one(),

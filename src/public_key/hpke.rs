@@ -6,10 +6,10 @@
 //! public key, with associated data, a key schedule that binds the context,
 //! and a documented refusal when authentication fails.
 //!
-//! What is implemented here is one cipher suite family — the KEM of §7.1.2,
+//! What is implemented here is one cipher suite family: the KEM of §7.1.2,
 //! `DHKEM(X25519, HKDF-SHA256)` (`kem_id` 0x0020), the KDF `HKDF-SHA256`
-//! (`kdf_id` 0x0001), and the AEADs of §7.3: `AES-128-GCM`, `AES-256-GCM` and
-//! `ChaCha20Poly1305` — in all four modes of §5.1: base, PSK, auth and
+//! (`kdf_id` 0x0001), and the AEADs of §7.3 (`AES-128-GCM`, `AES-256-GCM` and
+//! `ChaCha20Poly1305`), in all four modes of §5.1: base, PSK, auth and
 //! auth-PSK. The P-256 and P-521 KEMs of Appendix A.3 onwards are not here.
 //!
 //! # What it promises
@@ -17,7 +17,7 @@
 //! A ciphertext is an encapsulated key `enc` and an AEAD ciphertext. Opening
 //! it requires the recipient's private key, and returns `None` if the
 //! encapsulation, the associated data, the info string or the ciphertext was
-//! altered — the AEAD tag covers the message and the associated data, and the
+//! altered: the AEAD tag covers the message and the associated data, and the
 //! key schedule binds the mode, the PSK identifier and the info string, so a
 //! context built from different ones derives a different key.
 //!
@@ -29,15 +29,17 @@
 //!
 //! # Tests
 //!
-//! Every value of RFC 9180's Appendix A.1 and A.2 — both AEADs, all four
-//! modes, the key derivation of §7.1.3, the encapsulated shared secret, the
-//! key schedule's context string, secret, key, base nonce and exporter
-//! secret, the nonces of the first two records, those records' ciphertexts
-//! and the three exported values — is in `tests/vectors/hpke_rfc9180.txt`.
-//! The module's own tests read it for the values below the public API;
-//! `tests/kat_rfc9180_hpke.rs` reads it through the API, and adds the
-//! refusals: a changed encapsulation, info string, associated data or
-//! ciphertext, a low-order encapsulation, and the wrong key on either side.
+//! Every value of RFC 9180's Appendix A.1 and A.2 is in
+//! `tests/vectors/hpke_rfc9180.txt`: both AEADs, all four modes, the key
+//! derivation of §7.1.3, the encapsulated shared secret, the key schedule's
+//! context string, secret, key, base nonce and exporter secret, the nonces
+//! of the first two records, those records' ciphertexts and the three
+//! exported values. `AES-256-GCM` is in neither appendix and is checked
+//! against the AEAD itself. The module's own tests read the file for the
+//! values below the public API; `tests/kat_rfc9180_hpke.rs` reads it through
+//! the API, and adds the refusals: a changed encapsulation, info string,
+//! associated data or ciphertext, a low-order encapsulation, and the wrong
+//! key on either side.
 
 use crate::ct::zeroize_slice;
 use crate::hash::hkdf::Hkdf;
@@ -829,8 +831,8 @@ mod tests {
         }
     }
 
-    /// `DeriveKeyPair(ikm)` of §7.1.3 for the ephemeral, recipient and — in the
-    /// auth modes — sender key pairs the appendix lists.
+    /// `DeriveKeyPair(ikm)` of §7.1.3 for the ephemeral and recipient key
+    /// pairs the appendix lists and, in the auth modes, the sender's.
     #[test]
     fn derive_key_pair_matches_the_appendix() {
         let map = parse_vector_map(VECTORS);
@@ -1039,8 +1041,8 @@ mod tests {
     }
 
     /// VerifyPSKInputs (§5.1): a key without its identifier, an identifier
-    /// without its key, and a PSK given to a mode that takes none — or withheld
-    /// from one that requires one — all refuse to build a context.
+    /// without its key, a PSK given to a mode that takes none, and a PSK
+    /// withheld from a mode that requires one all refuse to build a context.
     #[test]
     fn key_schedule_refuses_inconsistent_psk_inputs() {
         let shared = [0x01u8; SECRET_BYTES];

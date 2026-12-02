@@ -291,8 +291,8 @@ fn fe_from_bytes(bytes: &[u8; X448_LEN]) -> Fe {
 ///
 /// The conditional subtraction of `p` is mask-driven through
 /// [`crate::ct::select_u64`], whose barrier keeps the select from being
-/// emitted as a branch on the borrow — which is what happened to the X25519
-/// counterpart before that barrier existed.
+/// emitted as a branch on the borrow, which is a branch on the value being
+/// encoded.
 fn fe_to_bytes(a: &Fe) -> [u8; X448_LEN] {
     let mut t = a.0;
     // Two carry passes bring t into [0, 2*p).
@@ -606,7 +606,7 @@ mod tests {
     use crate::public_key::x25519::X25519PrivateKey;
     use crate::test_utils::{decode_hex_array, openssl3, ScratchFile};
 
-    /// Sanity: bytes -> Fe -> bytes round-trips for canonical inputs.
+    /// bytes -> Fe -> bytes round-trips for canonical inputs.
     #[test]
     fn fe_bytes_roundtrip() {
         let mut bytes = [0u8; 56];
@@ -619,7 +619,7 @@ mod tests {
         assert_eq!(fe_to_bytes(&fe), bytes);
     }
 
-    /// Sanity: fe_mul(2, fe_invert(2)) == 1.
+    /// fe_mul(2, fe_invert(2)) == 1.
     #[test]
     fn fe_invert_simple() {
         let two = Fe([2, 0, 0, 0, 0, 0, 0, 0]);
@@ -707,7 +707,8 @@ mod tests {
     }
 
     /// RFC 7748 §5.2 iterated test, after 1 000 000 iterations.
-    /// Slow; gated `#[ignore]`. Run with: `cargo test --release -- --ignored x448_iter_1m`.
+    /// Slow; gated `#[ignore]`. Run with:
+    /// `cargo test --release -- --ignored iter_1m_x448`.
     #[test]
     #[ignore = "RFC 7748 1M-iteration test; run with --release --ignored"]
     fn rfc7748_section5_2_iter_1m_x448() {
