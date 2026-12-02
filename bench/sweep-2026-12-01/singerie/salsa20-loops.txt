@@ -1,0 +1,15 @@
+# pilot_cipher salsa20 on singerie, CPU 9, three builds of cryptography dc10608, 2026-12-01
+# bench run_program --preset normal --confidence-level 0.90 --session-limit 300 --pi salsa20,MB/s,0,1,1
+# three runs of each build, interleaved A B C; columns: build, run, MB/s, CI width, rounds
+# A: dc10608 as released; sha256 a5b28da6772be8736362604dee96d9edbc0f550758b1fad1d47600c79df79427
+# B: block output written by an index loop over the sixteen words; sha256 5f63e19f6caef77588c76eb2e0f45b7e3ea2f149fa934d2f63158aa1281356cf
+# C: keystream combined with the buffer by an index loop over the bytes; sha256 36545f39e1066f25f3ad7aca7e8db952c5246bbe3ed042b88a88844979a6f51d
+A 1 1118.41 13.2138 50
+B 1 1111.26 1.15619 71
+C 1 1036.49 2.66259 50
+A 2 1122.41 1.54263 50
+B 2 1112.26 0.473195 50
+C 2 1019.48 40.799 50
+A 3 1119.56 5.52356 50
+B 3 1081.03 66.2358 50
+C 3 1034.68 6.84317 50

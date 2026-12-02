@@ -132,9 +132,16 @@ source:
 | Case | 0.8.1 | 0.8.2 | Ratio | Source |
 |---|---:|---:|---:|---|
 | `rabbit` | 1,234 MB/s | 1,665 MB/s | 1.35 | the keystream is combined with the buffer a slice at a time |
-| `salsa20` | 1,014 MB/s | 1,112 MB/s | 1.10 | the block function writes its output words through an iterator |
+| `salsa20` | 1,014 MB/s | 1,112 MB/s | 1.10 | the same change |
 | `rabin_encrypt_1024` | 0.001865 ms | 0.0008058 ms | 0.43 | one squaring and one reduction, where it multiplied |
 | `uov_*_pkc_verify`, `uov_*_pkcskc_sign` (eight cases) | | | 0.82 to 0.85 | the public map is expanded with AES-CTR, whose counter increment carries through 64-bit words |
+
+Salsa20's source changed in two loops, and
+[`singerie/salsa20-loops.txt`](singerie/salsa20-loops.txt) separates them:
+three builds of `dc10608`, three runs each. The release reads 1,118, 1,122 and 1,120
+MB/s. With the block's output words written by an index loop it reads
+1,111, 1,112 and 1,081, and with the keystream combined a byte at a time by index it
+reads 1,036, 1,019 and 1,035.
 
 ## What a build decided
 

@@ -57,6 +57,9 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   compressed public key and signing under a compressed secret key, which
   expand the public map with AES-CTR, take 0.82 to 0.85 of their former time
   on a Ryzen AI Max+ 395.
+- `HpkeContext::open` on a spent context decrypted the message, then refused
+  it and dropped the plaintext without wiping it. `open` and `seal` refuse a
+  spent context before they call the AEAD.
 - `scripts/ct_codegen.sh` looked a callee up by its label and passed over one
   it did not find, so a callee LLVM emits as an alias of an identical
   function (`_a = _b` on Mach-O, `.set a, b` on ELF) was never read: SHA-256's
@@ -113,8 +116,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   cipher, mode, hash, generator and public-key READMEs is compiled and run
   by `cargo test --doc`, as those of the README and the manual were.
   `scripts/check_docs.py`, which CI runs, checks every local link and anchor
-  of the 24 guides, the files the bibliography names and the functions the
-  guides cite by name.
+  of the maintained guides, the files the bibliography names and the test
+  functions `SPECIFICATIONS.md` names.
 - Rewrote the README around current algorithms, setup, examples and validation;
   updated the manual and timing policy; replaced the duplicate method inventory
   with generated rustdoc guidance. The bibliography links every local source,
