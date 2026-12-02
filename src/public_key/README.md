@@ -2,8 +2,9 @@
 
 Public-key cryptography written from the published specifications in pure
 Rust: classical schemes over the integers, elliptic-curve schemes in
-short-Weierstrass, twisted-Edwards and Montgomery form, lattice schemes, and
-the PKIX layer that carries every family's keys in the standard containers.
+short-Weierstrass, twisted-Edwards and Montgomery form, lattice KEMs and
+signatures, multivariate UOV signatures and code-based HQC. Shared encoding
+modules provide standard containers where supported and crate-defined blobs.
 
 Multiprecision arithmetic (`BigUint`, `BigInt`, Montgomery contexts and
 residues, GF(2^m)) comes from the sibling
@@ -19,8 +20,8 @@ sit under the label.
 
 Variable-time, and documented as such: RSA, DSA, Diffie-Hellman, ElGamal,
 Paillier, Rabin, Cocks and Schmidt-Samoa run `rump` big-integer arithmetic
-whose timing depends on the operands; every Weierstrass and Edwards scheme
-(ECDSA, ECDH, EC-ElGamal, ECIES, Ed25519, EdDSA, Edwards DH and ElGamal) runs
+whose timing depends on the operands; generic Weierstrass and Edwards schemes
+(ECDSA, ECDH, EC-ElGamal, ECIES, EdDSA, Edwards DH and ElGamal) runs
 curve arithmetic on the same numbers; the NTRUEncrypt SVES-3 parameter sets
 run their ring arithmetic the same way.
 
@@ -30,6 +31,10 @@ documentation:
 
 - `x25519.rs` and `x448.rs`: fixed-radix limbs (5×51 and 8×56 bits) and a
   mask-driven conditional swap in the RFC 7748 Montgomery ladder.
+- `ed25519.rs`: fixed-width comb and scalar arithmetic for key generation
+  and signing; verification uses variable-time arithmetic.
+- `uov.rs`: masked field arithmetic and elimination; signing retries a
+  singular system with a new vinegar vector.
 - `ml_kem.rs`: data-independent arithmetic on the secret polynomials, and
   decapsulation, including the implicit-rejection selection, by masks.
 - `hqc.rs`: masked vector arithmetic, decoding, ciphertext comparison and
@@ -45,12 +50,13 @@ documentation:
   helpers.
 - Private keys of ML-KEM, ML-DSA, X448 and the Ed25519 seed compare in
   constant time, so `==` on a private key does not leak where two keys
-  differ. Ed25519's arithmetic is still the variable-time Edwards arithmetic.
+  differ. This comparison policy is separate from each operation's timing.
 
 ## PKIX layer
 
-Every family's keys travel in the same standard containers, built and
-checked by one set of modules.
+RSA, supported EC/FFC schemes, X25519/X448, Ed25519, ML-KEM and ML-DSA
+use the standard containers below. Other families, including UOV and HQC,
+use their documented wire and crate-defined blob formats.
 
 | File | Contents |
 |------|----------|
@@ -129,6 +135,13 @@ tabulated in `pkix.rs`.
 | `ntru_hps509.rs`, `ntru_hps677.rs`, `ntru_hps821.rs`, `ntru_hrss701.rs` | ntruhps2048509, ntruhps2048677, ntruhps4096821, ntruhrss701 |
 | `ntru_ees_core.rs` | NTRUEncrypt SVES-3 (IEEE Std 1363.1-2008, ANSI X9.98), shared by the nine parameter-set modules |
 | `ntru_ees401ep1.rs`, `ntru_ees443ep1.rs`, `ntru_ees449ep1.rs`, `ntru_ees541ep1.rs`, `ntru_ees677ep1.rs`, `ntru_ees1087ep1.rs`, `ntru_ees1087ep2.rs`, `ntru_ees1171ep1.rs`, `ntru_ees1499ep1.rs` | One `define_ees_set!` invocation each, binding the parameter constants and the ring degree |
+
+## Multivariate and code-based schemes
+
+| File | Contents |
+|---|---|
+| `uov.rs` | UOV v3.0, four parameter sets and classic/pkc/pkc+skc forms; compressed verification streams public coefficients |
+| `hqc.rs` | HQC v5.1, HQC-1/3/5; seed-based private keys, code decoding and implicit rejection |
 
 ## Naming conventions
 

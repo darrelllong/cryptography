@@ -93,9 +93,9 @@
 //! Every check has a negative test in its module: a tampered blob that must
 //! fail to parse.
 //!
-//! This follows the crate-wide design rule: keep the implementation in Rust,
-//! avoid intrinsics and FFI, and add dependencies only where they materially
-//! improve interoperability or maintenance.
+//! Scheme arithmetic is implemented in Rust without FFI. The hash layer can
+//! use the optional runtime-detected ARM SHA-3 kernel; default builds use
+//! portable arithmetic throughout.
 
 mod curve_field;
 mod edwards_io;

@@ -6,14 +6,14 @@ The public-key layer is built on:
 
 - `BigUint`
 - `BigInt`
-- `MontgomeryCtx`
+- `MontgomeryContext`
 - number theory from `rump`, plus the cryptographic policy layered on it in
   `src/public_key/primes.rs`
 
 The bigint backend (the sibling `rump` crate) stores `u64` limbs in
 little-endian limb order and uses Montgomery multiplication for repeated
-modular arithmetic under odd moduli. That is the common case for every implemented public-key
-scheme here.
+modular arithmetic under odd moduli. This supports the classical integer and generic curve schemes; fixed-width
+curve implementations and PQ schemes have separate arithmetic.
 
 Implementation references for multiplication-kernel upgrades are tracked in
 `pubs/comba-1990-exponentiation-cryptosystems-on-the-ibm-pc.pdf` and
@@ -29,7 +29,7 @@ The design goal is:
 The broader implementation policy matches the rest of the crate:
 
 - pure idiomatic Rust
-- no architecture intrinsics
+- portable arithmetic, with optional runtime-detected ARM SHA-3 in the hash layer
 - no C/FFI escape hatches
 - minimal dependencies unless they clearly improve interoperability or
   maintainability
@@ -88,8 +88,9 @@ Naming follows explicit intent throughout:
   - short-Weierstrass ECDH: `agree_x_coordinate`
   - Edwards DH: `agree_compressed_point`
 
-Public-key exports are grouped under `cryptography::vt` to make variable-time
-behavior explicit at import sites.
+Public-key exports are grouped under `cryptography::vt`. The namespace carries
+no runtime behavior; [timing guarantees](README.md#timing-and-secret-handling)
+belong to individual operations, including the fixed-width exceptions.
 
 ## Public-Key Surface
 
@@ -133,9 +134,9 @@ behavior explicit at import sites.
 - `X25519` — Curve25519 ECDH, constant-time Montgomery ladder
 - `X448` — Curve448 ECDH, constant-time Montgomery ladder
 
-These two are the only public-key primitives in the crate that aim for
-constant-time execution; see the [Curve25519 / Curve448 ECDH section
-below](#curve25519--curve448-ecdh-rfc-7748) for details.
+Their fixed-width arithmetic is described in the [Curve25519 / Curve448 ECDH
+section](#curve25519--curve448-ecdh-rfc-7748). Other operation-specific timing
+guarantees and exceptions are listed in the [README](README.md#timing-and-secret-handling).
 
 The Edwards arithmetic is generic over `TwistedEdwardsCurve`, but the only
 built-in named Edwards domain currently shipped in-tree is `ed25519()`.
@@ -708,8 +709,9 @@ bits for tests, following no standard.
 
 #### ECDH
 
-Reference: SEC 1 v2.0, SEC 2 v2.0, and NIST SP 800-56A Rev. 3 (these are
-external standards; no local PDFs are checked into `pubs/`).
+References: [SEC 1 v2.0](pubs/sec1-v2-elliptic-curve-cryptography.pdf),
+[SEC 2 v2.0](pubs/sec2-v2-recommended-elliptic-curve-domain-parameters.pdf),
+and [NIST SP 800-56A Rev. 3](pubs/sp800-56a-r3.pdf).
 
 Shared secret:
 
@@ -854,9 +856,10 @@ parameters need to travel with the key.
 #### EC-ElGamal
 
 Reference: the ElGamal paper for the discrete-logarithm construction
-(`pubs/elgamal-1985.pdf`); SEC 1 v2.0 and SEC 2 v2.0 for the elliptic-curve
-group and point encodings (external standards; no local PDFs are checked into
-`pubs/`).
+([local copy](pubs/elgamal-1985.pdf));
+[SEC 1 v2.0](pubs/sec1-v2-elliptic-curve-cryptography.pdf) and
+[SEC 2 v2.0](pubs/sec2-v2-recommended-elliptic-curve-domain-parameters.pdf)
+for the elliptic-curve group and point encodings.
 
 EC-ElGamal has three distinct plaintext layers stacked on the same key pair.
 
@@ -920,9 +923,9 @@ embeds the full curve parameters.
 
 #### ECDSA
 
-Reference: FIPS 186-5 (`pubs/fips186-5.pdf`); SEC 1 v2.0 and SEC 2 v2.0 for the
-underlying elliptic-curve point encodings (external standards; no local PDFs are
-checked into `pubs/`).
+References: [FIPS 186-5](pubs/fips186-5.pdf),
+[SEC 1 v2.0](pubs/sec1-v2-elliptic-curve-cryptography.pdf) and
+[SEC 2 v2.0](pubs/sec2-v2-recommended-elliptic-curve-domain-parameters.pdf).
 
 Core arithmetic (FIPS 186-5):
 
@@ -1010,10 +1013,10 @@ fixture and benchmark path today is the built-in `ed25519()` domain.
 
 #### Edwards ElGamal
 
-Reference: the ElGamal paper for the encryption law (`pubs/elgamal-1985.pdf`)
-with Edwards-curve group and encoding choices matching the Ed25519 / EdDSA
-side of the crate (`pubs/fips186-5.pdf`; SEC 2 v2.0 is an external standard
-with no local PDF).
+Reference: [ElGamal 1985](pubs/elgamal-1985.pdf) for the encryption law.
+The crate applies it to its twisted-Edwards group; the built-in Ed25519
+domain and compressed points follow [RFC 8032](pubs/rfc8032-eddsa.pdf).
+This is a crate-defined encryption format, not RFC 8032 encryption.
 
 `EdwardsElGamal` mirrors the same ElGamal construction on a twisted Edwards
 group:
@@ -1044,9 +1047,8 @@ currently target the built-in `ed25519()` domain.
 
 #### Ed25519
 
-Reference: FIPS 186-5 for EdDSA (`pubs/fips186-5.pdf`); SEC 2 v2.0 for the
-underlying elliptic-curve parameter conventions is an external standard with
-no local PDF.
+References: [RFC 8032](pubs/rfc8032-eddsa.pdf), sections 5.1 and 7.1,
+and [FIPS 186-5](pubs/fips186-5.pdf) for EdDSA.
 
 `Ed25519` is the fixed-curve RFC 8032 signature construction built on the
 Edwards arithmetic in this crate. Unlike the generic `EdDsa` layer, it follows
@@ -1094,7 +1096,10 @@ So this is the standards-conformant Edwards path, while `EdDsa` remains the
 more explicit curve-generic signature layer for callers who want direct scalar
 control.
 
-The test coverage for this module now includes the full RFC 8032 section 7.1
+Key generation and signing use fixed-width comb and scalar arithmetic.
+Verification uses the separate variable-time Edwards path.
+
+The test coverage for this module includes the full RFC 8032 section 7.1
 Ed25519 vector set, along with strict parsing and rejection checks for malformed
 public keys and signatures.
 
@@ -1114,9 +1119,7 @@ Reference: RFC 7748, "Elliptic Curves for Security", §5 (X25519, X448) and
 ```
 
 The crate ships these as a constant-time exception within `cryptography::vt`.
-Unlike the rest of the public-key surface (which uses the variable-time
-in-tree `BigUint`), X25519 and X448 use dedicated fixed-radix limb
-representations:
+X25519 and X448 use dedicated fixed-radix limb representations:
 
 - X25519: 5 limbs of radix $2^{51}$, two-pass carry reduction with the
   `2^{255} \equiv 19 \pmod p` wrap-around factor.

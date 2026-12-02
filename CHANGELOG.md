@@ -9,7 +9,13 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-01
+
 ### Fixed
+- Drop-observation tests read uninitialized struct padding after typed moves.
+  The shared probe now reads explicitly selected initialized fields, with an
+  unsafe contract at each caller. Miri covers the padded-layout regression,
+  stream ciphers, Ed25519 secret fields and mode/key wipe tests.
 - The key-blob, PEM and XML decoders of EdDSA, Edwards-DH and
   Edwards-ElGamal accepted the neutral element written as the coordinates
   `(0, 1)`, as a public key and as the base point of an explicit curve. Under
@@ -66,9 +72,12 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   Pilot with no session limit and stopped on any failure. They go through
   the shared invocation, which passes `PILOT_SESSION_LIMIT` and marks a case
   that reaches it `(limit)`.
-- The README's command for the RFC 7748 million-iteration test ran no test.
 
 ### Changed
+- Rewrote the README around current algorithms, setup, examples and validation;
+  updated the manual and timing policy; replaced the duplicate method inventory
+  with generated rustdoc guidance. The bibliography links every local source,
+  and `VALIDATION.md` records reproducible release checks and their limits.
 - An audit of the whole tree for duplication, comments and constructs; no
   output, wire format or public name changes. Block ciphers implement
   `BlockCipher` through one macro and stream ciphers `StreamCipher` through
@@ -1185,7 +1194,9 @@ First publish under the post-NTRU-refactor architecture. Validated against all
 
 Initial publish to crates.io under the `cryptography-rs` name.
 
-[Unreleased]: https://github.com/darrelllong/cryptography/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/darrelllong/cryptography/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/darrelllong/cryptography/compare/v0.8.1...v0.8.2
+[0.8.1]: https://github.com/darrelllong/cryptography/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/darrelllong/cryptography/compare/v0.6.2...v0.8.0
 [0.6.2]: https://github.com/darrelllong/cryptography/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/darrelllong/cryptography/compare/v0.6.0...v0.6.1

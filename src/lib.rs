@@ -1,11 +1,13 @@
 //! Classical and modern block ciphers, stream ciphers, modes of operation,
-//! hash functions, DRBGs and public-key schemes implemented in pure, safe,
-//! portable Rust directly from their published specifications.
+//! hash functions, DRBGs and public-key schemes implemented in Rust from
+//! their published specifications. Default production paths are portable;
+//! volatile wiping and optional ARM SHA-3 use narrowly scoped unsafe code.
 //!
 //! Timing policy:
-//! - Public-key primitives are variable-time. They live under [`crate::vt`],
-//!   a namespace that labels that property; the same types are reachable
-//!   through [`crate::public_key`], so the label documents, it does not gate.
+//! - Public-key types live under [`crate::vt`], with operation-specific timing
+//!   documented there and in their modules. Big-integer operations are
+//!   variable-time; X25519/X448 and Ed25519 signing use fixed-width arithmetic.
+//!   PQ schemes have separate guarantees and sampling exceptions.
 //! - Root-level symmetric types with bare names (`Aes128/192/256`, `Des`,
 //!   `TripleDes`, `Camellia128/192/256` and the other table-driven ciphers)
 //!   are the fast software paths and are variable-time: their table indices
@@ -322,22 +324,24 @@ impl<C: GcmSivBlockCipher> Aead for AesGcmSiv<C> {
     }
 }
 
-/// Explicit variable-time public-key surface.
+/// Public-key exports with operation-specific timing policies.
 ///
-/// Assume everything in this namespace is variable-time. The classical schemes
-/// (RSA, DSA, DH, ElGamal, Paillier, Rabin, Cocks, Schmidt-Samoa, and every
-/// Weierstrass and Edwards curve scheme) run big-integer and curve arithmetic
-/// whose timing depends on secrets, and are unsuitable for side-channel-exposed
-/// signing, decryption, or key agreement.
+/// RSA, DSA, finite-field DH and the generic Weierstrass and Edwards schemes
+/// use variable-time big-integer arithmetic. The namespace does not select an
+/// implementation or change its timing.
 ///
-/// A few modules are written to keep secret-dependent branches, table indices,
-/// and divisions out of their secret-key operations, and state the extent of
-/// that in their own documentation: [`x25519`](crate::public_key::x25519) and
-/// [`x448`](crate::public_key::x448) (RFC 7748 Montgomery ladders),
-/// [`ml_kem`](crate::public_key::ml_kem) (decapsulation, including the
-/// implicit-rejection selection), [`uov`](crate::public_key::uov) (signing),
-/// and the NTRU round-3 KEMs. They live here
-/// because they share the public-key serialization conventions.
+/// [`x25519`](crate::public_key::x25519) and [`x448`](crate::public_key::x448)
+/// use fixed-width ladders. [`ed25519`](crate::public_key::ed25519) key generation
+/// and signing use fixed-width comb and scalar arithmetic; verification is
+/// variable-time. [`ml_kem`](crate::public_key::ml_kem) and round-3 NTRU KEMs
+/// use masked secret arithmetic and implicit rejection.
+///
+/// [`uov`](crate::public_key::uov) signing uses masked field arithmetic and
+/// elimination, with retries for singular systems. [`hqc`](crate::public_key::hqc)
+/// decapsulation uses masked decoding and key selection but regenerates private
+/// vectors with key-dependent rejection sampling. [`ml_dsa`](crate::public_key::ml_dsa)
+/// signing also retains the specification's rejection loops. Read each module's
+/// timing scope before using an operation in a side-channel-exposed setting.
 pub mod vt {
     pub use crate::public_key::cocks::{Cocks, CocksPrivateKey, CocksPublicKey};
     pub use crate::public_key::dh::{Dh, DhParams, DhPrivateKey, DhPublicKey};

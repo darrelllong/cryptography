@@ -1,7 +1,13 @@
-# MANUAL
+# User manual
 
-This manual documents the externally usable API surface of the crate as it is
-today. It is organized by task and primitive family rather than by source file.
+This guide covers the 0.8.2 API through worked examples. The Rust blocks are
+compiled and run as doctests. For exact method signatures, run
+`cargo doc --no-deps --open`; for algorithm internals and wire formats, use the
+family guides linked from the [README](README.md#documentation).
+
+[Entropy](#entropy-requirements) · [Generators](#csprng) ·
+[Hashes and MACs](#hash-xof-and-mac) · [Symmetric](#symmetric) ·
+[Public-key](#public-key) · [Post-quantum](#post-quantum)
 
 ## Imports and Safety Model
 
@@ -11,9 +17,19 @@ The crate has two distinct surfaces:
   the practical DRBG
 - `cryptography::vt` for public-key primitives
 
-Public-key code lives under `cryptography::vt` intentionally. Those APIs use
-variable-time bigint and elliptic-curve arithmetic and are not appropriate for
-side-channel-exposed production signing or decryption services.
+`cryptography::vt` groups public-key exports; it does not change their timing.
+Big-integer RSA, DSA, DH and generic curve operations are variable-time.
+X25519/X448 use fixed-width ladders, and Ed25519 key generation and signing
+use fixed-width comb and scalar arithmetic. Verification follows a separate,
+variable-time path. PQ operations have their own boundaries: ML-DSA signing
+and UOV signing have specified retries, and HQC decapsulation regenerates
+private vectors with key-dependent rejection sampling. Read the
+[operation-level timing table](README.md#timing-and-secret-handling) before
+choosing an implementation for a side-channel-exposed use.
+
+For symmetric operations, choose the `Ct` cipher where the protocol needs
+constant-time software. A generic mode inherits the timing of its cipher;
+`Gcm<Aes256>` still uses table-driven AES.
 
 Typical imports look like:
 
@@ -74,7 +90,8 @@ The public surface follows these naming rules:
   encodings; the PEM label or XML root element names the type
 - `to_raw_bytes` / `from_raw_bytes` are used where the standard representation
   is already a fixed-width raw byte string, notably `Ed25519`
-- explicit caller-supplied randomness uses `*_with_nonce`
+- explicit caller-supplied randomness uses scheme-specific names such as
+  `*_with_nonce`, `*_with_randomness`, `*_from_seed` or `sign_with_salt`
 - Diffie-Hellman style APIs name the returned form explicitly:
   `agree_element`, `agree_x_coordinate`, `agree_compressed_point`
 
@@ -88,7 +105,11 @@ serialized private-key bytes, all through `zeroize_slice`.
 Big integers come from the sibling `rump` crate, which is general-purpose and
 keeps its limb wiping off by default because wiping costs speed. This crate
 turns it on, so every `BigUint` wipes its limbs on drop. Cargo feature
-unification means that any build including this crate wipes every rump value.
+unification enables rump wiping throughout that dependency graph. Serialized
+private-key copies and caller-owned seeds still belong to the caller. Volatile
+wiping is best effort: it does not account for every copy, register or swap page.
+[VALIDATION.md](VALIDATION.md#drop-tests-under-miri) explains how the drop tests
+observe initialized fields without reading padding or freed allocations.
 
 ## CSPRNG
 
@@ -1261,9 +1282,9 @@ tests are gated `#[ignore]`; run them with
 
 #### HPKE: message encryption (RFC 9180)
 
-`Hpke` is the crate's message-encryption interface, and the only public-key
-API here that encrypts a message rather than a group element or a fixed-width
-block. The suite is `DHKEM(X25519, HKDF-SHA256)` with `HKDF-SHA256` and one of
+`Hpke` provides RFC 9180 message encryption and reusable authenticated
+encryption contexts. The suite is `DHKEM(X25519, HKDF-SHA256)` with
+`HKDF-SHA256` and one of
 three AEADs, in any of RFC 9180's four modes.
 
 Choices:
@@ -1384,13 +1405,70 @@ Public-key compact form:
 `decrypt_int(ciphertext, bound)` follows the EC-ElGamal convention: `bound` is
 exclusive, so the result is `Some(m)` only for `m < bound`.
 
+## Post-quantum
+
+KEMs establish shared secrets. They do not encrypt application plaintext, and
+implicit rejection means that a returned secret is not proof of a valid peer
+ciphertext. Use the KEM inside the protocol's authenticated construction.
+
+| Family | Entry points | Encoding and timing notes |
+|---|---|---|
+| ML-KEM | `MlKem::keygen`, `encaps`, `decaps` | FIPS 203; wire and key-blob forms, plus standard PKIX containers; masked decapsulation and implicit rejection |
+| ML-DSA | `MlDsa::keygen`, `sign`, `verify` | FIPS 204; contexts and deterministic randomness entry points; signing includes rejection sampling |
+| NTRU KEM | Parameter-specific exports under `vt` | Four round-3 parameter sets; compact wire encodings and implicit rejection |
+| NTRUEncrypt | Parameter-specific EES exports under `vt` | Nine SVES-3 parameter sets; encryption with bounded message sizes |
+| UOV | `Uov::keygen`, `sign`, `verify` | Four parameter sets, three key forms; signing retries singular systems |
+| HQC | `Hqc::keygen`, `encaps`, `decaps` | Three v5.1 parameter sets; 32-byte private seed; key-dependent sampling during decapsulation |
+
+Raw wire formats need the parameter set supplied separately. Key blobs carry
+crate-defined metadata; they are not interchangeable with SPKI or PKCS #8.
+UOV and HQC expose wire and key-blob forms, without a standard PKIX wrapper.
+
+### HQC key encapsulation
+
+A KEM establishes a shared secret; it does not encrypt application plaintext.
+HQC's decapsulation uses implicit rejection: `Some` is not an authentication
+result. A protocol must use the derived key in its authenticated construction.
+
+```rust
+use cryptography::vt::{Hqc, HqcParameterSet};
+use cryptography::CtrDrbgAes256Ct;
+
+let mut rng = CtrDrbgAes256Ct::new(&[0x42; 48]); // test seed only
+let (public, private) = Hqc::keygen(HqcParameterSet::Hqc1, &mut rng);
+let (ciphertext, sender_secret) = Hqc::encaps(&public, &mut rng);
+let receiver_secret = Hqc::decaps(&private, &ciphertext).expect("same parameter set");
+assert_eq!(sender_secret, receiver_secret);
+```
+
+### UOV signatures
+
+All three key forms represent the same scheme; the compact forms trade stored
+key material for expansion work. Compressed-key verification streams public
+coefficients instead of constructing the whole expanded public key.
+
+```rust
+use cryptography::vt::{Uov, UovParameterSet, UovVariant};
+use cryptography::CtrDrbgAes256Ct;
+
+let mut rng = CtrDrbgAes256Ct::new(&[0x43; 48]); // test seed only
+let (public, private) = Uov::keygen(UovParameterSet::UovIs, UovVariant::PkcSkc, &mut rng);
+let signature = Uov::sign(&private, b"message", &mut rng).expect("invertible system");
+assert!(Uov::verify(&public, b"message", &signature));
+```
+
+[POSTQUANTUM.md](POSTQUANTUM.md#working-examples) supplies full wire/blob
+round trips, parameter sizes, and ML-KEM, ML-DSA and NTRU examples.
+
+
 ## Choosing an Algorithm Family
 
 Use this decision rule:
 
-- choose `CtrDrbgAes256` for practical random bytes inside this crate
+- choose `CtrDrbgAes256Ct` for deterministic random bytes with software
+  constant-time AES, seeded from external entropy
 - choose SHA-2 or SHA-3 for hashing; choose `Hmac<H>` for keyed integrity
-- choose `Gcm<Aes256>` when you want authenticated symmetric encryption from
+- choose `Gcm<Aes256Ct>` when you want authenticated symmetric encryption from
   the symmetric layer
 - choose `RsaOaep` and `RsaPss` when you need standard RSA encryption or
   signatures with interoperable key formats
@@ -1406,7 +1484,7 @@ Use this decision rule:
 
 The crate also exposes arithmetic building blocks through `cryptography::vt`:
 
-- `BigUint`, `BigInt`, `MontgomeryCtx`
+- `BigUint`, `BigInt`, `MontgomeryContext`
 - `CurveParams`, `AffinePoint`
 - `TwistedEdwardsCurve`, `EdwardsPoint`
 
@@ -1427,1146 +1505,22 @@ application-level entry points.
 
 ## Surface API Reference
 
-This section is the API inventory. It focuses on externally callable surface
-methods rather than implementation internals.
-
-### CSPRNG Surface
-
-#### `CtrDrbgAes256`
-
-- constructors:
-  - `new(&[u8; 48])`
-  - `new_wiping(&mut [u8; 48])`
-  - `instantiate(&[u8; 48], personalization_string)`
-- reseeding:
-  - `reseed(&[u8; 48])`
-  - `reseed_wiping(&mut [u8; 48])`
-  - `reseed_with_additional_input(&[u8; 48], additional_input)`
-- output:
-  - `generate(&mut [u8], Option<&[u8; 48]>)`
-  - `fill_bytes(&mut [u8])` via `Csprng`
-  - `next_u64()` via `Csprng`
-- state inspection:
-  - `reseed_counter()`
-
-### Hash and XOF Surface
-
-#### Fixed-output hashes
-
-Applies to:
-
-- `Md5`
-- `Ripemd160`
-- `Sha1`
-- `Sha224`, `Sha256`, `Sha384`, `Sha512`, `Sha512_224`, `Sha512_256`
-- `Sha3_224`, `Sha3_256`, `Sha3_384`, `Sha3_512`
-
-Methods:
-
-- `new()`
-- `update(&[u8])`
-- `finalize()` and `finalize_into(&mut [u8])`
-- `finalize_reset()`: the digest, after which the hasher is scrubbed and
-  reset to a fresh instance
-- `digest(&[u8])`
-- `zeroize()`
-
-#### XOFs
-
-Applies to:
-
-- `Shake128`
-- `Shake256`
-
-Methods:
-
-- `new()`
-- `update(&[u8])`
-- `digest(&[u8], &mut [u8])` as a one-shot helper on the concrete type
-- `squeeze(&mut [u8])` via the `Xof` trait
-
-#### `Hmac<H>`
-
-- `new(key)`
-- `update(data)`
-- `finalize()`
-- `compute(key, data)`
-- `verify(key, data, tag)`
-
-### Symmetric Surface
-
-#### Block-cipher types
-
-Fast and `Ct` block-cipher types share the same shape. The concrete exports are:
-
-- AES: `Aes128`, `Aes192`, `Aes256`, `Aes128Ct`, `Aes192Ct`, `Aes256Ct`
-- Camellia: `Camellia128`, `Camellia192`, `Camellia256`, `Camellia128Ct`,
-  `Camellia192Ct`, `Camellia256Ct`
-- CAST: `Cast128`, `Cast128Ct`, `Cast5`, `Cast5Ct`
-- DES family: `Des`, `DesCt`, `TripleDes`, `TripleDesCt`
-- Grasshopper: `Grasshopper`, `GrasshopperCt`
-- Magma: `Magma`, `MagmaCt`
-- PRESENT: `Present80`, `Present128`, `Present80Ct`, `Present128Ct`
-- SEED: `Seed`, `SeedCt`
-- Serpent: `Serpent128`, `Serpent192`, `Serpent256` (`Serpent128Ct`,
-  `Serpent192Ct`, `Serpent256Ct` are aliases of them)
-- SIMON parameter sets
-- SPECK parameter sets
-- SM4: `Sm4`, `Sm4Ct`
-- Twofish: `Twofish128`, `Twofish192`, `Twofish256`, `Twofish128Ct`,
-  `Twofish192Ct`, `Twofish256Ct`
-
-Common methods:
-
-- `new(&[u8; N])`
-- `new_wiping(&mut [u8; N])` where implemented
-- `encrypt_block(&[u8; BLOCK]) -> [u8; BLOCK]`
-- `decrypt_block(&[u8; BLOCK]) -> [u8; BLOCK]`
-- `encrypt(&mut [u8])` / `decrypt(&mut [u8])` through the `BlockCipher` trait
-
-Special DES-family constructors:
-
-- `des::key_schedule(u64)`, the expanded 16-round schedule; it lives in the `des`
-  module and is not re-exported at the crate root
-- `TripleDes::new_3key(&[u8; 24])` — rejects weak DES keys and any two equal
-  key components (`DesKeyError::RepeatedKeyComponent`), as SP 800-67 requires
-  three distinct keys
-- `TripleDes::new_2key(&[u8; 16])` — `K1 = K3`, rejects `K1 = K2`
-- `TripleDes::new_single_key(&[u8; 8])` — degenerates to single DES, for
-  backward compatibility only
-- `mode()` reports the keying option as a `TDesMode`
-- wiping variants of the constructors
-- `TripleDesCt` has the same constructors and methods over the constant-time
-  DES core
-
-#### Stream-cipher types
-
-##### `ChaCha20`
-
-- `new(&[u8; 32], &[u8; 12])`
-- `with_counter(&[u8; 32], &[u8; 12], u32)`
-- `new_wiping(&mut [u8; 32], &mut [u8; 12])`
-- `apply_keystream(&mut [u8])`
-- `fill(&mut [u8])`
-- `keystream_block()`
-- `set_counter(u32)`
-- `keystream_remaining()`
-
-##### `XChaCha20`
-
-- `new(&[u8; 32], &[u8; 24])`
-- `with_counter(&[u8; 32], &[u8; 24], u32)`
-- `new_wiping(&mut [u8; 32], &mut [u8; 24])`
-- `apply_keystream(&mut [u8])`
-- `fill(&mut [u8])`
-- `keystream_block()`
-- `set_counter(u32)`
-- `keystream_remaining()`
-
-##### `Salsa20`
-
-- `new(&[u8; 32], &[u8; 8])`
-- `with_key_bytes(&[u8], &[u8; 8])`
-- `with_counter(&[u8], &[u8; 8], u64)`
-- wiping variants of those constructors
-- `apply_keystream(&mut [u8])`
-- `fill(&mut [u8])`
-- `keystream_block()`
-- `set_counter(u64)`
-
-##### `Rabbit`
-
-- `new(&[u8; 16], &[u8; 8])`
-- `without_iv(&[u8; 16])`
-- wiping variants
-- `apply_keystream(&mut [u8])`
-- `fill(&mut [u8])`
-- `keystream_block()`
-
-##### `Snow3g`, `Snow3gCt`, `Zuc128`, `Zuc128Ct`
-
-- `new(&[u8; 16], &[u8; 16])`
-- `new_wiping(&mut [u8; 16], &mut [u8; 16])`
-- `next_word()`
-- `fill(&mut [u8])`
-
-#### Mode and MAC types
-
-##### `Ecb<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `encrypt_nopad(&mut [u8])`
-- `decrypt_nopad(&mut [u8])`
-
-##### `Cbc<C>` and `Cfb<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `encrypt_nopad(iv, &mut [u8])`
-- `decrypt_nopad(iv, &mut [u8])`
-
-##### `Ofb<C>` and `Ctr<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `apply_keystream(iv_or_counter, &mut [u8])`
-
-##### `Xts<C>`
-
-- `new(data_cipher, tweak_cipher)`
-- `data_cipher()`
-- `tweak_cipher()`
-- `encrypt_sector(&[u8; 16], &mut [u8])`
-- `decrypt_sector(&[u8; 16], &mut [u8])`
-
-Data units are 16 bytes to `XTS_MAX_DATA_UNIT_BLOCKS` (2^20) blocks
-(SP 800-38E §4); both methods panic outside that range.
-
-##### `Gcm<C>` and `GcmVt<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `compute_tag(nonce, aad, ciphertext)`
-- `encrypt(nonce, aad, &mut [u8])`
-- `decrypt(nonce, aad, &mut [u8], tag)`: takes only a full 16-byte tag, and
-  returns `false` for over-long `data`, `aad` or `nonce` instead of panicking
-
-`GcmVt<C>`'s GHASH is variable-time in both operands; use `Gcm<C>` wherever an
-adversary can time decryption.
-
-##### `Gmac<C>` and `GmacVt<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `compute(nonce, aad)`
-- `verify(nonce, aad, tag)`
-
-##### `Cmac<C>`
-
-- `new(cipher)`
-- `cipher()`
-- `compute(data)`
-- `verify(data, tag)`
-
-### Public-Key Surface
-
-#### Integer and finite-field types
-
-##### `RsaPublicKey`
-
-- arithmetic:
-  - `exponent()`
-  - `modulus()`
-  - `encrypt_raw(&BigUint)`
-- standard serialization:
-  - `to_pkcs1_der()`, `from_pkcs1_der(...)`
-  - `to_spki_der()`, `from_spki_der(...)`
-  - `to_pkcs1_pem()`, `from_pkcs1_pem(...)`
-  - `to_spki_pem()`, `from_spki_pem(...)`
-- convenience serialization:
-  - `to_xml()`, `from_xml(...)`
-
-##### `RsaPrivateKey`
-
-- arithmetic:
-  - `exponent()`
-  - `modulus()`
-  - `decrypt_raw(&BigUint)`
-- standard serialization:
-  - `to_pkcs1_der()`, `from_pkcs1_der(...)`
-  - `to_pkcs8_der()`, `from_pkcs8_der(...)`
-  - `to_pkcs1_pem()`, `from_pkcs1_pem(...)`
-  - `to_pkcs8_pem()`, `from_pkcs8_pem(...)`
-- convenience serialization:
-  - `to_xml()`, `from_xml(...)`
-
-##### `Rsa`
-
-- `from_primes_with_exponent(...)`
-- `from_primes(...)`
-- `generate_with_exponent(rng, bits, e)`
-- `generate(rng, bits)`
-
-##### `RsaOaep<H>`
-
-- `encrypt(public, label, message)`
-- `encrypt_rng(public, label, message, rng)`
-- `decrypt(private, label, ciphertext)`
-- `decrypt_rng(private, label, ciphertext, rng)`
-
-##### `RsaPss<H>`
-
-- `sign(private, message, salt)`
-- `sign_rng(private, message, salt_len, rng)`
-- `verify(public, message, signature, salt_len)`
-
-##### `FfcParameterSize`, `FfcHash`, `FfcSeed` (`cryptography::public_key::primes`)
-
-- `FfcParameterSize`: the FIPS 186-4 §4.2 pairs `L1024N160`, `L2048N224`,
-  `L2048N256`, `L3072N256`; `l()`, `n()`, `from_lengths(l, n)`, `ALL`
-- `FfcHash`: `Sha224`, `Sha256`, `Sha384`, `Sha512`, `Sha512_224`,
-  `Sha512_256`; `output_bits()`
-- `FfcSeed::new(hash, domain_parameter_seed, counter, index)`; `hash()`,
-  `domain_parameter_seed()`, `seedlen()`, `counter()`, `index()`
-
-##### `DhParams`
-
-- `new(p, q, g) -> Option<DhParams>` (hardened domain validation; the fields
-  are private, so every `DhParams` is a validated group)
-- `with_seed(p, q, g, seed) -> Option<DhParams>` (FIPS 186-4 A.1.1.3 and A.2.4)
-- `modulus()`
-- `subgroup_order()`
-- `generator()`
-- `seed() -> Option<&FfcSeed>`
-- `to_key_blob()`, `from_key_blob(...)` (`[p, q, g]`, or eight fields with
-  the seed record)
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_der()`, `from_der(...)` (RFC 3279 §2.3.3 X9.42 `DomainParameters`)
-
-##### `DhPublicKey`
-
-- `from_public_component(&DhParams, y)` (full public-key validation, `Option`)
-- `modulus()`
-- `subgroup_order()`
-- `generator()`
-- `public_component()`
-- `params() -> Option<DhParams>` (re-validates the peer's group under the
-  hardened test before it can be used to generate keys)
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_spki_der()`, `from_spki_der(...)`, `to_spki_pem()`, `from_spki_pem(...)` (RFC 3279 §2.3.3)
-
-##### `DhPrivateKey`
-
-- `modulus()`
-- `subgroup_order()`
-- `generator()`
-- `exponent()`
-- `to_public_key()`
-- `params()`
-- `agree_element(&DhPublicKey)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_pkcs8_der()`, `from_pkcs8_der(...)`, `to_pkcs8_pem()`, `from_pkcs8_pem(...)` (no standard defines it; OpenSSL's convention)
-
-##### `Dh`
-
-- `from_secret_exponent(p, q, g, x)` and `with_secret_exponent(&DhParams, x)`
-  (`Option`; the group and `1 ≤ x < q` are validated)
-- `generate_params(rng, size, hash)` (FB and FC only)
-- `generate_toy_params(rng, bits)`
-- `generate(&DhParams, rng)`
-
-##### `DsaParams`
-
-- `new(p, q, g) -> Option<DsaParams>`
-- `with_seed(p, q, g, seed) -> Option<DsaParams>` (FIPS 186-4 A.1.1.3 and A.2.4)
-- `modulus()`
-- `subgroup_order()`
-- `generator()`
-- `seed() -> Option<&FfcSeed>`
-- `to_key_blob()`, `from_key_blob(...)` (`[p, q, g]`, or eight fields with
-  the seed record)
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_der()`, `from_der(...)` (RFC 3279 §2.3.2 `Dss-Parms`)
-
-##### `DsaPublicKey`
-
-- `from_public_component(&DsaParams, y)` (full public-key validation, `Option`)
-- domain access:
-  - `modulus()`
-  - `subgroup_order()`
-  - `generator()`
-  - `public_component()`
-  - `params() -> Option<DsaParams>` (hardened re-validation)
-- verification:
-  - `verify_message::<H>(...)`
-  - `verify_message_bytes::<H>(...)`
-  - `verify_digest_scalar(...)`
-  - `verify(digest, signature)`
-  - `verify_bytes(digest, signature_bytes)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-  - `to_spki_der()`, `from_spki_der(...)`, `to_spki_pem()`, `from_spki_pem(...)` (RFC 3279 §2.3.2)
-
-##### `DsaPrivateKey`
-
-- domain/key access:
-  - `modulus()`
-  - `subgroup_order()`
-  - `generator()`
-  - `exponent()`
-  - `to_public_key()`
-  - `params()`
-- signing:
-  - `sign_digest_with_nonce(...)`
-  - `sign_digest::<H>(...)`
-  - `sign_digest_with_rng(...)`
-  - `sign_message::<H>(...)`
-  - `sign_message_with_rng::<H, R>(...)`
-  - `sign_digest_bytes::<H>(...)`
-  - `sign_digest_bytes_with_rng::<H, R>(...)`
-  - `sign_message_bytes::<H>(...)`
-  - `sign_message_bytes_with_rng::<H, R>(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-  - `to_pkcs8_der()`, `from_pkcs8_der(...)`, `to_pkcs8_pem()`, `from_pkcs8_pem(...)` (RFC 5958 §2)
-
-##### `DsaSignature`
-
-- `r()`
-- `s()`
-- `to_der()`, `from_der(...)` (X9.62 / RFC 3279 `Dss-Sig-Value`)
-- `to_key_blob()`, `from_key_blob(...)` (byte-identical to the DER form)
-
-##### `Dsa`
-
-- `from_secret_exponent(p, q, g, x)` and `with_secret_exponent(&DsaParams, x)`
-  (`Option`; the group and `1 ≤ x < q` are validated)
-- `generate_params(rng, size, hash)`
-- `generate_toy_params(rng, bits)`
-- `generate(&DsaParams, rng)`
-
-##### `ElGamalPublicKey`
-
-- parameter access:
-  - `modulus()`
-  - `generator()`
-  - `ephemeral_exclusive_bound()`
-  - `public_component()`
-- encryption:
-  - `encrypt_with_nonce(...)`
-  - `encrypt(message, rng)`
-  - `encrypt_bytes(message, rng)`
-  (all `Option`; `None` for a message that is `0` or not below `p`)
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `ElGamalPrivateKey`
-
-- key access:
-  - `modulus()`
-  - `exponent()`
-  - `exponent_modulus()`
-- decryption (`Option`; `None` for `γ` or `δ` outside `[1, p)`, or for a `γ`
-  outside the order-`q` subgroup when the key carries `q`):
-  - `decrypt_raw(...)`
-  - `decrypt(...)`
-  - `decrypt_bytes(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `ElGamalCiphertext`
-
-- `gamma()`
-- `delta()`
-- `to_key_blob()`, `from_key_blob(...)`
-
-##### `ElGamal`
-
-- `from_secret_exponent(...)`
-- `generate(rng, size, hash)` (group by FIPS 186-4 A.1.1.2 and A.2.3)
-- `generate_toy(rng, bits)`
-
-##### `PaillierPublicKey`
-
-- parameter access:
-  - `modulus()`
-  - `generator()`
-  - `max_plaintext_exclusive()`
-- encryption and homomorphism:
-  - `encrypt_with_nonce(...)`
-  - `encrypt(message, rng)`
-  - `encrypt_bytes(message, rng)`
-  - `rerandomize(ciphertext, rng)`
-  - `add_ciphertexts(lhs, rhs)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `PaillierPrivateKey`
-
-- parameter access:
-  - `modulus()`
-  - `lambda()`
-  - `decryption_factor()`
-- decryption (`decrypt_raw` and `decrypt` return `Option`, `None` for a
-  ciphertext `c ≥ n²`; `decrypt_bytes` propagates it):
-  - `decrypt_raw(...)`
-  - `decrypt(...)`
-  - `decrypt_bytes(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `Paillier`
-
-- `from_primes_with_base(...)`
-- `from_primes(...)`
-- `generate(rng, bits)`
-
-##### `Rabin`, `SchmidtSamoa`, `Cocks`
-
-These educational integer-scheme families all expose the same broad pattern:
-
-- public side:
-  - numeric accessors such as `modulus()` or `max_plaintext_exclusive()`
-  - `encrypt_raw(...)`
-  - `encrypt(...)`
-  - `encrypt_bytes(...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-- private side:
-  - scheme-specific key accessors
-  - `decrypt_raw(...)`
-  - `decrypt(...)`
-  - `decrypt_bytes(...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-- namespace:
-  - `from_primes(...)`
-  - `generate(rng, bits)` (Rabin requires `bits ≥ Rabin::MIN_GENERATED_BITS`,
-    140, so that one octet fits beside its 128-bit redundancy tag)
-
-All three are deterministic maps with no padding layer (equal messages give
-equal ciphertexts), documented as such on each type.
-
-#### Short-Weierstrass EC types
-
-##### `CurveParams`
-
-- constructors:
-  - `new(...)`
-  - `new_binary(...)`
-- curve arithmetic:
-  - `gf2m_degree()`
-  - `base_point()`
-  - `is_on_curve(...)`
-  - `negate(...)`
-  - `add(...)`
-  - `double(...)`
-  - `scalar_mul(...)`
-  - `diffie_hellman(...)`
-  - `random_scalar(rng)`
-  - `generate_keypair(rng)`
-  - `scalar_invert(...)`
-- point encoding:
-  - `encode_point(...)`
-  - `encode_point_compressed(...)`
-  - `decode_point(...)`
-
-##### `AffinePoint`
-
-- `infinity()`
-- `new(x, y)`
-- `is_infinity()`
-
-##### `EcdhPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_spki_der()`, `from_spki_der(...)`, `to_spki_pem()`, `from_spki_pem(...)` (RFC 5480; `to_*` return `Option`)
-
-##### `EcdhPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- `agree_x_coordinate(&EcdhPublicKey)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_pkcs8_der()`, `from_pkcs8_der(...)`, `to_pkcs8_pem()`, `from_pkcs8_pem(...)` (RFC 5958 / RFC 5915)
-- `to_sec1_der()`, `from_sec1_der(...)`, `to_sec1_pem()`, `from_sec1_pem(...)` (RFC 5915)
-
-##### `Ecdh`
-
-- `generate(curve, rng)`
-- `from_secret_scalar(curve, secret)`
-
-##### `EcdsaPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- verification:
-  - `verify_message::<H>(...)`
-  - `verify_message_bytes::<H>(...)`
-  - `verify(digest, signature)`
-  - `verify_digest_scalar(...)`
-  - `verify_bytes(digest, signature_bytes)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-  - `to_spki_der()`, `from_spki_der(...)`, `to_spki_pem()`, `from_spki_pem(...)` (RFC 5480; `to_*` return `Option`)
-
-##### `EcdsaPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- signing:
-  - `sign_digest_with_nonce(...)`
-  - `sign_digest::<H>(...)`
-  - `sign_digest_with_rng(...)`
-  - `sign_message::<H>(...)`
-  - `sign_message_with_rng::<H, R>(...)`
-  - `sign_digest_bytes::<H>(...)`
-  - `sign_digest_bytes_with_rng::<H, R>(...)`
-  - `sign_message_bytes::<H>(...)`
-  - `sign_message_bytes_with_rng::<H, R>(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-  - `to_pkcs8_der()`, `from_pkcs8_der(...)`, `to_pkcs8_pem()`, `from_pkcs8_pem(...)` (RFC 5958 / RFC 5915)
-  - `to_sec1_der()`, `from_sec1_der(...)`, `to_sec1_pem()`, `from_sec1_pem(...)` (RFC 5915)
-
-##### `EcdsaSignature`
-
-- `r()`
-- `s()`
-- `to_low_s(curve)`
-- `to_der()`, `from_der(...)` (X9.62 / RFC 3279 §2.2.3 `ECDSA-Sig-Value`)
-- `to_key_blob()`, `from_key_blob(...)` (byte-identical to the DER form)
-
-##### `Ecdsa`
-
-- `generate(curve, rng)`
-- `from_secret_scalar(curve, secret)`
-
-##### `EciesPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- `encrypt(setup, message, shared_info1, shared_info2, rng)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_spki_der()`, `from_spki_der(...)`, `to_spki_pem()`, `from_spki_pem(...)` (RFC 5480; `to_*` return `Option`)
-
-##### `EciesPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- `decrypt(setup, ciphertext, shared_info1, shared_info2)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- `to_pkcs8_der()`, `from_pkcs8_der(...)`, `to_pkcs8_pem()`, `from_pkcs8_pem(...)` (RFC 5958 / RFC 5915)
-- `to_sec1_der()`, `from_sec1_der(...)`, `to_sec1_pem()`, `from_sec1_pem(...)` (RFC 5915)
-
-##### `Ecies`
-
-- `generate(curve, rng)`
-
-##### `EciesSetup`
-
-- `RECOMMENDED`
-- `new(kdf, encryption, mac, dh_primitive, point_format)`
-- `kdf()`, `encryption()`, `mac()`, `dh_primitive()`, `point_format()`
-
-##### `EciesMac`
-
-- `tag_len()`
-
-##### `EcElGamalPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- encryption:
-  - `encrypt_point(...) -> Option<EcElGamalCiphertext>`
-  - `encrypt_point_with_nonce(...) -> Option<EcElGamalCiphertext>`
-  - `encrypt(...)`
-  - `encrypt_int(...)`
-  - `add_ciphertexts(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EcElGamalPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- decryption:
-  - `decrypt_point(...)`
-  - `decrypt(...)`
-  - `decrypt_int(ciphertext, bound)`, exclusive `bound`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EcElGamalCiphertext`
-
-- `c1()`
-- `c2()`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-  (the blob, PEM and XML carry `c1form, c1x, c1y, c2form, c2x, c2y`; form `0`
-  is the point at infinity, `4` a finite point)
-
-##### `EcElGamal`
-
-- `generate(curve, rng)`
-
-#### Edwards-curve types
-
-##### `TwistedEdwardsCurve`
-
-- constructors and curve identity:
-  - `new(...)` (parameters the caller vouches for)
-  - `from_explicit(...)` (parameters from outside the process; Ed25519 by
-    comparison, otherwise validated with `p` capped at
-    `MAX_EXPLICIT_FIELD_BITS` and the cofactor at `MAX_EXPLICIT_COFACTOR`)
-  - `same_curve(...)`
-  - `is_canonical_point(...)`
-- curve arithmetic:
-  - `base_point()`
-  - `is_on_curve(...)`
-  - `negate(...)`
-  - `add(...)`
-  - `double(...)`
-  - `scalar_mul(...)`
-  - `scalar_mul_base(...)`
-  - `diffie_hellman(...)`
-  - `random_scalar(rng)`
-  - `generate_keypair(rng)`
-  - `scalar_invert(...)`
-- point encoding:
-  - `encode_point(...)`
-  - `decode_point(...)`
-
-##### `EdwardsPoint`
-
-- `neutral()`
-- `new(x, y)`
-- `is_neutral()`
-
-##### `Ed25519PublicKey`
-
-- `public_point()`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_raw_bytes()`, `from_raw_bytes(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- verification:
-  - `verify_message(...)`
-  - `verify_message_bytes(...)`
-
-##### `Ed25519PrivateKey`
-
-- `seed()`
-- `scalar()`
-- `to_public_key()`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_raw_bytes()`, `from_raw_bytes(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-- signing:
-  - `sign_message(...)`
-  - `sign_message_bytes(...)`
-
-##### `Ed25519Signature`
-
-- `nonce_point() -> EdwardsPoint`
-- `response() -> BigUint`
-- `to_key_blob()`, `from_key_blob(...)`
-
-##### `Ed25519`
-
-- `generate(rng)`
-- `from_seed([u8; 32])`
-
-##### `EdDsaPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- verification:
-  - `verify_message::<H>(...)`
-  - `verify_message_bytes::<H>(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EdDsaPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `public_point()`
-- `to_public_key()`
-- signing:
-  - `sign_message_with_nonce::<H>(...)`
-  - `sign_message::<H, R>(...)`
-  - `sign_message_bytes::<H, R>(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EdDsaSignature`
-
-- `nonce_point() -> EdwardsPoint`
-- `response() -> BigUint`
-- `to_key_blob()`
-- `from_key_blob(blob, curve)`
-
-##### `EdDsa`
-
-- `generate(curve, rng)`
-- `from_secret_scalar(curve, secret)`
-
-##### `EdwardsDhPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-
-##### `EdwardsDhPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- `agree_compressed_point(&EdwardsDhPublicKey)`
-- `to_key_blob()`, `from_key_blob(...)`
-- `to_pem()`, `from_pem(...)`
-- `to_xml()`, `from_xml(...)`
-
-##### `EdwardsDh`
-
-- `generate(curve, rng)`
-
-##### `EdwardsElGamalPublicKey`
-
-- `curve()`
-- `public_point()`
-- `to_wire_bytes()`, `from_wire_bytes(curve, ...)`
-- encryption:
-  - `encrypt_point(...) -> Option<EcElGamalCiphertext>`
-  - `encrypt_point_with_nonce(...) -> Option<EcElGamalCiphertext>`
-  - `encrypt_int(...)`
-  - `add_ciphertexts(...)`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EdwardsElGamalPrivateKey`
-
-- `curve()`
-- `private_scalar()`
-- `to_public_key()`
-- decryption:
-  - `decrypt_point(...)`
-  - `decrypt_int(ciphertext, bound)`, exclusive `bound`
-- serialization:
-  - `to_key_blob()`, `from_key_blob(...)`
-  - `to_pem()`, `from_pem(...)`
-  - `to_xml()`, `from_xml(...)`
-
-##### `EdwardsElGamalCiphertext`
-
-- `c1()`
-- `c2()`
-- `to_key_blob()`
-- `from_key_blob(curve, blob)`
-- `to_pem()`
-- `from_pem(curve, pem)`
-- `to_xml()`
-- `from_xml(curve, xml)`
-
-##### `EdwardsElGamal`
-
-- `generate(curve, rng)`
-
-#### Post-quantum lattice types
-
-##### `MlKemParameterSet`
-
-- `MlKem512`, `MlKem768`, `MlKem1024`
-- `k()`
-- `public_key_len()`
-- `private_key_len()`
-- `ciphertext_len()`
-- `shared_secret_len()`
-
-##### `MlKemPublicKey`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `MlKemPrivateKey`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `MlKemCiphertext`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-
-##### `MlKemSharedSecret`
-
-- `to_wire_bytes()`
-- `from_wire_bytes(...)`
-
-##### `MlKem`
-
-- `keygen(params, rng)`
-- `keygen_from_seed(params, d, z)`
-- `encaps(public_key, rng)`
-- `encaps_with_randomness(public_key, m)`
-- `decaps(private_key, ciphertext)`
-
-##### `MlDsaParameterSet`
-
-- `MlDsa44`, `MlDsa65`, `MlDsa87`
-- `public_key_len()`
-- `private_key_len()`
-- `signature_len()`
-
-##### `MlDsaPublicKey`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `MlDsaPrivateKey`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `MlDsaSignature`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-
-##### `MlDsa`
-
-- `keygen(params, rng)`
-- `keygen_from_seed(params, seed)`
-- `sign(private_key, message, rng)`
-- `sign_deterministic(...)` — FIPS 204 deterministic signing (`rnd` is 32 zero bytes)
-- `sign_with_randomness(private_key, message, rnd)` — hedged signing with caller-supplied `rnd`
-- `sign_with_randomness_and_context(private_key, message, rnd, ctx)`
-- `verify(public_key, message, signature)`
-- `verify_with_context(public_key, message, signature, ctx) -> Option<bool>`
-  (`None` when `ctx` exceeds 255 bytes, FIPS 204 Algorithm 3's error
-  indication; `Some(false)` for an invalid signature or a parameter-set
-  mismatch)
-
-#### Post-quantum multivariate types
-
-##### `UovParameterSet`
-
-- `UovIp`, `UovIs`, `UovIII`, `UovV`
-- `public_key_len(variant)`
-- `private_key_len(variant)`
-- `signature_len()`
-
-##### `UovVariant`
-
-- `Classic`, `Pkc`, `PkcSkc`
-
-##### `UovPublicKey`
-
-- metadata:
-  - `parameter_set()`
-  - `is_compressed()`
-- `expand()` — UOV.ExpandPK, the expanded form epk
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `UovPrivateKey`
-
-- metadata:
-  - `parameter_set()`
-  - `is_compact()`
-- `expand()` — UOV.ExpandSK, the expanded form esk
-- `compact()` — the seed-only form csk
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `UovSignature`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `Uov`
-
-- `keygen(params, variant, rng)`
-- `keygen_from_seed(params, variant, seed_sk)`
-- `sign(private_key, message, rng)`
-- `sign_with_salt(private_key, message, salt)`
-- `verify(public_key, message, signature)`
-
-#### Post-quantum code-based types
-
-##### `HqcParameterSet`
-
-- `Hqc1`, `Hqc3`, `Hqc5`
-- `public_key_len()`
-- `private_key_len()`
-- `ciphertext_len()`
-- `message_len()` — k/8, the length of the message `encaps_with_randomness` takes
-
-##### `HqcPublicKey`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `HqcPrivateKey`
-
-- metadata:
-  - `parameter_set()`
-- `public_key()` — the encapsulation key the seed derives
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-  - `to_key_blob()`, `from_key_blob(...)`
-
-##### `HqcCiphertext`
-
-- metadata:
-  - `parameter_set()`
-- encoding:
-  - `to_wire_bytes()`, `from_wire_bytes(params, ...)`
-
-##### `HqcSharedSecret`
-
-- `to_wire_bytes()`
-- `from_wire_bytes(...)`
-
-##### `Hqc`
-
-- `keygen(params, rng)`
-- `keygen_from_seed(params, seed)`
-- `encaps(public_key, rng)`
-- `encaps_with_randomness(public_key, message, salt)`
-- `decaps(private_key, ciphertext)`
-
-#### HPKE types
-
-##### `Hpke`
-
-- `derive_key_pair(&[u8]) -> Option<(X25519PrivateKey, X25519PublicKey)>`
-- `setup_sender(aead, &X25519PublicKey, info, rng) -> Option<([u8; 32], HpkeContext)>`
-- `setup_receiver(aead, enc, &X25519PrivateKey, info) -> Option<HpkeContext>`
-- `setup_sender_psk(aead, &X25519PublicKey, info, psk, psk_id, rng)`
-- `setup_receiver_psk(aead, enc, &X25519PrivateKey, info, psk, psk_id)`
-- `setup_sender_auth(aead, &X25519PublicKey, info, &X25519PrivateKey, rng)`
-- `setup_receiver_auth(aead, enc, &X25519PrivateKey, info, &X25519PublicKey)`
-- `setup_sender_auth_psk(aead, &X25519PublicKey, info, psk, psk_id, &X25519PrivateKey, rng)`
-- `setup_receiver_auth_psk(aead, enc, &X25519PrivateKey, info, psk, psk_id, &X25519PublicKey)`
-- `seal(aead, &X25519PublicKey, info, aad, plaintext, rng) -> Option<([u8; 32], Vec<u8>)>`
-- `open(aead, enc, &X25519PrivateKey, info, aad, ciphertext) -> Option<Vec<u8>>`
-
-##### `HpkeContext`
-
-- `seal(aad, plaintext) -> Option<Vec<u8>>`
-- `open(aad, ciphertext) -> Option<Vec<u8>>`
-- `export(exporter_context, len) -> Option<Vec<u8>>`
-- `sequence() -> u64`
-
-##### `HpkeAead`
-
-- `Aes128Gcm`, `Aes256Gcm`, `ChaCha20Poly1305`
-
-##### `HpkeMode`
-
-- `Base`, `Psk`, `Auth`, `AuthPsk`
-
-#### RFC 7748 constant-time ECDH types
-
-##### `X25519`
-
-- `scalar_mult(&[u8; 32], &[u8; 32]) -> [u8; 32]`
-- `scalar_mult_base(&[u8; 32]) -> [u8; 32]`
-- `generate(rng) -> (X25519PublicKey, X25519PrivateKey)`
-
-##### `X25519PrivateKey`
-
-- `from_raw_bytes(&[u8; 32])`
-- `from_raw_bytes_wiping(&mut [u8; 32])`
-- `to_raw_bytes()`
-- `to_public_key()`
-- `agree(&X25519PublicKey) -> Option<[u8; 32]>`
-
-##### `X25519PublicKey`
-
-- `from_raw_bytes(&[u8; 32])`
-- `to_raw_bytes()`
-
-##### `X448`
-
-- `scalar_mult(&[u8; 56], &[u8; 56]) -> [u8; 56]`
-- `scalar_mult_base(&[u8; 56]) -> [u8; 56]`
-- `generate(rng) -> (X448PublicKey, X448PrivateKey)`
-
-##### `X448PrivateKey`
-
-- `from_raw_bytes(&[u8; 56])`
-- `from_raw_bytes_wiping(&mut [u8; 56])`
-- `to_raw_bytes()`
-- `to_public_key()`
-- `agree(&X448PublicKey) -> Option<[u8; 56]>`
-
-##### `X448PublicKey`
-
-- `from_raw_bytes(&[u8; 56])`
-- `to_raw_bytes()`
+Generate the method reference from the checked-out source:
+
+```text
+cargo doc --no-deps --open
+```
+
+The root `cryptography` module documents symmetric types and shared traits;
+`cryptography::vt` lists the public-key exports. Follow a type to its methods
+for input sizes, errors, wire formats and timing scope. The published package's
+reference is also on [docs.rs](https://docs.rs/cryptography-rs); it can lag work
+that has not yet been published.
+
+| Source area | Guide |
+|---|---|
+| Ciphers, modes, hashes and generators | [SYMMETRIC.md](SYMMETRIC.md) |
+| Classical public-key operations and serialization | [ASYMMETRIC.md](ASYMMETRIC.md) |
+| Post-quantum operations, encodings and parameter sizes | [POSTQUANTUM.md](POSTQUANTUM.md) |
+| Specification and vector provenance | [SPECIFICATIONS.md](SPECIFICATIONS.md) |
+| Build and release validation | [VALIDATION.md](VALIDATION.md) |
