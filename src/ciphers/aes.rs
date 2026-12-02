@@ -1242,28 +1242,7 @@ pub(crate) mod encrypt_only {
 // BlockCipher trait implementations
 // ─────────────────────────────────────────────────────────────────────────────
 
-macro_rules! impl_block_cipher_aes {
-    ($Name:ident) => {
-        impl crate::BlockCipher for $Name {
-            const BLOCK_LEN: usize = BLOCK_BYTES;
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; BLOCK_BYTES] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.encrypt_block(arr));
-            }
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; BLOCK_BYTES] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.decrypt_block(arr));
-            }
-        }
-    };
-}
-
-impl_block_cipher_aes!(Aes128);
-impl_block_cipher_aes!(Aes192);
-impl_block_cipher_aes!(Aes256);
-impl_block_cipher_aes!(Aes128Ct);
-impl_block_cipher_aes!(Aes192Ct);
-impl_block_cipher_aes!(Aes256Ct);
+super::impl_block_cipher!(BLOCK_BYTES; Aes128, Aes192, Aes256, Aes128Ct, Aes192Ct, Aes256Ct);
 
 macro_rules! impl_drop_aes {
     ($Name:ident) => {

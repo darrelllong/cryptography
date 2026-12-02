@@ -1078,18 +1078,6 @@ macro_rules! impl_tdea {
                 self.keys.decrypt(block, $core)
             }
         }
-
-        impl crate::BlockCipher for $name {
-            const BLOCK_LEN: usize = 8;
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.encrypt_block(arr));
-            }
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.decrypt_block(arr));
-            }
-        }
     };
 }
 
@@ -1100,29 +1088,7 @@ impl_tdea!(TripleDesCt, des_block_ct);
 // BlockCipher trait implementations
 // ─────────────────────────────────────────────────────────────────────────────
 
-impl crate::BlockCipher for Des {
-    const BLOCK_LEN: usize = 8;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
-
-impl crate::BlockCipher for DesCt {
-    const BLOCK_LEN: usize = 8;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
+super::impl_block_cipher!(BLOCK_BYTES; Des, DesCt, TripleDes, TripleDesCt);
 
 impl Drop for Des {
     fn drop(&mut self) {

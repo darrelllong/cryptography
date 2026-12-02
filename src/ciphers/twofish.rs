@@ -19,7 +19,6 @@
 //! secret-indexed table reads.
 
 use crate::ct::zeroize_slice;
-use crate::BlockCipher;
 
 // Twofish key-schedule stride constant from the submission.
 /// Twofish is a 128-bit block cipher held as four 32-bit words, with sixteen
@@ -568,22 +567,6 @@ macro_rules! define_twofish_type {
             }
         }
 
-        impl BlockCipher for $name {
-            const BLOCK_LEN: usize = 16;
-
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                let out = self.encrypt_block(arr);
-                block.copy_from_slice(&out);
-            }
-
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                let out = self.decrypt_block(arr);
-                block.copy_from_slice(&out);
-            }
-        }
-
         /// Constant-time Twofish for the same key size: it skips the keyed
         /// table precomputation and instead evaluates every `h()` — in the
         /// key schedule and per round — from the published 4-bit `q0`/`q1`
@@ -628,21 +611,7 @@ macro_rules! define_twofish_type {
             }
         }
 
-        impl BlockCipher for $name_ct {
-            const BLOCK_LEN: usize = 16;
-
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                let out = self.encrypt_block(arr);
-                block.copy_from_slice(&out);
-            }
-
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                let out = self.decrypt_block(arr);
-                block.copy_from_slice(&out);
-            }
-        }
+        super::impl_block_cipher!(BLOCK_BYTES; $name, $name_ct);
     };
 }
 
@@ -665,6 +634,7 @@ mod tests {
     // against the constant-time path.
     use super::*;
     use crate::test_utils::{decode_hex_array, Xorshift64Star};
+    use crate::BlockCipher;
 
     /// Run one `ECB_TBL.TXT` entry through both paths of the given types.
     macro_rules! check_tbl_entry {

@@ -445,26 +445,7 @@ pub type Present = Present80;
 /// Constant-time PRESENT-80 alias.
 pub type PresentCt = Present80Ct;
 
-macro_rules! impl_block_cipher {
-    ($name:ty) => {
-        impl crate::BlockCipher for $name {
-            const BLOCK_LEN: usize = 8;
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.encrypt_block(arr));
-            }
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.decrypt_block(arr));
-            }
-        }
-    };
-}
-
-impl_block_cipher!(Present80);
-impl_block_cipher!(Present80Ct);
-impl_block_cipher!(Present128);
-impl_block_cipher!(Present128Ct);
+super::impl_block_cipher!(BLOCK_BYTES; Present80, Present80Ct, Present128, Present128Ct);
 
 macro_rules! impl_drop_zeroize {
     ($name:ty) => {

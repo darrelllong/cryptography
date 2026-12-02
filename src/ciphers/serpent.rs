@@ -39,7 +39,6 @@
 //! Serpent presents the same fast/`Ct` pair as the other block ciphers.
 
 use crate::ct::zeroize_slice;
-use crate::BlockCipher;
 
 // Serpent key-schedule constant PHI = floor(2^32 * (sqrt(5)-1)/2).
 
@@ -408,21 +407,7 @@ macro_rules! serpent_type {
             }
         }
 
-        impl BlockCipher for $name {
-            const BLOCK_LEN: usize = 16;
-
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; BLOCK_BYTES] = (&*block).try_into().expect("wrong block length");
-                let ct = self.encrypt_block(arr);
-                block.copy_from_slice(&ct);
-            }
-
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; BLOCK_BYTES] = (&*block).try_into().expect("wrong block length");
-                let pt = self.decrypt_block(arr);
-                block.copy_from_slice(&pt);
-            }
-        }
+        super::impl_block_cipher!(BLOCK_BYTES; $name);
 
         impl Drop for $name {
             fn drop(&mut self) {
@@ -480,6 +465,7 @@ mod tests {
     // pinned directly.
     use super::*;
     use crate::test_utils::{decode_hex, Xorshift64Star};
+    use crate::BlockCipher;
 
     /// Prove the word-parallel bitsliced S-box is bit-for-bit identical to the
     /// lane-by-lane table lookup, for every S-box (forward and inverse).

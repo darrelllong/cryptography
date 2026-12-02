@@ -11,7 +11,6 @@
 //! and key schedule avoid secret-indexed table reads in portable software.
 
 use crate::ct::{ct_lookup_u32, zeroize_slice};
-use crate::BlockCipher;
 
 include!("cast128_tables.rs");
 
@@ -434,22 +433,6 @@ impl Cast128 {
     }
 }
 
-impl BlockCipher for Cast128 {
-    const BLOCK_LEN: usize = 8;
-
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        let ct = self.encrypt_block(arr);
-        block.copy_from_slice(&ct);
-    }
-
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        let pt = self.decrypt_block(arr);
-        block.copy_from_slice(&pt);
-    }
-}
-
 /// CAST-128 constant-time software path: every S-box lookup scans the whole
 /// 256-entry table with masked selection, so neither the rounds nor the key
 /// schedule perform secret-indexed table reads (slower than `Cast128`).
@@ -518,21 +501,7 @@ impl Cast128Ct {
     }
 }
 
-impl BlockCipher for Cast128Ct {
-    const BLOCK_LEN: usize = 8;
-
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        let ct = self.encrypt_block(arr);
-        block.copy_from_slice(&ct);
-    }
-
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        let pt = self.decrypt_block(arr);
-        block.copy_from_slice(&pt);
-    }
-}
+super::impl_block_cipher!(BLOCK_BYTES; Cast128, Cast128Ct);
 
 /// RFC 2144 also names this cipher CAST5; alias for `Cast128`.
 pub type Cast5 = Cast128;
@@ -547,6 +516,7 @@ mod tests {
     // OpenSSL's `cast5-ecb`, not a known answer.
     use super::*;
     use crate::test_utils::decode_hex;
+    use crate::BlockCipher;
 
     /// RFC 2144 Appendix B.2, Full Maintenance Test: 1,000,000 iterations in
     /// which the halves of `a` are encrypted under key `b` and then the

@@ -341,29 +341,7 @@ impl SeedCt {
     }
 }
 
-impl crate::BlockCipher for Seed {
-    const BLOCK_LEN: usize = 16;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
-
-impl crate::BlockCipher for SeedCt {
-    const BLOCK_LEN: usize = 16;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
+super::impl_block_cipher!(BLOCK_BYTES; Seed, SeedCt);
 
 impl Drop for Seed {
     fn drop(&mut self) {

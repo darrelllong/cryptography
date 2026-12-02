@@ -951,28 +951,15 @@ pub type Camellia = Camellia128;
 /// Constant-time Camellia-128 alias.
 pub type CamelliaCt = Camellia128Ct;
 
-macro_rules! impl_block_cipher {
-    ($name:ty) => {
-        impl crate::BlockCipher for $name {
-            const BLOCK_LEN: usize = 16;
-            fn encrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.encrypt_block(arr));
-            }
-            fn decrypt(&self, block: &mut [u8]) {
-                let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-                block.copy_from_slice(&self.decrypt_block(arr));
-            }
-        }
-    };
-}
-
-impl_block_cipher!(Camellia128);
-impl_block_cipher!(Camellia128Ct);
-impl_block_cipher!(Camellia192);
-impl_block_cipher!(Camellia192Ct);
-impl_block_cipher!(Camellia256);
-impl_block_cipher!(Camellia256Ct);
+super::impl_block_cipher!(
+    BLOCK_BYTES;
+    Camellia128,
+    Camellia128Ct,
+    Camellia192,
+    Camellia192Ct,
+    Camellia256,
+    Camellia256Ct,
+);
 
 // No per-type `Drop`: every Camellia type's only field is a `Subkeys18` or
 // `Subkeys24`, which wipes itself when the cipher is dropped.
@@ -986,6 +973,7 @@ mod tests {
     // against OpenSSL.
     use super::*;
     use crate::test_utils::{decode_hex_array, Xorshift64Star};
+    use crate::BlockCipher;
 
     /// Both paths' encryption of one block under a key of the case's length.
     type BothPaths = fn(&[u8], &[u8; 16]) -> ([u8; 16], [u8; 16]);
@@ -1147,7 +1135,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "wrong block length")]
     fn block_cipher_trait_refuses_wrong_block_length() {
-        use crate::BlockCipher;
         let cipher = Camellia256Ct::new(&[0x11; 32]);
         let mut block = [0u8; 15];
         cipher.encrypt(&mut block);

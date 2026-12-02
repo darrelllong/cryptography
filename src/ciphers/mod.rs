@@ -11,6 +11,30 @@
 //! - table-free designs (for example pure ARX/bitwise constructions) may be
 //!   exempt, but the exemption must be explicitly recorded in `src/scrub.rs`.
 
+/// Implements [`crate::BlockCipher`] for cipher types whose `encrypt_block`
+/// and `decrypt_block` take and return a `[u8; $block_len]`. The trait's
+/// in-place methods take a slice, so they check its length and forward.
+macro_rules! impl_block_cipher {
+    ($block_len:expr; $($cipher:ty),+ $(,)?) => {
+        $(
+            impl crate::BlockCipher for $cipher {
+                const BLOCK_LEN: usize = $block_len;
+                fn encrypt(&self, block: &mut [u8]) {
+                    let arr: &[u8; $block_len] =
+                        (&*block).try_into().expect("wrong block length");
+                    block.copy_from_slice(&self.encrypt_block(arr));
+                }
+                fn decrypt(&self, block: &mut [u8]) {
+                    let arr: &[u8; $block_len] =
+                        (&*block).try_into().expect("wrong block length");
+                    block.copy_from_slice(&self.decrypt_block(arr));
+                }
+            }
+        )+
+    };
+}
+use impl_block_cipher;
+
 mod simon_speck_util;
 mod word_stream;
 

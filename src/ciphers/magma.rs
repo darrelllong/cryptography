@@ -513,29 +513,7 @@ impl MagmaCt {
     }
 }
 
-impl crate::BlockCipher for Magma {
-    const BLOCK_LEN: usize = 8;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
-
-impl crate::BlockCipher for MagmaCt {
-    const BLOCK_LEN: usize = 8;
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 8] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
+super::impl_block_cipher!(BLOCK_BYTES; Magma, MagmaCt);
 
 impl Drop for Magma {
     fn drop(&mut self) {

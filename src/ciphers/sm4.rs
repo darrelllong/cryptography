@@ -350,33 +350,7 @@ impl Sm4Ct {
     }
 }
 
-impl crate::BlockCipher for Sm4 {
-    const BLOCK_LEN: usize = 16;
-
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
-
-impl crate::BlockCipher for Sm4Ct {
-    const BLOCK_LEN: usize = 16;
-
-    fn encrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.encrypt_block(arr));
-    }
-
-    fn decrypt(&self, block: &mut [u8]) {
-        let arr: &[u8; 16] = (&*block).try_into().expect("wrong block length");
-        block.copy_from_slice(&self.decrypt_block(arr));
-    }
-}
+super::impl_block_cipher!(BLOCK_BYTES; Sm4, Sm4Ct);
 
 impl Drop for Sm4 {
     fn drop(&mut self) {
