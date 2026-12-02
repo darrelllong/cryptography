@@ -689,11 +689,11 @@ The other eight parameter sets (`NtruEes401Ep1`, `NtruEes449Ep1`,
 | ML-KEM-768  | NIST 3 | 1 184 | 2 400 | 1 088 | 32 |
 | ML-KEM-1024 | NIST 5 | 1 568 | 3 168 | 1 568 | 32 |
 
-**Throughput across parameter sets and platforms** — each axis is an operation
-(keygen / encaps / decaps) for one parameter set; outer ring = faster. 90%
-confidence-interval widths are in the benchmark tables below.
+**Operations per second across parameter sets and hosts.** Each axis is one
+operation (keygen, encaps, decaps) of one parameter set, and the outer ring is
+faster. The interval widths are in the benchmark tables below.
 
-![ML-KEM ops/sec radar (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-mlkem-radar.svg)
+![ML-KEM operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-mlkem-radar.svg)
 
 ### ML-DSA: Security vs. Cost
 
@@ -705,11 +705,11 @@ confidence-interval widths are in the benchmark tables below.
 | ML-DSA-65 | NIST 3 | 1 952 | 4 032 | 3 309 |
 | ML-DSA-87 | NIST 5 | 2 592 | 4 896 | 4 627 |
 
-**Throughput across parameter sets and platforms** — each axis is an operation
-(keygen / sign / verify) for one parameter set; outer ring = faster. 90%
-confidence-interval widths are in the benchmark tables below.
+**Operations per second across parameter sets and hosts.** Each axis is one
+operation (keygen, sign, verify) of one parameter set, and the outer ring is
+faster. The interval widths are in the benchmark tables below.
 
-![ML-DSA ops/sec radar (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-mldsa-radar.svg)
+![ML-DSA operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-mldsa-radar.svg)
 
 ### UOV: Security vs. Cost
 
@@ -745,11 +745,11 @@ bytes in every set.
 | NtruHps677  | NIST 3 |   930 | 1 234 |   930 | 32 |
 | NtruHps821  | NIST 5 | 1 230 | 1 590 | 1 230 | 32 |
 
-**Throughput across parameter sets and platforms** — each axis is an operation
-(keygen / encaps / decaps) for one parameter set; outer ring = faster. 90%
-confidence-interval widths are in the benchmark tables below.
+**Operations per second across parameter sets and hosts.** Each axis is one
+operation (keygen, encaps, decaps) of one parameter set, and the outer ring is
+faster. The interval widths are in the benchmark tables below.
 
-![NTRU ops/sec radar (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-ntru-radar.svg)
+![NTRU operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-ntru-radar.svg)
 
 ### NTRUEncrypt (IEEE 1363.1): Security vs. Cost
 
@@ -790,277 +790,222 @@ its reference definition does, so its limit is 49.
 | Public key (bytes) | 1 184 | 1 952 | 930 | 936 |
 | Private key (bytes) | 2 400 | 4 000 | 1 234 | 1 072 |
 | Payload (bytes) | 1 088 CT + 32 SS | 3 309 sig | 930 CT + 32 SS | 931 CT (≤ 101 B msg) |
-| Keygen, EPYC 7452 (ms/op) | 0.2391 | 0.1929 | 1.877 | 1.045 |
-| Primary op, EPYC 7452 (ms/op) | 0.04839 encaps | 0.6872 sign | 0.1252 encaps | 0.2453 encrypt |
-| Secondary op, EPYC 7452 (ms/op) | 0.06271 decaps | 0.06727 verify | 0.1401 decaps | 0.4989 decrypt |
+| Keygen, Ryzen AI Max+ 395 (ms/op) | 0.114 | 0.09245 | 0.9807 | 0.5739 |
+| Primary op, Ryzen AI Max+ 395 (ms/op) | 0.02275 encaps | 0.3438 sign | 0.05681 encaps | 0.1087 encrypt |
+| Secondary op, Ryzen AI Max+ 395 (ms/op) | 0.02958 decaps | 0.03177 verify | 0.07383 decaps | 0.2123 decrypt |
 
-The EPYC 7452 figures are from the 2026-09-23 sweep, measured with Pilot
-before `f01eec4`; the widths of their 90% confidence intervals are in the
-per-scheme benchmark tables below. The four schemes are not interchangeable — KEM, signature, and
-public-key encryption serve different functional roles — but several
-qualitative observations are visible directly in the table at this
-security tier:
+The timings are the Ryzen AI Max+ 395 column of the 2026-12-01 sweep; their
+interval widths are in the per-scheme tables below. A KEM, a signature and a
+public-key encryption scheme do different jobs, so the columns are not
+alternatives to one another. Three things are visible at this level:
 
-- ML-DSA signing is 14.2× ML-KEM encapsulation at this tier, because of the
-  rejection-sampling loop; ML-DSA verification and ML-KEM decapsulation are
-  within 7% of each other on the EPYC (0.067 ms against 0.063 ms), the order
-  having gone the other way on the Apple M1 of the previous sweep.
-- The two NTRU-family schemes carry the smallest public keys at this tier
-  (≈930 bytes), and pay for it at key generation: 1.877 ms and 1.045 ms
-  against ML-KEM's 0.239 ms, because the polynomial inversion in $R_q$ does
-  not benefit from an NTT.
-- NTRUEncrypt at this tier costs 2.0× NTRU-HPS-677 encapsulation to encrypt
-  and 3.6× its decapsulation to decrypt; the SVES-3 re-encryption check
-  inside `decrypt` accounts for the bulk of that second gap.
+- ML-DSA signing costs 15.1× ML-KEM encapsulation, because of the
+  rejection-sampling loop. ML-DSA verification costs 1.07× ML-KEM decapsulation
+  (0.03177 ms against 0.02958 ms).
+- The two NTRU-family schemes have the smallest public keys at this level
+  (about 930 bytes) and the dearest key generation: 0.9807 ms and 0.5739 ms
+  against ML-KEM's 0.114 ms, because the polynomial inversion in $R_q$ has no
+  NTT to use.
+- NTRUEncrypt costs 1.9× NTRU-HPS-677 encapsulation to encrypt and 2.9× its
+  decapsulation to decrypt. SVES-3 decryption re-encrypts to check the
+  ciphertext, which is most of the second figure.
 
 ## Benchmarks
 
-> **These are the clean-room implementations.** The tables below are the
-> 2026-09-23 sweep with the Cortex-X925 column of 2026-09-28, the first to
-> post-date the rewrites and conformance
-> changes of this year's audit round, so they measure what the crate ships
-> rather than what preceded it. On the development machine those rewrites cost
-> ML-KEM-768 keygen, encaps and decaps 1.38×, 1.65× and 1.73×; ML-DSA-65
-> keygen, sign and verify 1.05×, 1.30× and 1.16×; and NTRU round-3 key
-> generation about 2×.
+Every number in this section was measured on 2026-12-01 at cryptography
+`dc10608` (0.8.2), in one sweep on three hosts.
+[bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md) has the per-host
+tables, the host records, the procedure and the merge commands. It also
+compares 0.8.1 with 0.8.2 case by case and records how far single cases moved
+between builds of nearly the same source.
 
-Measured with [pilot-bench](https://github.com/darrelllong/pilot-bench) via:
+`pilot_pk` runs the named operation a fixed number of times per round and
+prints the mean milliseconds per operation, with every key, ciphertext or
+signature the operation needs made before the clock starts.
+[pilot-bench](https://github.com/darrelllong/pilot-bench) repeats the round
+until the interval reaches its target, correcting for autocorrelation and
+startup transients. The sweep ran `scripts/bench_all_pk_full.sh` with
+`PILOT_PRESET=normal`, a 90% confidence level and a 300-second session limit
+(interval width at most 10% of the mean, autocorrelation tolerance 0.2, at
+least 50 rounds), one case at a time, pinned to one core, on:
 
-```text
-bash scripts/bench_all_pk_full.sh
-```
+- Arm Cortex-A76: `darby`, a Raspberry Pi 5, Debian 13, rustc 1.100.0
+- Arm Cortex-X925: `hathor`, an NVIDIA GB10, Ubuntu 24.04, rustc 1.100.0
+- AMD Ryzen AI Max+ 395: `singerie`, Linux 7.2, rustc 1.100.0
 
-Numbers below are mean `ms/op`, the full width of the **90%** confidence
-interval (the interval is the mean plus or minus half of it), and rounds run.
-They were driven with `PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90
-PILOT_SESSION_LIMIT=300` (interval width at most 10% of the mean,
-autocorrelation tolerance 0.2, ≥ 50 rounds minimum sample size); the exact
-invocations are recorded in
-[`bench/sweep-2026-09-23/README.md`](bench/sweep-2026-09-23/README.md) and
-[`bench/sweep-2026-09-28/README.md`](bench/sweep-2026-09-28/README.md), which
-are the canonical record of what each host actually ran. Note that
-`scripts/bench_all_pk_full.sh` defaults `PILOT_PRESET=quick`, so a re-run
-without overriding the env var would not reproduce these numbers. Each host
-ran one case at a time:
-
-- AMD EPYC 7452 (`twilight`, Linux, idle), 2026-09-23, Pilot before `f01eec4`
-- Intel Core i5-8259U (`dmz`, Linux, idle), 2026-09-23, Pilot before `f01eec4`
-- Arm Cortex-A76 (`darby`, Raspberry Pi 5, Linux, idle), 2026-09-23, Pilot
-  before `f01eec4`
-- Arm Cortex-X925 (`baase`, NVIDIA GB10, Ubuntu 24.04, idle, pinned to one
-  X925 core), 2026-09-28, Pilot `f01eec4`
-
-Tables before 2026-09-28 printed the interval as `±CI` and called it a
-half-width; it was the full width then as well.
+Columns: **ms/op** the mean; **CI width** the full width of the 90% confidence
+interval, which is the mean plus or minus half of it; **Runs** the rounds Pilot
+ran.
 
 ### ML-KEM (FIPS 203)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mlkem512_keygen | 0.1508 | 0.0008338 | 170 | 0.1903 | 0.0007349 | 50 | 0.2696 | 0.0001931 | 56 | 0.06786 | 0.0001039 | 114 |
-| mlkem512_encaps | 0.03544 | 0.0002962 | 55 | 0.04297 | 0.0002806 | 80 | 0.06037 | 0.0001224 | 53 | 0.01423 | 9.526e-05 | 153 |
-| mlkem512_decaps | 0.04574 | 0.0003122 | 50 | 0.06612 | 0.0002058 | 50 | 0.07534 | 0.0001802 | 50 | 0.01802 | 9.198e-05 | 112 |
-| mlkem768_keygen | 0.2391 | 0.00149 | 620 | 0.3038 | 0.003182 | 320 | 0.4284 | 0.0002585 | 80 | 0.1105 | 0.0001421 | 300 |
-| mlkem768_encaps | 0.04839 | 0.0004886 | 50 | 0.0585 | 0.0001924 | 50 | 0.08017 | 0.0002799 | 140 | 0.01878 | 0.0003286 | 50 |
-| mlkem768_decaps | 0.06271 | 0.0006106 | 50 | 0.07493 | 0.0001875 | 50 | 0.1003 | 0.0002737 | 50 | 0.02401 | 0.0001108 | 200 |
-| mlkem1024_keygen | 0.3602 | 0.003643 | 50 | 0.4611 | 0.002136 | 50 | 0.6472 | 0.0005389 | 50 | 0.1698 | 0.0004589 | 50 |
-| mlkem1024_encaps | 0.06511 | 0.0007155 | 80 | 0.08018 | 0.0003766 | 50 | 0.1401 | 0.0002869 | 650 | 0.02443 | 0.0002848 | 50 |
-| mlkem1024_decaps | 0.08341 | 0.0007845 | 80 | 0.103 | 0.0005815 | 80 | 0.1742 | 0.0002492 | 350 | 0.03145 | 0.0002304 | 104 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| mlkem512_keygen | 0.2039 | 0.0001916 | 50 | 0.06355 | 7.154e-05 | 200 | 0.07106 | 3.897e-05 | 100 |
+| mlkem512_encaps | 0.04835 | 0.0003819 | 50 | 0.01337 | 0.0001401 | 50 | 0.01648 | 3.138e-05 | 50 |
+| mlkem512_decaps | 0.06254 | 0.0001648 | 50 | 0.01732 | 5.67e-05 | 150 | 0.02149 | 6.932e-05 | 100 |
+| mlkem768_keygen | 0.3214 | 0.0003264 | 50 | 0.1032 | 0.0001283 | 150 | 0.114 | 0.0001944 | 50 |
+| mlkem768_encaps | 0.06527 | 0.0003611 | 50 | 0.01777 | 0.000242 | 50 | 0.02275 | 0.0001195 | 50 |
+| mlkem768_decaps | 0.08464 | 0.000365 | 50 | 0.02316 | 0.0001555 | 100 | 0.02958 | 0.0002198 | 50 |
+| mlkem1024_keygen | 0.4778 | 0.0006132 | 50 | 0.158 | 0.0002815 | 100 | 0.1725 | 0.0002461 | 50 |
+| mlkem1024_encaps | 0.08608 | 0.0005047 | 50 | 0.02325 | 0.0003156 | 67 | 0.03049 | 0.0001748 | 50 |
+| mlkem1024_decaps | 0.1109 | 0.0002963 | 200 | 0.03019 | 0.0002528 | 75 | 0.03931 | 0.0002975 | 50 |
 
 ### ML-DSA (FIPS 204)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mldsa44_keygen | 0.1071 | 0.0005769 | 80 | 0.1497 | 0.0001907 | 80 | 0.2159 | 0.0003011 | 170 | 0.04427 | 0.000571 | 50 |
-| mldsa44_sign | 0.4339 | 0.01272 | 50 | 0.4678 | 0.01832 | 50 | 0.7351 | 0.0262 | 80 | 0.1597 | 0.005201 | 59 |
-| mldsa44_verify | 0.04699 | 0.0004004 | 50 | 0.05404 | 0.001635 | 50 | 0.07612 | 0.0001944 | 80 | 0.01771 | 0.0002895 | 55 |
-| mldsa65_keygen | 0.1929 | 0.00109 | 50 | 0.2592 | 0.001798 | 50 | 0.3832 | 0.0005827 | 80 | 0.0816 | 0.0007189 | 50 |
-| mldsa65_sign | 0.6872 | 0.03078 | 50 | 0.7417 | 0.03812 | 50 | 1.137 | 0.05826 | 50 | 0.2481 | 0.01077 | 50 |
-| mldsa65_verify | 0.06727 | 0.0007744 | 58 | 0.07565 | 0.0007925 | 50 | 0.1057 | 0.0002935 | 170 | 0.02487 | 0.0001621 | 200 |
-| mldsa87_keygen | 0.2899 | 0.003198 | 50 | 0.4043 | 0.002247 | 82 | 0.6105 | 0.001038 | 50 | 0.1184 | 0.0004809 | 188 |
-| mldsa87_sign | 0.6963 | 0.03306 | 87 | 0.7784 | 0.04432 | 50 | 1.205 | 0.07201 | 140 | 0.2628 | 0.0129 | 50 |
-| mldsa87_verify | 0.09643 | 0.0008147 | 80 | 0.1105 | 0.0008294 | 170 | 0.1548 | 0.0004587 | 50 | 0.03545 | 0.0002655 | 113 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| mldsa44_keygen | 0.1342 | 0.0002483 | 66 | 0.03905 | 0.000178 | 79 | 0.04962 | 0.0002034 | 50 |
+| mldsa44_sign | 0.6269 | 0.0177 | 50 | 0.1555 | 0.005942 | 50 | 0.2139 | 0.007717 | 50 |
+| mldsa44_verify | 0.06621 | 0.000311 | 50 | 0.01658 | 0.0001553 | 50 | 0.02242 | 0.0001338 | 50 |
+| mldsa65_keygen | 0.2356 | 0.0006619 | 50 | 0.07223 | 0.0001699 | 150 | 0.09245 | 0.0002083 | 50 |
+| mldsa65_sign | 1.002 | 0.0492 | 50 | 0.2402 | 0.01033 | 50 | 0.3438 | 0.01424 | 50 |
+| mldsa65_verify | 0.09211 | 0.0005016 | 50 | 0.02349 | 0.0003667 | 50 | 0.03177 | 0.0002718 | 50 |
+| mldsa87_keygen | 0.352 | 0.000684 | 50 | 0.103 | 0.0002212 | 150 | 0.1322 | 0.0004023 | 50 |
+| mldsa87_sign | 1.02 | 0.05004 | 50 | 0.2485 | 0.01106 | 50 | 0.3566 | 0.01898 | 50 |
+| mldsa87_verify | 0.1307 | 0.0007064 | 50 | 0.03338 | 0.0003459 | 59 | 0.04559 | 0.0003045 | 50 |
 
 ### UOV (NIST additional signatures, round 3)
 
-UOV is not yet in a full sweep. These rows are from `baase`, the published
-sweep's Cortex-X925 host, idle and pinned to CPU 9 (`taskset -c 9`), on
-2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0, driven by the same
-`measure` invocation as `scripts/bench_all_pk.sh` with `PILOT_PRESET=normal
-PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300`. pkc keygen and sign are
-classic's, and pkc+skc verify is pkc's, so they are not listed.
+pkc key generation and signing are classic's, and pkc+skc verification is
+pkc's, so the sweep does not repeat them.
 
-| Operation | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|
-| uov_ip_classic_keygen | 2.745 | 0.006351 | 50 |
-| uov_ip_classic_sign | 0.1024 | 0.0003006 | 50 |
-| uov_ip_classic_verify | 0.04398 | 0.0003173 | 50 |
-| uov_ip_pkc_verify | 0.8689 | 0.004756 | 50 |
-| uov_ip_pkcskc_keygen | 2.146 | 0.004868 | 147 |
-| uov_ip_pkcskc_sign | 1.048 | 0.002154 | 50 |
-| uov_is_classic_keygen | 3.42 | 0.01163 | 50 |
-| uov_is_classic_sign | 0.08887 | 0.0009545 | 50 |
-| uov_is_classic_verify | 0.03957 | 8.669e-05 | 50 |
-| uov_is_pkc_verify | 1.025 | 0.009221 | 50 |
-| uov_is_pkcskc_keygen | 2.724 | 0.008466 | 50 |
-| uov_is_pkcskc_sign | 1.258 | 0.004048 | 50 |
-| uov_iii_classic_keygen | 14.44 | 0.02889 | 50 |
-| uov_iii_classic_sign | 0.3707 | 0.001852 | 50 |
-| uov_iii_classic_verify | 0.1131 | 0.00409 | 50 |
-| uov_iii_pkc_verify | 3.447 | 0.01965 | 50 |
-| uov_iii_pkcskc_keygen | 10.97 | 0.01607 | 50 |
-| uov_iii_pkcskc_sign | 4.022 | 0.01666 | 50 |
-| uov_v_classic_keygen | 42.54 | 0.07078 | 50 |
-| uov_v_classic_sign | 0.8509 | 0.005769 | 50 |
-| uov_v_classic_verify | 0.1854 | 0.002113 | 50 |
-| uov_v_pkc_verify | 8.167 | 0.03422 | 50 |
-| uov_v_pkcskc_keygen | 31.68 | 0.07439 | 50 |
-| uov_v_pkcskc_sign | 9.652 | 0.07898 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| uov_ip_classic_keygen | 8.892 | 0.02151 | 150 | 2.572 | 0.002876 | 50 | 2.718 | 0.00351 | 51 |
+| uov_ip_classic_sign | 0.3994 | 0.001306 | 50 | 0.1156 | 0.000341 | 50 | 0.08383 | 0.0002415 | 50 |
+| uov_ip_classic_verify | 0.2036 | 0.001783 | 50 | 0.0682 | 0.0006602 | 50 | 0.06286 | 0.0003149 | 50 |
+| uov_ip_pkc_verify | 1.745 | 0.00586 | 66 | 0.7029 | 0.002429 | 50 | 0.6382 | 0.004051 | 50 |
+| uov_ip_pkcskc_keygen | 6.643 | 0.003878 | 50 | 1.973 | 0.002339 | 80 | 2.078 | 0.002929 | 50 |
+| uov_ip_pkcskc_sign | 2.312 | 0.00409 | 50 | 0.8892 | 0.001385 | 50 | 0.755 | 0.002786 | 50 |
+| uov_is_classic_keygen | 10.56 | 0.003307 | 250 | 3.167 | 0.00283 | 50 | 2.886 | 0.003144 | 50 |
+| uov_is_classic_sign | 0.3311 | 0.00352 | 50 | 0.09998 | 0.001338 | 50 | 0.07355 | 0.001067 | 50 |
+| uov_is_classic_verify | 0.1993 | 0.0004695 | 50 | 0.05861 | 0.000369 | 50 | 0.08339 | 5.218e-05 | 50 |
+| uov_is_pkc_verify | 2.054 | 0.01526 | 50 | 0.8125 | 0.006293 | 54 | 0.8214 | 0.006838 | 50 |
+| uov_is_pkcskc_keygen | 8.012 | 0.006386 | 50 | 2.466 | 0.003223 | 50 | 2.23 | 0.004589 | 50 |
+| uov_is_pkcskc_sign | 2.609 | 0.007853 | 50 | 1.035 | 0.001865 | 50 | 0.9193 | 0.006442 | 50 |
+| uov_iii_classic_keygen | 49.68 | 0.06264 | 50 | 13.71 | 0.01655 | 50 | 15.4 | 0.02997 | 50 |
+| uov_iii_classic_sign | 1.451 | 0.005286 | 50 | 0.4024 | 0.001861 | 50 | 0.2712 | 0.001674 | 50 |
+| uov_iii_classic_verify | 0.5318 | 0.003706 | 95 | 0.173 | 0.002077 | 50 | 0.1626 | 0.0003464 | 50 |
+| uov_iii_pkc_verify | 6.737 | 0.01608 | 50 | 2.721 | 0.01772 | 50 | 2.514 | 0.02001 | 50 |
+| uov_iii_pkcskc_keygen | 36.21 | 0.06661 | 55 | 10.24 | 0.01214 | 50 | 11.39 | 0.02361 | 50 |
+| uov_iii_pkcskc_sign | 9.022 | 0.01287 | 50 | 3.304 | 0.008051 | 50 | 2.949 | 0.01048 | 50 |
+| uov_v_classic_keygen | 151.1 | 0.1843 | 50 | 40.82 | 0.06963 | 50 | 46.75 | 0.08949 | 50 |
+| uov_v_classic_sign | 3.348 | 0.02303 | 50 | 0.9123 | 0.01124 | 50 | 0.6548 | 0.000586 | 50 |
+| uov_v_classic_verify | 0.9504 | 0.009188 | 50 | 0.3029 | 0.003605 | 50 | 0.2879 | 0.001236 | 50 |
+| uov_v_pkc_verify | 15.74 | 0.05388 | 50 | 6.378 | 0.02437 | 50 | 5.862 | 0.03827 | 50 |
+| uov_v_pkcskc_keygen | 109.4 | 0.1902 | 50 | 29.9 | 0.06352 | 50 | 33.92 | 0.06724 | 50 |
+| uov_v_pkcskc_sign | 21.52 | 0.05604 | 50 | 7.871 | 0.02222 | 50 | 7.101 | 0.02478 | 50 |
 
 ### HQC (specification v5.1)
 
-HQC is not yet in a full sweep. These rows are from `baase`, the published
-sweep's Cortex-X925 host, idle and pinned to CPU 9 (`taskset -c 9`), on
-2026-11-30 with Pilot `a6e6e77` and rustc 1.100.0. They measure the reviewed
-implementation at `ae11002`, including secret-buffer wiping, built with the
-default features. Pilot used its normal preset, 90% confidence intervals,
-and a 300-second session limit per operation; it chose the number of rounds.
-`PILOT_PK_ITERS_PERCENT=25` gives batches of 60, 20, and 10 operations at
-HQC-1, HQC-3, and HQC-5. The command, source identities, and raw results are
-preserved in [the benchmark record](bench/hqc-2026-11-30/README.md).
-The CI column reports the full interval width.
+`PILOT_PK_ITERS_PERCENT=25` gives rounds of 60, 20 and 10 operations at HQC-1,
+HQC-3 and HQC-5.
 
-| Operation | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|
-| hqc_1_keygen | 0.1648 | 0.0001915 | 50 |
-| hqc_1_encaps | 0.3536 | 0.0003429 | 50 |
-| hqc_1_decaps | 0.6941 | 0.001125 | 50 |
-| hqc_3_keygen | 0.5021 | 0.0005161 | 50 |
-| hqc_3_encaps | 1.045 | 0.0008402 | 50 |
-| hqc_3_decaps | 1.963 | 0.001222 | 50 |
-| hqc_5_keygen | 1.164 | 0.0008042 | 50 |
-| hqc_5_encaps | 2.383 | 0.001231 | 184 |
-| hqc_5_decaps | 4.517 | 0.006867 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| hqc_1_keygen | 0.4462 | 0.0004731 | 50 | 0.1638 | 0.0001041 | 85 | 0.1688 | 0.0002487 | 50 |
+| hqc_1_encaps | 0.9053 | 0.0002122 | 50 | 0.3515 | 0.0004149 | 50 | 0.3289 | 0.0003051 | 50 |
+| hqc_1_decaps | 1.858 | 0.0004011 | 50 | 0.6904 | 0.0003516 | 100 | 0.69 | 0.0003342 | 78 |
+| hqc_3_keygen | 1.328 | 0.0007053 | 50 | 0.4996 | 0.0004644 | 50 | 0.4953 | 0.0006147 | 50 |
+| hqc_3_encaps | 2.664 | 0.003673 | 50 | 1.038 | 0.0008094 | 50 | 0.9679 | 0.001056 | 50 |
+| hqc_3_decaps | 5.256 | 0.001227 | 50 | 1.951 | 0.0009229 | 50 | 1.952 | 0.0009272 | 50 |
+| hqc_5_keygen | 3.092 | 0.000981 | 50 | 1.157 | 0.0007481 | 60 | 1.16 | 0.0008005 | 50 |
+| hqc_5_encaps | 6.194 | 0.003816 | 50 | 2.365 | 0.001359 | 50 | 2.253 | 0.001776 | 50 |
+| hqc_5_decaps | 12.25 | 0.002626 | 50 | 4.481 | 0.001883 | 50 | 4.562 | 0.00195 | 50 |
 
 ### NTRU (NIST PQC round 3)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ntruhps509_keygen | 1.938 | 0.007551 | 50 | 1.985 | 0.007794 | 54 | 3.687 | 0.01718 | 51 | 1.17 | 0.001243 | 99 |
-| ntruhps509_encaps | 0.08845 | 0.0005963 | 110 | 0.09892 | 0.001453 | 50 | 0.1435 | 0.0004002 | 111 | 0.04635 | 0.0001688 | 153 |
-| ntruhps509_decaps | 0.1328 | 0.0008157 | 80 | 0.1476 | 0.001305 | 50 | 0.2581 | 0.0008863 | 50 | 0.07976 | 0.000347 | 50 |
-| ntruhps677_keygen | 1.877 | 0.01138 | 50 | 2.106 | 0.01404 | 170 | 3.333 | 0.0007429 | 50 | 1.047 | 0.0008753 | 50 |
-| ntruhps677_encaps | 0.1252 | 0.001254 | 142 | 0.1428 | 0.0004527 | 290 | 0.1918 | 0.0003838 | 51 | 0.05942 | 0.0002014 | 102 |
-| ntruhps677_decaps | 0.1401 | 0.0008394 | 112 | 0.1725 | 0.0004538 | 384 | 0.2592 | 0.0003085 | 50 | 0.07825 | 0.0003062 | 101 |
-| ntruhps821_keygen | 3.292 | 0.02593 | 50 | 3.534 | 0.01639 | 140 | 5.996 | 0.04383 | 88 | 1.837 | 0.001581 | 50 |
-| ntruhps821_encaps | 0.1639 | 0.001484 | 50 | 0.1828 | 0.001508 | 50 | 0.2559 | 0.0003846 | 88 | 0.0802 | 0.0007672 | 50 |
-| ntruhps821_decaps | 0.2359 | 0.002482 | 50 | 0.2654 | 0.001688 | 320 | 0.4356 | 0.001669 | 80 | 0.1302 | 0.0002514 | 550 |
-| ntruhrss701_keygen | 2.305 | 0.03568 | 50 | 2.463 | 0.0361 | 50 | 4.039 | 0.004182 | 50 | 1.266 | 0.0009615 | 56 |
-| ntruhrss701_encaps | 0.07613 | 0.001293 | 50 | 0.0848 | 0.0002346 | 170 | 0.1249 | 0.0002793 | 140 | 0.0406 | 0.0002594 | 100 |
-| ntruhrss701_decaps | 0.1692 | 0.002406 | 80 | 0.1888 | 0.001923 | 80 | 0.3001 | 0.000266 | 140 | 0.09065 | 0.0005155 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ntruhps509_keygen | 3.692 | 0.001035 | 50 | 1.175 | 0.0007499 | 50 | 1.034 | 0.001415 | 50 |
+| ntruhps509_encaps | 0.1424 | 0.0004092 | 50 | 0.04608 | 0.0001803 | 66 | 0.04224 | 0.0001972 | 62 |
+| ntruhps509_decaps | 0.2527 | 0.0004757 | 50 | 0.07954 | 0.0002319 | 50 | 0.07077 | 0.0002866 | 50 |
+| ntruhps677_keygen | 3.352 | 0.001081 | 50 | 1.045 | 0.0005544 | 50 | 0.9807 | 0.001631 | 50 |
+| ntruhps677_encaps | 0.1893 | 0.0003173 | 50 | 0.05876 | 0.0002882 | 50 | 0.05681 | 0.0002511 | 50 |
+| ntruhps677_decaps | 0.2511 | 0.0003146 | 75 | 0.07739 | 0.0002443 | 50 | 0.07383 | 0.0004324 | 50 |
+| ntruhps821_keygen | 6.535 | 0.003409 | 50 | 1.853 | 0.001121 | 50 | 1.7 | 0.002569 | 92 |
+| ntruhps821_encaps | 0.2669 | 0.0005866 | 50 | 0.07962 | 0.0003962 | 50 | 0.07558 | 0.0002224 | 50 |
+| ntruhps821_decaps | 0.4627 | 0.0003158 | 122 | 0.1306 | 0.0002041 | 550 | 0.1206 | 0.0004908 | 61 |
+| ntruhrss701_keygen | 4.046 | 0.0008695 | 50 | 1.266 | 0.000578 | 50 | 1.18 | 0.00238 | 51 |
+| ntruhrss701_encaps | 0.1212 | 0.0002441 | 81 | 0.04008 | 0.0001418 | 100 | 0.03673 | 0.0002597 | 50 |
+| ntruhrss701_decaps | 0.2907 | 0.0005952 | 50 | 0.08995 | 0.0003692 | 50 | 0.08367 | 0.0003943 | 51 |
 
 ### NTRUEncrypt (IEEE Std 1363.1-2008)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ntruees401ep1_keygen | 0.6301 | 0.002993 | 112 | 0.6862 | 0.009507 | 50 | 0.8422 | 0.001308 | 84 | 0.346 | 0.0009441 | 135 |
-| ntruees401ep1_encrypt | 0.1399 | 0.003794 | 110 | 0.123 | 0.003807 | 50 | 0.1721 | 0.004166 | 110 | 0.05405 | 0.002078 | 50 |
-| ntruees401ep1_decrypt | 0.2184 | 0.003044 | 116 | 0.2627 | 0.002082 | 50 | 0.2877 | 0.0007025 | 80 | 0.09399 | 0.001045 | 50 |
-| ntruees443ep1_keygen | 0.6179 | 0.003917 | 80 | 0.6431 | 0.005997 | 140 | 0.8698 | 0.001288 | 50 | 0.3344 | 0.0004089 | 200 |
-| ntruees443ep1_encrypt | 0.03429 | 0.0003261 | 50 | 0.0371 | 0.001287 | 50 | 0.04818 | 0.0003522 | 50 | 0.01696 | 0.0003055 | 50 |
-| ntruees443ep1_decrypt | 0.05331 | 0.000565 | 110 | 0.06381 | 0.0007183 | 50 | 0.07583 | 0.0004121 | 110 | 0.02552 | 0.0002071 | 206 |
-| ntruees449ep1_keygen | 0.7635 | 0.008173 | 52 | 0.8039 | 0.009526 | 170 | 1.049 | 0.001323 | 80 | 0.4243 | 0.001088 | 100 |
-| ntruees449ep1_encrypt | 0.179 | 0.01109 | 50 | 0.1749 | 0.0108 | 50 | 0.3283 | 0.01846 | 110 | 0.08182 | 0.004662 | 61 |
-| ntruees449ep1_decrypt | 0.2823 | 0.002958 | 87 | 0.2982 | 0.002646 | 170 | 0.4834 | 0.004274 | 50 | 0.1206 | 0.0003739 | 174 |
-| ntruees541ep1_keygen | 0.6995 | 0.003305 | 89 | 0.6848 | 0.003055 | 110 | 0.9682 | 0.001963 | 50 | 0.3837 | 0.002833 | 50 |
-| ntruees541ep1_encrypt | 0.07183 | 0.0008767 | 230 | 0.08018 | 0.0003181 | 261 | 0.1372 | 0.0005541 | 1190 | 0.03368 | 0.002135 | 50 |
-| ntruees541ep1_decrypt | 0.1245 | 0.001059 | 59 | 0.1767 | 0.001055 | 50 | 0.1773 | 0.0009429 | 140 | 0.05524 | 0.001616 | 50 |
-| ntruees677ep1_keygen | 1.045 | 0.004152 | 86 | 1.16 | 0.01764 | 80 | 1.436 | 0.002582 | 50 | 0.5839 | 0.009665 | 50 |
-| ntruees677ep1_encrypt | 0.2453 | 0.001862 | 80 | 0.2966 | 0.0008333 | 147 | 0.3516 | 0.0007137 | 170 | 0.1102 | 0.002587 | 50 |
-| ntruees677ep1_decrypt | 0.4989 | 0.004675 | 50 | 0.5778 | 0.003554 | 170 | 0.6386 | 0.002021 | 54 | 0.2004 | 0.00125 | 50 |
-| ntruees1087ep1_keygen | 1.664 | 0.007338 | 140 | 1.601 | 0.01037 | 55 | 1.806 | 0.002265 | 50 | 0.896 | 0.001722 | 66 |
-| ntruees1087ep1_encrypt | 0.1633 | 0.001675 | 50 | 0.1937 | 0.001784 | 50 | 0.2243 | 0.001729 | 50 | 0.07344 | 0.0003585 | 74 |
-| ntruees1087ep1_decrypt | 0.3166 | 0.002017 | 110 | 0.4014 | 0.00271 | 50 | 0.4262 | 0.001189 | 50 | 0.1328 | 0.0004771 | 110 |
-| ntruees1087ep2_keygen | 1.755 | 0.007532 | 50 | 1.706 | 0.009348 | 57 | 1.898 | 0.002775 | 50 | 0.9426 | 0.002917 | 50 |
-| ntruees1087ep2_encrypt | 0.2938 | 0.002415 | 50 | 0.3466 | 0.003217 | 50 | 0.3984 | 0.002388 | 53 | 0.1315 | 0.001394 | 50 |
-| ntruees1087ep2_decrypt | 0.5907 | 0.008194 | 50 | 0.7216 | 0.004442 | 50 | 0.7852 | 0.001884 | 54 | 0.2431 | 0.001265 | 57 |
-| ntruees1171ep1_keygen | 1.855 | 0.01017 | 50 | 1.88 | 0.009146 | 260 | 2.262 | 0.003696 | 80 | 1.002 | 0.004369 | 50 |
-| ntruees1171ep1_encrypt | 0.2959 | 0.002808 | 200 | 0.3326 | 0.00613 | 233 | 0.5076 | 0.00466 | 209 | 0.1253 | 0.001764 | 50 |
-| ntruees1171ep1_decrypt | 0.5391 | 0.004929 | 111 | 0.6731 | 0.007716 | 51 | 0.746 | 0.003099 | 110 | 0.2256 | 0.0009203 | 110 |
-| ntruees1499ep1_keygen | 2.756 | 0.02302 | 110 | 2.946 | 0.01247 | 81 | 4.252 | 0.004143 | 50 | 1.53 | 0.002403 | 144 |
-| ntruees1499ep1_encrypt | 0.2701 | 0.002626 | 50 | 0.3224 | 0.006454 | 50 | 0.3812 | 0.003605 | 50 | 0.1209 | 0.0008745 | 63 |
-| ntruees1499ep1_decrypt | 0.5349 | 0.004997 | 50 | 0.5404 | 0.003417 | 50 | 0.6977 | 0.002565 | 110 | 0.2315 | 0.0008874 | 120 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ntruees401ep1_keygen | 0.8522 | 0.002272 | 50 | 0.3363 | 0.0007767 | 100 | 0.3419 | 0.0006975 | 104 |
+| ntruees401ep1_encrypt | 0.1721 | 0.004435 | 50 | 0.05418 | 0.001672 | 50 | 0.05658 | 0.001988 | 50 |
+| ntruees401ep1_decrypt | 0.3054 | 0.001237 | 54 | 0.09514 | 0.0004776 | 50 | 0.1093 | 0.000878 | 50 |
+| ntruees443ep1_keygen | 0.8729 | 0.001222 | 50 | 0.3279 | 0.001261 | 50 | 0.3246 | 0.0007612 | 50 |
+| ntruees443ep1_encrypt | 0.04912 | 0.0004467 | 50 | 0.01671 | 0.0001497 | 50 | 0.01688 | 0.0002374 | 50 |
+| ntruees443ep1_decrypt | 0.08519 | 0.0004404 | 88 | 0.02566 | 0.0002026 | 100 | 0.02513 | 0.0002856 | 50 |
+| ntruees449ep1_keygen | 1.051 | 0.002174 | 50 | 0.4128 | 0.001269 | 50 | 0.4108 | 0.001521 | 50 |
+| ntruees449ep1_encrypt | 0.3043 | 0.01525 | 50 | 0.08531 | 0.003642 | 100 | 0.08041 | 0.003814 | 50 |
+| ntruees449ep1_decrypt | 0.4666 | 0.001511 | 50 | 0.1249 | 0.0007191 | 50 | 0.1416 | 0.0008879 | 50 |
+| ntruees541ep1_keygen | 0.7609 | 0.0009286 | 138 | 0.3735 | 0.0005937 | 150 | 0.3616 | 0.001273 | 50 |
+| ntruees541ep1_encrypt | 0.1175 | 0.0009741 | 50 | 0.03318 | 0.0007396 | 56 | 0.0321 | 0.00048 | 50 |
+| ntruees541ep1_decrypt | 0.1975 | 0.0009537 | 51 | 0.0569 | 0.0006537 | 50 | 0.06446 | 0.0005228 | 50 |
+| ntruees677ep1_keygen | 1.437 | 0.002669 | 50 | 0.5629 | 0.001955 | 50 | 0.5739 | 0.002287 | 50 |
+| ntruees677ep1_encrypt | 0.4034 | 0.0007507 | 100 | 0.1117 | 0.0003359 | 100 | 0.1087 | 0.0005719 | 50 |
+| ntruees677ep1_decrypt | 0.7205 | 0.0008853 | 79 | 0.2048 | 0.0006781 | 100 | 0.2123 | 0.0007213 | 50 |
+| ntruees1087ep1_keygen | 1.794 | 0.002992 | 50 | 0.8749 | 0.001632 | 55 | 0.8488 | 0.001647 | 50 |
+| ntruees1087ep1_encrypt | 0.2599 | 0.001154 | 50 | 0.07402 | 0.0004437 | 50 | 0.07216 | 0.0004491 | 50 |
+| ntruees1087ep1_decrypt | 0.4644 | 0.001515 | 50 | 0.1368 | 0.001018 | 50 | 0.1565 | 0.0008891 | 50 |
+| ntruees1087ep2_keygen | 1.887 | 0.002348 | 90 | 0.9192 | 0.001041 | 150 | 0.9052 | 0.002304 | 50 |
+| ntruees1087ep2_encrypt | 0.4705 | 0.001202 | 100 | 0.1321 | 0.0009539 | 50 | 0.1291 | 9.03e-05 | 50 |
+| ntruees1087ep2_decrypt | 0.8567 | 0.002288 | 50 | 0.2505 | 0.0009208 | 50 | 0.2893 | 0.001085 | 50 |
+| ntruees1171ep1_keygen | 2.56 | 0.00802 | 50 | 0.9815 | 0.003587 | 50 | 0.934 | 0.003461 | 50 |
+| ntruees1171ep1_encrypt | 0.4088 | 0.001088 | 100 | 0.1279 | 0.0009228 | 50 | 0.1262 | 0.001715 | 50 |
+| ntruees1171ep1_decrypt | 0.8542 | 0.002352 | 50 | 0.2359 | 0.001389 | 50 | 0.2455 | 0.001774 | 50 |
+| ntruees1499ep1_keygen | 4.248 | 0.004647 | 50 | 1.503 | 0.002142 | 200 | 1.49 | 0.004266 | 50 |
+| ntruees1499ep1_encrypt | 0.4285 | 0.001222 | 50 | 0.1272 | 0.0007795 | 81 | 0.1213 | 0.002273 | 50 |
+| ntruees1499ep1_decrypt | 0.8055 | 0.002396 | 52 | 0.2273 | 0.000996 | 50 | 0.2358 | 0.002269 | 57 |
 
 ## Benchmark Discussion
 
-- `ML-KEM` scales roughly with parameter size and is stable across runs. The
-  intervals are tight everywhere in these tables: ML-KEM-768 encapsulation is
-  0.04839 ms on the EPYC and 0.08017 ms on the Raspberry Pi, with intervals
-  1.0% and 0.35% of the mean wide, and 0.01878 ms on the Cortex-X925, with an
-  interval 1.7% of the mean wide.
-- `ML-DSA` verify is consistently cheaper than sign at each level, as expected:
-  by 8.7× at ML-DSA-44 on the i5, and by 7.2× at ML-DSA-87 on the EPYC.
-- `ML-DSA` signing variance is driven by rejection behavior in the signer loop.
-  The 2026-08-11 sweep showed it as *non-monotone absolute timings across
-  parameter sets* — `mldsa65_sign` above `mldsa87_sign` on that host — which
-  raised the question of whether a slow-tail draw had landed on the smaller
-  sample. These tables are monotone on all four hosts: sign costs rise with
-  the parameter set everywhere, and the gap between ML-DSA-65 and ML-DSA-87 is
-  narrow (0.6872 against 0.6963 ms on the EPYC, 0.7417 against 0.7784 on the
-  i5, 1.137 against 1.205 on the Cortex-A76, 0.2481 against 0.2628 on the
-  Cortex-X925). A narrow, monotone gap on four machines, and on the four of
-  the 2026-09-17 sweep, is what the
-  rejection-loop explanation predicts, and the earlier inversion is best read
-  as the draw it looked like.
-- `NTRU` keygen costs are dominated by the polynomial inversion in $R_q$
-  (Hensel lift over the variable-time $\mathbb{F}_2[x]$ Euclidean inverse).
-  Keygen is the slowest operation on every parameter set: on the EPYC it is
-  14.6× HPS-509 decapsulation and 30.3× HRSS-701 encapsulation.
-- `NTRU-HRSS-701` encaps is the cheapest of the NTRU-family encapsulations
-  on the EPYC (0.076 ms), because HRSS encryption is a single
-  trinary-by-dense convolution (the Karatsuba split amortizes well for
-  sparse trinary inputs). It is still slower than every ML-KEM encapsulation
-  on that host — ML-KEM-512 at 0.035 ms, ML-KEM-768 at 0.048 ms and
-  ML-KEM-1024 at 0.065 ms — because the NTT-friendly ring used by ML-KEM
-  remains a structural advantage that dense-trinary convolution cannot
-  close. `EES443EP1` encrypt and decrypt are cheaper still (0.034 ms and
-  0.053 ms against 0.076 ms for HRSS encaps) because `EES443EP1` is the one
-  product-form parameter set in this
-  crate: both the trapdoor $t = t_1 \cdot t_2 + t_3$ and the encrypt-side
-  blinding $r = r_1 \cdot r_2 + r_3$ use the IEEE 1363.1 nonzero counts
-  $df_1, df_2, df_3 = 9, 8, 5$ (each factor has $df_i$ coefficients equal
-  to $+1$ and $df_i$ equal to $-1$), so each $r\cdot h$ (in encrypt) and
-  each $t\cdot e$ (in decrypt) reduces to three very sparse convolutions
-  plus an addition.
-- `NTRU-HPS` and `NTRUEncrypt-EES` show the gap with NTT-friendly rings
-  clearly: ML-KEM-512 keygen is 12.9× faster than NTRU-HPS-509 keygen on
-  the EPYC (0.151 ms against 1.938 ms), and 21.5× on the Apple M1 of the
-  previous sweep. The ratio was ~44× in the 2026-08-11 sweep; the clean-room
-  rewrites cost ML-KEM keygen more than they cost NTRU's, which narrowed it
-  without changing which side of it is which. The polynomial rings here are
-  $\mathbb{Z}_q[x] / (x^N - 1)$ with prime $N$, which do not admit a direct
-  radix-2 NTT; an in-tree two-prime Montgomery NTT at the smallest
-  power-of-two length covering all parameter sets
-  ($M = 2048 \geq 2 \cdot 821 - 1$) was prototyped and discarded — at
-  $N \leq 821$ the length-2048 transform overhead exceeds Karatsuba's
-  $O(N^{\log_2 3})$ cost. A right-sized per-$N$ NTT, Bluestein, or
-  Rader-style decomposition would close more of the gap; the AVX2 reference
-  C avoids the question by going to assembly.
-
-- `HQC` costs grow with the ring length as Karatsuba predicts: $n$ rises
-  from 17 669 to 57 637, so the dense products of §3.4 should cost
-  $(57\,637/17\,669)^{\log_2 3} = 6.5$ times as much at HQC-5 as at HQC-1,
-  and keygen, encaps and decaps measure 7.1×, 6.7× and 6.5× on the
-  Cortex-X925 (3.1× predicted at HQC-3, 2.8–3.1× measured). Decapsulation
-  costs 1.9–2.0× encapsulation because the decapsulation key is
-  the 32-byte seed, as v5.1 makes it by default: each decapsulation derives
-  $x$, $y$ and $s = x + h y$ again before it decrypts and re-encrypts, the
-  overhead the specification's changelog says caching expanded keys
-  mitigates. Against ML-KEM on the same host HQC is 25× slower to encapsulate
-  at the first level (0.3536 ms against ML-KEM-512's 0.01423 ms) and 144×
-  slower to decapsulate at the fifth (4.517 ms against ML-KEM-1024's
-  0.03145 ms): ML-KEM's ring stays at degree 256 with an NTT, while HQC's
-  grows with the security level and has none.
+- `ML-KEM` costs rise with the parameter set and the intervals are tight:
+  ML-KEM-768 encapsulation is 0.06527 ms on the Cortex-A76, 0.01777 ms on the
+  Cortex-X925 and 0.02275 ms on the Ryzen AI Max+ 395, with intervals 0.55%,
+  1.4% and 0.53% of the mean wide.
+- `ML-DSA` verification is cheaper than signing at every level on every host,
+  by 7.4× to 10.9×.
+- `ML-DSA` signing time is set by the rejection loop, and each process draws
+  its own seed. ML-DSA-44 is the cheapest to sign on every host. ML-DSA-65 and
+  ML-DSA-87 are close (1.002 against 1.02 ms on the Cortex-A76, 0.2402 against
+  0.2485 ms on the Cortex-X925, 0.3438 against 0.3566 ms on the Ryzen AI Max+
+  395), and on every host their two intervals overlap, so which of the two
+  reads higher in a sweep is the draw of that run.
+- `NTRU` key generation is dominated by its polynomial inversions and is the
+  slowest operation of every round-3 parameter set on every host: on the Ryzen
+  AI Max+ 395 it is 14.6× HPS-509 decapsulation and 32.1× HRSS-701
+  encapsulation.
+- `NTRU-HRSS-701` has the cheapest encapsulation of the four round-3 sets on
+  every host (0.03673 ms on the Ryzen AI Max+ 395), and it is dearer than every
+  ML-KEM encapsulation there (ML-KEM-512 at 0.01648 ms, ML-KEM-768 at 0.02275
+  ms and ML-KEM-1024 at 0.03049 ms). `EES443EP1` encrypts and decrypts for less
+  still (0.01688 ms and 0.02513 ms): it is the one product-form parameter set,
+  so each of its convolutions is three sparse ones and an addition.
+- `NTRU-HPS-509` key generation costs 14.6× ML-KEM-512's on the Ryzen AI Max+
+  395 (1.034 ms against 0.07106 ms), 18.5× on the Cortex-X925 and 18.1× on the
+  Cortex-A76. The NTRU rings are $\mathbb{Z}_q[x] / (x^N - 1)$ with prime $N$,
+  which have no direct radix-2 NTT. Their products are Karatsuba's
+  (`ntru_poly_mul.rs`), and key generation inverts twice with them: in the
+  field by an Itoh–Tsujii chain and modulo $q$ by the specification's Newton
+  iteration.
+- `HQC` costs grow with the ring length as Karatsuba predicts: $n$ rises from
+  17 669 to 57 637, so the dense products of §3.4 should cost
+  $(57\,637/17\,669)^{\log_2 3} = 6.5$ times as much at HQC-5 as at HQC-1, and
+  keygen, encaps and decaps measure 7.1×, 6.7× and 6.5× on the Cortex-X925
+  (3.1× predicted at HQC-3, 2.8× to 3.1× measured). Decapsulation costs 1.9× to
+  2.0× encapsulation because the decapsulation key is the 32-byte seed: each
+  decapsulation derives $x$, $y$ and $s = x + h y$ again before it decrypts and
+  re-encrypts. Against ML-KEM on the same host HQC is 26× slower to encapsulate
+  at the first level (0.3515 ms against ML-KEM-512's 0.01337 ms) and 148×
+  slower to decapsulate at the fifth (4.481 ms against ML-KEM-1024's 0.03019
+  ms): ML-KEM's ring stays at degree 256 with an NTT, and HQC's grows with the
+  security level and has none.
 
 Timing baselines for the pq-crystals reference C, which the fetch scripts
 download into the gitignored `third_party/` directory (it is not vendored), are

@@ -1,0 +1,25 @@
+Linux singerie 7.2.7+rex-amd64 #1 SMP PREEMPT_DYNAMIC AMD Ryzen AI Developer Platform 7.2.7-1+r x86_64 GNU/Linux
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+CPU(s):                                  32
+Model name:                              AMD RYZEN AI MAX+ 395 w/ Radeon 8060S
+Thread(s) per core:                      2
+Core(s) per socket:                      16
+CPU(s) scaling MHz:                      44%
+CPU max MHz:                             5187.5000
+CPU min MHz:                             625.0000
+scaling_driver amd-pstate-epp
+scaling_governor powersave
+energy_performance_preference balance_performance
+scaling_min_freq 2000000 scaling_max_freq 5187500
+boost 1
+platform_profile balanced
+transparent_hugepage [always] madvise never
+PRETTY_NAME="AMD Ryzen AI Developer Platform 1 (rex)"
+pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
+cryptography 31f0617db3b2c91e3bb681f71b3aeb451a19e24c (binaries); scripts from 7e5b4032f6ba3ec4538da4b5c1c3c16b7557a689
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+pinning: taskset -c 9; frequency sampler on CPU 0 at 50 Hz
+57218ba607e104759c344a0bb10abd744f6f9c2e236d75ad3872e08818114b8b  /home/darrell/bench-runs/base2-31f0617/bin/pilot_cipher
+fdf38dd681d118a72255ade4a9b4828099fd754d0d8ffc459deb387e9c7d4735  /home/darrell/bench-runs/base2-31f0617/bin/pilot_hash
+0190babd6919dd19fa8cafe97232731de7a75e3c67b580435c71d21ffdd802c8  /home/darrell/bench-runs/base2-31f0617/bin/pilot_pk

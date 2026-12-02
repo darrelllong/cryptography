@@ -6,9 +6,9 @@ from go_fast_radar import generate_svg as render
 OUTPUT = Path(__file__).with_name("x86-go-fast-radar.svg")
 
 DATA = [
-    ("AES-128", "MiB/s", 2557.36, 248.95),
-    ("AES-256", "MiB/s", 2043.97, 185.42),
-    ("GHASH", "Mops/s", 42.39, 2.54),
+    ("AES-128", "MiB/s", 14564.73, 511.89),
+    ("AES-256", "MiB/s", 9469.07, 379.01),
+    ("GHASH", "Mops/s", 100.61, 7.68),
 ]
 
 def generate_svg() -> str:

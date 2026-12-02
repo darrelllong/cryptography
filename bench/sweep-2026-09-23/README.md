@@ -4,7 +4,7 @@
 > the confidence interval, not a half-width, and its MB/s means are arithmetic
 > means of rates, which Pilot before `475063f` used for every performance
 > index. The tables now published are described in
-> [sweep-2026-09-28](../sweep-2026-09-28/README.md).
+> [sweep-2026-12-01](../sweep-2026-12-01/README.md).
 
 Pilot-driven sweep of the symmetric, hash and public-key surfaces for 0.8.0,
 taken after Ed25519 signing and key generation moved onto the constant-time

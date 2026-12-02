@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the fast-vs-ct radar chart SVG used in ANALYSIS.md.
+"""Generate the fast-vs-ct radar chart SVG used in SYMMETRIC.md.
 
 The SVG is committed so GitHub renders it reliably. This script keeps the chart
 layout reproducible and avoids hand-editing point lists whenever benchmark
@@ -29,7 +29,7 @@ HEIGHT = 620
 CX = 280.0
 CY = 245.0
 RADIUS = 180.0
-MIN_VALUE = 4.0
+MIN_VALUE = 1.0
 MAX_VALUE = 1024.0
 
 LABELS = [
@@ -49,9 +49,9 @@ LABELS = [
     "ZUC-128",
 ]
 
-FAST_VALUES = [460.2, 398.6, 334.5, 310.1, 78.2, 12.07, 139.4, 60.38, 25.62, 185.6, 71.39, 13.94, 499.9, 521.3]
-CT_VALUES = [61.2, 51.23, 43.34, 3.965, 7.743, 3.896, 13.38, 14.09, 4.059, 13.53, 9.504, 2.034, 59.22, 61.53]
-SCALE_LABELS = [8, 16, 32, 64, 128, 256, 512, 1024]
+FAST_VALUES = [535.5, 453.1, 395.7, 217.1, 72.42, 5.769, 169.4, 77.11, 181.4, 233.3, 85.13, 368, 671, 664.9]
+CT_VALUES = [56.04, 46.63, 39.85, 3.626, 6.9, 2.631, 10.03, 12.62, 5.366, 10.35, 6.929, 1.126, 42.23, 44.23]
+SCALE_LABELS = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
 
 
 def polar(radius: float, angle: float) -> tuple[float, float]:
@@ -81,8 +81,8 @@ def generate_svg() -> str:
     angles = [(-math.pi / 2) + (2 * math.pi * i / n) for i in range(n)]
 
     rings = []
-    for ring in range(1, 9):
-        r = RADIUS * ring / 8
+    for ring in range(1, len(SCALE_LABELS) + 1):
+        r = RADIUS * ring / len(SCALE_LABELS)
         rings.append(fmt_points([polar(r, a) for a in angles]))
 
     axes = [polar(RADIUS, a) for a in angles]
@@ -128,7 +128,7 @@ def generate_svg() -> str:
     )
 
     for i, label in enumerate(SCALE_LABELS, start=1):
-        y = CY - (RADIUS * i / 8)
+        y = CY - (RADIUS * i / len(SCALE_LABELS))
         lines.append(f'  <text class="small" x="316" y="{y + 1:.0f}">{label}</text>')
 
     lines.append("")
@@ -161,8 +161,8 @@ def generate_svg() -> str:
     lines.extend(
         [
             "",
-            '  <text class="label" x="20" y="538">Fast vs Ct Throughput (log scale, representative variants)</text>',
-            '  <text class="small" x="20" y="556">Radial scale is logarithmic, spanning 4 MiB/s to 1024 MiB/s</text>',
+            '  <text class="label" x="20" y="538">Fast and Ct throughput, Ryzen AI Max+ 395, 2026-12-01</text>',
+            '  <text class="small" x="20" y="556">Radial scale is logarithmic, from 1 MB/s to 1024 MB/s</text>',
             "",
             '  <rect x="20" y="580" width="14" height="14" class="legend-fast" rx="2" />',
             '  <text class="small" x="40" y="591">Fast path</text>',

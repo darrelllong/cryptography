@@ -55,7 +55,7 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   64-bit words: two additions for a counter block, with no branch on the
   counter. Keystream-heavy callers gained from it: UOV verification under a
   compressed public key and signing under a compressed secret key, which
-  expand the public map with AES-CTR, take 0.82 to 0.84 of their former time
+  expand the public map with AES-CTR, take 0.82 to 0.85 of their former time
   on a Ryzen AI Max+ 395.
 - `scripts/ct_codegen.sh` looked a callee up by its label and passed over one
   it did not find, so a callee LLVM emits as an alias of an identical
@@ -79,6 +79,22 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   that reaches it `(limit)`.
 
 ### Changed
+- The published benchmark tables are one sweep: every column was measured on
+  2026-12-01 at this release, with Pilot `a6e6e77`, one preset and one
+  procedure, on a Cortex-A76 (`darby`), a Cortex-X925 (`hathor`) and a Ryzen
+  AI Max+ 395 (`singerie`). HQC and UOV are in the full public-key suite, and
+  the radar charts are redrawn from the same tables. The EPYC 7452 and
+  i5-8259U columns of 2026-09-23 are no longer printed; their tables stay in
+  `bench/sweep-2026-09-23/`. The keystream-size table, the fast-and-Ct chart
+  and the `fast/` comparisons were measured again at the same commit, the
+  last on an Apple M4 Pro and on the Ryzen. Against 0.8.1 on the Ryzen,
+  Rabbit is 1.35 times faster and Salsa20 1.10 times, and Rabin encryption
+  takes 0.43 of its time. `bench/sweep-2026-12-01/README.md` has the hosts,
+  the procedure, the case-by-case comparison, and a record of how far single
+  cases moved between builds of nearly the same source.
+- `scripts/splice_pilot_tables.py` replaces a document's benchmark tables
+  with merged ones by section heading, and `scripts/compare_pilot_sweeps.py`
+  writes a case-by-case comparison of two releases from their sweep tables.
 - Rewrote the README around current algorithms, setup, examples and validation;
   updated the manual and timing policy; replaced the duplicate method inventory
   with generated rustdoc guidance. The bibliography links every local source,

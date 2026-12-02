@@ -1,0 +1,139 @@
+# Sweep — 2026-12-01
+
+The symmetric, hash and public-key surfaces of cryptography 0.8.2 on three
+hosts: `singerie`, an AMD Ryzen AI Max+ 395; `hathor`, an Arm Cortex-X925; and
+`darby`, an Arm Cortex-A76 (Raspberry Pi 5). The published tables carry these
+three columns and no others: one release, one Pilot, one preset and one
+procedure. The public-key suite includes HQC and UOV.
+
+## Instruments
+
+```
+PILOT_PRESET=normal PILOT_CONFIDENCE_LEVEL=0.90 PILOT_SESSION_LIMIT=300 \
+PILOT_OUTPUT_ROOT=<run>/pilot \
+  taskset -c <core> bash scripts/bench_all.sh         > <host>/symmetric.md
+  taskset -c <core> bash scripts/bench_all_hash.sh    > <host>/hash.md
+  taskset -c <core> bash scripts/bench_all_pk_full.sh > <host>/pk.md
+```
+
+Pilot `a6e6e77` on all three hosts, with the preset, confidence level and
+session limit of every sweep since 2026-09-17. [`run-sweep.sh`](run-sweep.sh)
+is what each host ran. It builds the three workload binaries from the named
+commit with the default release profile, pins Pilot and every workload
+process to one core, keeps that core busy for two seconds before each suite,
+and samples the core's frequency fifty times a second from another core.
+`PILOT_OUTPUT_ROOT` gives each case a directory of its own for Pilot's raw
+readings, which stay on the host.
+
+## Hosts
+
+| Tag | CPU | Benchmark core | OS | Toolchain | Frequency scaling |
+|---|---|---|---|---|---|
+| `singerie` | AMD Ryzen AI Max+ 395, 16 cores and 32 threads | CPU 9; its sibling thread idle | Linux 7.2.7 (AMD Ryzen AI Developer Platform 1) | rustc 1.100.0 | `amd-pstate-epp`, governor `powersave`, preference `balance_performance` |
+| `hathor` | NVIDIA GB10: ten Cortex-X925 and ten Cortex-A725 cores | CPU 9, a Cortex-X925 | Linux 7.0 (Ubuntu 24.04.5) | rustc 1.100.0 | `cppc_cpufreq`, governor `performance` |
+| `darby` | Raspberry Pi 5: four Cortex-A76 cores | CPU 3 | Linux 6.18 (Debian 13) | rustc 1.100.0 | `cpufreq-dt`, governor `ondemand` |
+
+All three measured cryptography `dc10608`, the 0.8.2 commit, with rump
+`87a6e46`. The commits after it change documents, rustdoc comments and the
+documentation checks.
+`<host>/host.txt` has the kernel, the scaling settings, the commits and the
+SHA-256 of each binary, and `<host>/frequency.txt` summarises the frequency
+log. `singerie` has a resident llama.cpp server, which used no processor time
+while sampled; the other two hosts were idle. The scaling settings were left
+as found.
+
+| Host | Start | Symmetric | Hash | Public key | Benchmark core while a suite ran |
+|---|---|---:|---:|---:|---|
+| `singerie` | 22:40 | 82 s | 0.75 s | 348 s | median 5.03 GHz; all but 1 of 18,840 samples within 3% of it |
+| `hathor` | 21:21 | 73 s | 0.95 s | 402 s | 3.900 GHz in every one of 21,469 samples |
+| `darby` | 21:20 | 184 s | 2.81 s | 1346 s | 2.400 GHz in every one of 70,693 samples |
+
+No case on any host stopped at the session limit. On `singerie` the pinned
+core rises from 3.5 GHz to 5.03 GHz over its first quarter second of work,
+which is what the two seconds before each suite are for. `darby` reported
+64 °C at its start and 59 °C at its end, and no throttling.
+
+## The CI column
+
+Pilot prints the full width of the confidence interval, and the `normal`
+preset stops when that width is at most 10% of the mean. A rate (MB/s) is
+averaged as its harmonic mean, the total work over the total time, and its
+interval is found from the reciprocals of the readings, so it is not
+symmetric about the mean. A time (ms/op) is averaged arithmetically, and its
+interval is the mean plus or minus half of the width.
+
+## The merge
+
+```
+python3 scripts/merge_pilot_tables.py --mode {sym,hash,pk} \
+  --input "Cortex-A76=bench/sweep-2026-12-01/darby/<file>.md" \
+  --input "Cortex-X925=bench/sweep-2026-12-01/hathor/<file>.md" \
+  --input "Ryzen AI Max+ 395=bench/sweep-2026-12-01/singerie/<file>.md" \
+  --out bench/sweep-2026-12-01/merged/<file>.md
+python3 scripts/build_radar_csvs.py --sweep sweep-2026-12-01 \
+  --platforms "Cortex-A76,Cortex-X925,Ryzen AI Max+ 395" \
+  --columns   "Cortex-A76,Cortex-X925,Ryzen AI Max+ 395"
+python3 scripts/generate_platform_radar.py --csv bench/sweep-2026-12-01/csv/<set>.csv \
+  --out assets/sweep-2026-12-01-<set>-radar.svg --title "…" --units "…" \
+  --legend "Cortex-A76 (Raspberry Pi 5);Cortex-X925 (NVIDIA GB10);Ryzen AI Max+ 395"
+```
+
+## 0.8.1 and 0.8.2 on the Ryzen
+
+`singerie` ran the same procedure twice on one build of `31f0617` (0.8.1),
+at 19:50 and at 20:15. The tables are in `singerie-before/` and
+`singerie-before-2/`, and [comparison.md](comparison.md) lists every case
+beside its 0.8.2 reading.
+
+Two runs of the same binaries differ by a median of 0.11% over the symmetric
+cases, 0.23% over the hashes and 0.15% over the public-key cases. The largest
+differences are 2.9% (`zuc128`), 0.9% (`sha1`) and 6.2% (`dsa_keygen_1024`,
+a prime search). Pilot's interval for a case describes one run: in 39 of
+the 231 cases the second run's interval does not overlap the first's.
+
+From 0.8.1 to 0.8.2, 64 of the 67 symmetric cases, 11 of the 15 hashes and 91
+of the 149 public-key cases are within 2%. Four changes follow from the
+source:
+
+| Case | 0.8.1 | 0.8.2 | Ratio | Source |
+|---|---:|---:|---:|---|
+| `rabbit` | 1,234 MB/s | 1,665 MB/s | 1.35 | the keystream is combined with the buffer a slice at a time |
+| `salsa20` | 1,014 MB/s | 1,112 MB/s | 1.10 | the block function writes its output words through an iterator |
+| `rabin_encrypt_1024` | 0.001865 ms | 0.0008058 ms | 0.43 | one squaring and one reduction, where it multiplied |
+| `uov_*_pkc_verify`, `uov_*_pkcskc_sign` (eight cases) | | | 0.82 to 0.85 | the public map is expanded with AES-CTR, whose counter increment carries through 64-bit words |
+
+## What a build decided
+
+Other cases moved with the build and not with the code of the primitive.
+`singerie-b3315dc/` is the same procedure on an earlier commit of the 0.8.2
+source, which differs from the release in one function, `ct::increment_be`,
+and `singerie-one-codegen-unit/` is `75612df`, the commit that changed that
+function, built with `codegen-units = 1`:
+
+| Case | 0.8.1 | `b3315dc` | 0.8.2 | `75612df`, one codegen unit |
+|---|---:|---:|---:|---:|
+| `x25519_agree` (ms) | 0.03562 | 0.03583 | 0.02775 | 0.02814 |
+| `ripemd160` (MB/s) | 445.1 | 444.3 | 397 | 427.5 |
+| `uov_v_classic_keygen` (ms) | 39.11 | 39.44 | 46.75 | 41.29 |
+| `ntruhps509_keygen` (ms) | 0.95 | 0.9617 | 1.034 | 1.033 |
+| `ntruees1087ep2_decrypt` (ms) | 0.258 | 0.2585 | 0.2893 | 0.2363 |
+| `serpent256` (MB/s) | 32.64 | 32.58 | 32.62 | 43.26 |
+| `speck128_256` (MB/s) | 1,002 | 1,022 | 1,006 | 786.3 |
+| `sha3_256` (MB/s) | 601.6 | 616.1 | 618.1 | 557.3 |
+
+X25519 shows the mechanism. [`singerie/x25519-inner.txt`](singerie/x25519-inner.txt)
+counts the instructions of the ladder `x25519_inner` in each binary and its
+calls to `fe25519::fe_mul`: 687 instructions and 10 calls in the 0.8.1 binary,
+765 and 10 at `b3315dc`, and 2,966 and 0 in the release binary, where the
+compiler inlined the multiplication. The four X25519 cases take 0.78 of
+their former time on the Ryzen, and the Cortex-X925 shows the same step:
+`hathor-b3315dc/` has `x25519_agree` at 0.03747 ms, and `hathor/` has it at
+0.02807 ms. Neither commit changed the ladder or the field arithmetic.
+
+The default release profile divides the crate into sixteen codegen units, and
+which functions share a unit, and so what is inlined into what, shifts with
+an edit elsewhere in the crate. One codegen unit is not uniformly better: in
+that build Serpent gains and Speck-128/256 and SHA-3 lose. The published
+tables are of the default profile, the one a dependent crate gets. These
+figures are what four builds showed on one host. They are not a tolerance to
+apply to other builds.

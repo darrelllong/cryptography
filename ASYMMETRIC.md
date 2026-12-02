@@ -1200,240 +1200,218 @@ throughout the non-RSA key formats.
 
 ## Public-Key Performance
 
-> **Three rows stop at a time limit in the older columns.**
-> `elgamal_keygen_1024`, `dsa_keygen_1024` and `rsa_keygen_2048` search for
-> primes, so their timing has a long tail. On the EPYC 7452, i5-8259U and
-> Cortex-A76, measured with Pilot before `f01eec4`, each case stopped after
-> five minutes and is marked `(limit)`: its mean is of what was measured, and
-> its interval is 17–49% of the mean after 429 to 2,508 rounds. On the
-> Cortex-X925, measured with Pilot `f01eec4`, all three converged, after 590,
-> 400 and 318 rounds, with intervals 8.3–8.4% of the mean. The older Pilot
-> always accepted a first change-point, even in readings that had none, and
-> used only the readings after the last one; a session that needed more than
-> about 60 readings worked from the last 30 to 60 of them, and one that needed
-> more than 60 subsession samples could not finish.
+Every number in this section was measured on 2026-12-01 at cryptography
+`dc10608` (0.8.2), in one sweep on three hosts.
+[bench/sweep-2026-12-01](bench/sweep-2026-12-01/README.md) has the per-host
+tables, the host records, the procedure and the merge commands. It also
+compares 0.8.1 with 0.8.2 case by case and records how far single cases moved
+between builds of nearly the same source.
 
-Public-key timing is measured with [pilot-bench](https://github.com/darrelllong/pilot-bench)
-driving `pilot_pk` through:
+`pilot_pk` runs the named operation a fixed number of times per round and
+prints the mean milliseconds per operation, with every key, ciphertext or
+signature the operation needs made before the clock starts.
+[pilot-bench](https://github.com/darrelllong/pilot-bench) repeats the round
+until the interval reaches its target, correcting for autocorrelation and
+startup transients. The sweep ran `scripts/bench_all_pk_full.sh` with
+`PILOT_PRESET=normal`, a 90% confidence level and a 300-second session limit
+(interval width at most 10% of the mean, autocorrelation tolerance 0.2, at
+least 50 rounds), one case at a time, pinned to one core, on:
 
-```text
-bash scripts/bench_all_pk_full.sh
-```
+- Arm Cortex-A76: `darby`, a Raspberry Pi 5, Debian 13, rustc 1.100.0
+- Arm Cortex-X925: `hathor`, an NVIDIA GB10, Ubuntu 24.04, rustc 1.100.0
+- AMD Ryzen AI Max+ 395: `singerie`, Linux 7.2, rustc 1.100.0
 
-The publication-facing numbers below come from Pilot and report the mean
-milliseconds per operation, the full width of its **90%** confidence interval
-(the interval is the mean plus or minus half of it), and the rounds run. They
-were run with `PILOT_PRESET=normal --confidence-level 0.90` (interval width at
-most 10% of the mean, autocorrelation tolerance 0.2, ≥ 50 rounds minimum
-sample size) and `PILOT_SESSION_LIMIT=300`, one case at a time on each of:
+Columns: **ms/op** the mean; **CI width** the full width of the 90% confidence
+interval, which is the mean plus or minus half of it; **Runs** the rounds Pilot
+ran.
 
-- AMD EPYC 7452 (`twilight`, Linux, idle), 2026-09-23, Pilot before `f01eec4`
-- Intel Core i5-8259U (`dmz`, Linux, idle), 2026-09-23, Pilot before `f01eec4`
-- Arm Cortex-A76 (`darby`, Raspberry Pi 5, Linux, idle), 2026-09-23, Pilot
-  before `f01eec4`
-- Arm Cortex-X925 (`baase`, NVIDIA GB10, Ubuntu 24.04, idle, pinned to one
-  X925 core), 2026-09-28, Pilot `f01eec4`
-
-Tables before 2026-09-28 printed the interval as `±CI` and called it a
-half-width; it was the full width then as well.
-
-Both sweeps post-date the audit round's rewrites and the constant-time
-Ed25519 signing of 0.8.0, so the `ed25519_keygen` and `ed25519_sign` rows measure the
-fixed-base comb rather than the generic arithmetic, and the
-`dsa_keygen` and `elgamal_keygen` rows include FIPS 186-4 domain-parameter
-generation, the `ecies_*` rows measure SEC 1 §5.1, and the ML-KEM, ML-DSA,
-NTRU and NTRUEncrypt rows are the clean-room implementations rather than what
-preceded them. The raw per-host captures, the host notes and the merge
-commands are in [bench/sweep-2026-09-23](bench/sweep-2026-09-23/README.md) and
-[bench/sweep-2026-09-28](bench/sweep-2026-09-28/README.md).
-
-For RSA specifically, the timing gap between `encrypt`/`verify` and
-`decrypt`/`sign` is still expected: the private side now uses CRT, but the
-public side continues to benefit from the sparse default exponent
-$e = 65{,}537$.
+`elgamal_keygen_1024`, `dsa_keygen_1024` and `rsa_keygen_2048` search for
+primes, and the first two generate FIPS 186-4 domain parameters as part of the
+operation. Their timing has a long tail: they took 147 to 424 rounds to reach
+the 10% target, where 105 to 134 of the 149 cases on each host stopped at the
+minimum of 50. RSA encryption and verification use the public exponent 65537,
+which has two set bits, and decryption and signing use the Chinese remainder
+theorem with exponents as long as the primes: at 2048 bits the private
+operation costs 29 to 33 times the public one.
 
 ### Finite-field public key (1024-bit)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| rsa_keygen_1024 | 39.18 | 3.064 | 110 | 40.9 | 3.391 | 233 | 78.02 | 6.467 | 58 | 21.76 | 1.733 | 68 |
-| rsa_encrypt_1024 | 0.01635 | 8.026e-05 | 50 | 0.01606 | 0.0001123 | 50 | 0.03154 | 0.0002848 | 50 | 0.008983 | 2.387e-05 | 50 |
-| rsa_decrypt_1024 | 0.2606 | 0.0009645 | 57 | 0.269 | 0.001704 | 50 | 0.5258 | 0.009172 | 50 | 0.1289 | 0.0003893 | 65 |
-| rsa_sign_1024 | 0.2622 | 0.001902 | 50 | 0.269 | 0.0008321 | 80 | 0.5262 | 0.0092 | 50 | 0.1291 | 0.0002319 | 52 |
-| rsa_verify_1024 | 0.01626 | 9.416e-05 | 50 | 0.01617 | 0.0006315 | 50 | 0.03139 | 0.0007237 | 50 | 0.008917 | 2.029e-05 | 62 |
-| elgamal_keygen_1024 | 60.76 | 29.58 | 2369 (limit) | 49.22 | 12.43 | 2508 (limit) | 138.1 | 41.98 | 1246 (limit) | 33.43 | 2.802 | 590 |
-| elgamal_encrypt_1024 | 0.2858 | 0.001082 | 50 | 0.2687 | 0.002208 | 118 | 0.5708 | 0.000619 | 50 | 0.1449 | 0.0003175 | 50 |
-| elgamal_decrypt_1024 | 0.2793 | 0.001199 | 55 | 0.2669 | 0.002072 | 50 | 0.5731 | 0.01032 | 50 | 0.141 | 0.000489 | 50 |
-| dsa_keygen_1024 | 61.48 | 12.94 | 1582 (limit) | 61.84 | 13.44 | 1633 (limit) | 113.2 | 39.81 | 846 (limit) | 32.61 | 2.692 | 400 |
-| dsa_sign_1024 | 0.1507 | 0.002223 | 110 | 0.1485 | 0.008195 | 80 | 0.3003 | 0.007496 | 50 | 0.07693 | 0.0005065 | 100 |
-| dsa_verify_1024 | 0.2798 | 0.002309 | 50 | 0.2686 | 0.001634 | 140 | 0.5704 | 0.002527 | 50 | 0.1421 | 0.0003764 | 120 |
-| paillier_keygen_1024 | 33.56 | 1.205 | 80 | 35.66 | 1.521 | 142 | 66.44 | 2.277 | 50 | 18.15 | 0.8596 | 50 |
-| paillier_encrypt_1024 | 3.778 | 0.01333 | 51 | 3.733 | 0.01289 | 81 | 8.197 | 0.01224 | 50 | 2.171 | 0.003832 | 50 |
-| paillier_decrypt_1024 | 2.963 | 0.01199 | 50 | 2.928 | 0.01117 | 50 | 6.495 | 0.1452 | 50 | 1.694 | 0.003289 | 76 |
-| paillier_rerandomize_1024 | 3 | 0.009976 | 80 | 2.95 | 0.00805 | 140 | 6.507 | 0.03778 | 50 | 1.725 | 0.003019 | 63 |
-| paillier_add_1024 | 0.009448 | 5.143e-05 | 83 | 0.008569 | 8.084e-05 | 50 | 0.02199 | 1.504e-05 | 50 | 0.005879 | 9.875e-06 | 50 |
-| cocks_keygen_1024 | 30.3 | 1.279 | 50 | 32.45 | 1.564 | 80 | 58.91 | 2.158 | 53 | 16.49 | 0.7464 | 50 |
-| cocks_encrypt_1024 | 0.865 | 0.00287 | 50 | 0.8102 | 0.001688 | 50 | 1.728 | 0.008464 | 81 | 0.4277 | 0.0008966 | 50 |
-| cocks_decrypt_1024 | 0.1208 | 0.0003993 | 50 | 0.1252 | 0.0004733 | 50 | 0.2451 | 0.002449 | 50 | 0.0575 | 0.0002341 | 50 |
-| rabin_keygen_1024 | 42.92 | 3.038 | 80 | 42.35 | 2.859 | 50 | 83.28 | 4.887 | 50 | 23.15 | 1.311 | 100 |
-| rabin_encrypt_1024 | 0.00463 | 2.865e-05 | 53 | 0.004385 | 4.149e-05 | 87 | 0.007997 | 0.0001763 | 50 | 0.002471 | 2.6e-05 | 51 |
-| rabin_decrypt_1024 | 0.2543 | 0.0008694 | 86 | 0.2613 | 0.0006882 | 55 | 0.5143 | 0.003178 | 50 | 0.1245 | 0.0003038 | 50 |
-| schmidt_samoa_keygen_1024 | 12.37 | 0.3681 | 50 | 13.22 | 0.4485 | 50 | 22.7 | 0.8077 | 50 | 6.857 | 0.2463 | 50 |
-| schmidt_samoa_encrypt_1024 | 0.8656 | 0.002865 | 50 | 0.8147 | 0.004449 | 50 | 1.725 | 0.01839 | 50 | 0.4268 | 0.001032 | 50 |
-| schmidt_samoa_decrypt_1024 | 0.2693 | 0.0009406 | 110 | 0.2826 | 0.001335 | 50 | 0.5675 | 0.00604 | 80 | 0.1343 | 0.000375 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| rsa_keygen_1024 | 70.37 | 5.029 | 50 | 21.25 | 1.184 | 100 | 19.98 | 1.668 | 50 |
+| rsa_encrypt_1024 | 0.03109 | 4.101e-05 | 50 | 0.008885 | 2.31e-05 | 50 | 0.007595 | 2.115e-05 | 50 |
+| rsa_decrypt_1024 | 0.514 | 0.0009358 | 50 | 0.1273 | 0.0003204 | 50 | 0.1349 | 0.0003742 | 50 |
+| rsa_sign_1024 | 0.5132 | 0.0007985 | 50 | 0.1274 | 0.0002187 | 50 | 0.1354 | 0.000388 | 50 |
+| rsa_verify_1024 | 0.03081 | 4.869e-05 | 50 | 0.008803 | 2.302e-05 | 50 | 0.007531 | 2.116e-05 | 50 |
+| elgamal_keygen_1024 | 120.5 | 12.03 | 424 | 33.65 | 3.357 | 414 | 26.84 | 2.683 | 359 |
+| elgamal_encrypt_1024 | 0.5676 | 0.0006178 | 50 | 0.1447 | 0.000194 | 50 | 0.1321 | 0.0004174 | 50 |
+| elgamal_decrypt_1024 | 0.565 | 0.001972 | 54 | 0.1412 | 0.0004624 | 50 | 0.1269 | 0.0005049 | 50 |
+| dsa_keygen_1024 | 112 | 11.19 | 243 | 31.94 | 3.183 | 293 | 27.74 | 2.772 | 261 |
+| dsa_sign_1024 | 0.2975 | 0.002577 | 50 | 0.07719 | 0.0008061 | 93 | 0.0692 | 0.001066 | 50 |
+| dsa_verify_1024 | 0.5673 | 0.002647 | 50 | 0.1414 | 0.0006061 | 50 | 0.1272 | 0.0004954 | 50 |
+| paillier_keygen_1024 | 65.17 | 2.39 | 50 | 18.02 | 0.8467 | 50 | 17.42 | 0.6649 | 50 |
+| paillier_encrypt_1024 | 8.179 | 0.007489 | 100 | 2.17 | 0.003435 | 50 | 1.861 | 0.002358 | 50 |
+| paillier_decrypt_1024 | 6.436 | 0.01497 | 50 | 1.696 | 0.003515 | 50 | 1.435 | 0.003508 | 50 |
+| paillier_rerandomize_1024 | 6.484 | 0.009214 | 58 | 1.722 | 0.003119 | 78 | 1.475 | 0.00343 | 50 |
+| paillier_add_1024 | 0.022 | 1.711e-05 | 50 | 0.005858 | 9.09e-06 | 50 | 0.004983 | 9.044e-06 | 50 |
+| cocks_keygen_1024 | 57.88 | 2.518 | 50 | 16.02 | 0.5715 | 50 | 16.29 | 0.6985 | 50 |
+| cocks_encrypt_1024 | 1.709 | 0.002948 | 50 | 0.425 | 0.0009795 | 50 | 0.3843 | 0.001005 | 50 |
+| cocks_decrypt_1024 | 0.2394 | 0.0007295 | 50 | 0.05731 | 0.0002195 | 50 | 0.06221 | 0.0002184 | 50 |
+| rabin_keygen_1024 | 81.16 | 5.052 | 66 | 23.45 | 2.091 | 50 | 20.95 | 1.35 | 50 |
+| rabin_encrypt_1024 | 0.003209 | 3.156e-05 | 50 | 0.001206 | 1.568e-05 | 50 | 0.0008058 | 8.157e-06 | 50 |
+| rabin_decrypt_1024 | 0.503 | 0.001001 | 50 | 0.1236 | 0.0004149 | 61 | 0.1326 | 0.0006421 | 50 |
+| schmidt_samoa_keygen_1024 | 21.78 | 0.8636 | 50 | 6.742 | 0.2442 | 50 | 6.254 | 0.188 | 50 |
+| schmidt_samoa_encrypt_1024 | 1.705 | 0.003502 | 50 | 0.4233 | 0.0008013 | 50 | 0.3848 | 0.0009084 | 50 |
+| schmidt_samoa_decrypt_1024 | 0.5592 | 0.001497 | 50 | 0.1335 | 0.0003983 | 50 | 0.1369 | 0.0004425 | 50 |
 
 ### RSA (2048-bit)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| rsa_keygen_2048 | 347.6 | 60.25 | 857 (limit) | 348 | 71.47 | 877 (limit) | 691 | 119.2 | 429 (limit) | 173.3 | 14.48 | 318 |
-| rsa_encrypt_2048 | 0.05019 | 0.0002555 | 50 | 0.05223 | 0.0003569 | 50 | 0.1086 | 9.326e-05 | 54 | 0.03079 | 2.856e-05 | 50 |
-| rsa_decrypt_2048 | 1.787 | 0.006917 | 50 | 1.669 | 0.005111 | 50 | 3.561 | 0.003652 | 80 | 0.901 | 0.001429 | 50 |
-| rsa_sign_2048 | 1.786 | 0.009316 | 50 | 1.668 | 0.004323 | 81 | 3.562 | 0.004348 | 110 | 0.9003 | 0.001063 | 82 |
-| rsa_verify_2048 | 0.04959 | 0.0003701 | 52 | 0.05164 | 0.0004909 | 50 | 0.1078 | 0.00189 | 50 | 0.03033 | 3.289e-05 | 79 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| rsa_keygen_2048 | 716.6 | 71.65 | 177 | 182.2 | 18.2 | 170 | 155.3 | 15.48 | 147 |
+| rsa_encrypt_2048 | 0.1079 | 7.44e-05 | 50 | 0.03058 | 3.409e-05 | 72 | 0.02494 | 3.073e-05 | 50 |
+| rsa_decrypt_2048 | 3.543 | 0.00474 | 50 | 0.8998 | 0.0009909 | 69 | 0.8076 | 0.001372 | 50 |
+| rsa_sign_2048 | 3.539 | 0.004711 | 50 | 0.8997 | 0.001223 | 50 | 0.8082 | 0.001256 | 50 |
+| rsa_verify_2048 | 0.1065 | 6.539e-05 | 50 | 0.03007 | 3.771e-05 | 50 | 0.02448 | 4.7e-05 | 50 |
 
 ### ECDSA / ECDH (P-256)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ecdsa_keygen | 1.104 | 0.00191 | 175 | 0.9903 | 0.02742 | 50 | 1.465 | 0.02015 | 50 | 0.4688 | 0.0006527 | 76 |
-| ecdsa_sign | 1.108 | 0.004081 | 50 | 0.9984 | 0.02286 | 87 | 1.469 | 0.02007 | 50 | 0.4637 | 0.002597 | 55 |
-| ecdsa_verify | 2.223 | 0.008028 | 50 | 2.005 | 0.04739 | 87 | 2.955 | 0.02072 | 50 | 0.933 | 0.003138 | 50 |
-| ecdh_keygen | 1.098 | 0.003384 | 50 | 0.9819 | 0.002877 | 50 | 1.472 | 0.03269 | 110 | 0.4694 | 0.001232 | 50 |
-| ecdh_agree | 1.088 | 0.005509 | 50 | 0.9742 | 0.005838 | 50 | 1.462 | 0.02605 | 50 | 0.4669 | 0.03503 | 50 |
-| ecdh_serialize | 0.0002344 | 6.346e-06 | 50 | 0.0001995 | 7.049e-06 | 80 | 0.0002313 | 8.316e-06 | 50 | 7.694e-05 | 5.538e-07 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ecdsa_keygen | 1.454 | 0.00944 | 50 | 0.5042 | 0.05008 | 84 | 0.55 | 0.002671 | 50 |
+| ecdsa_sign | 1.465 | 0.0193 | 50 | 0.4686 | 0.003121 | 50 | 0.5455 | 0.002504 | 50 |
+| ecdsa_verify | 2.938 | 0.03577 | 50 | 0.9416 | 0.001892 | 50 | 1.107 | 0.005321 | 50 |
+| ecdh_keygen | 1.45 | 0.003626 | 50 | 0.474 | 0.001037 | 50 | 0.5502 | 0.002168 | 50 |
+| ecdh_agree | 1.44 | 0.004 | 50 | 0.4611 | 0.004053 | 50 | 0.5409 | 0.00217 | 50 |
+| ecdh_serialize | 0.0002222 | 6.502e-06 | 50 | 7.674e-05 | 1.774e-06 | 50 | 6.732e-05 | 2.049e-06 | 50 |
 
 ### ECIES / EC ElGamal (P-256)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ecies_keygen | 1.098 | 0.003136 | 50 | 0.9825 | 0.002926 | 50 | 1.459 | 0.008326 | 50 | 0.4689 | 0.0006619 | 50 |
-| ecies_encrypt | 2.191 | 0.004529 | 50 | 1.965 | 0.04758 | 50 | 2.919 | 0.02731 | 50 | 0.9666 | 0.07036 | 50 |
-| ecies_decrypt | 1.099 | 0.005116 | 50 | 0.982 | 0.005886 | 50 | 1.468 | 0.02101 | 80 | 0.4587 | 0.001726 | 62 |
-| ec_elgamal_keygen | 1.104 | 0.003981 | 50 | 0.9935 | 0.02653 | 50 | 1.469 | 0.02781 | 50 | 0.4697 | 0.001854 | 56 |
-| ec_elgamal_encrypt | 3.332 | 0.01141 | 52 | 2.953 | 0.01125 | 50 | 4.446 | 0.08005 | 80 | 1.427 | 0.06008 | 50 |
-| ec_elgamal_decrypt | 3.222 | 0.008345 | 50 | 2.887 | 0.01002 | 53 | 4.288 | 0.03864 | 50 | 1.359 | 0.002786 | 58 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ecies_keygen | 1.452 | 0.007236 | 50 | 0.4849 | 0.03517 | 50 | 0.5495 | 0.001494 | 50 |
+| ecies_encrypt | 2.907 | 0.04703 | 50 | 0.9461 | 0.003306 | 50 | 1.1 | 0.008033 | 50 |
+| ecies_decrypt | 1.465 | 0.02366 | 50 | 0.4636 | 0.001584 | 50 | 0.5441 | 0.003059 | 50 |
+| ec_elgamal_keygen | 1.451 | 0.004427 | 50 | 0.4741 | 0.000794 | 50 | 0.5498 | 0.001978 | 50 |
+| ec_elgamal_encrypt | 4.371 | 0.01255 | 50 | 1.436 | 0.03525 | 50 | 1.659 | 0.00673 | 50 |
+| ec_elgamal_decrypt | 4.27 | 0.03726 | 50 | 1.377 | 0.005269 | 50 | 1.611 | 0.007588 | 50 |
 
 ### Ed25519 / Edwards DH / Edwards ElGamal
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ed25519_keygen | 0.05146 | 0.0001278 | 56 | 0.04652 | 0.0002407 | 86 | 0.1437 | 2.657e-05 | 80 | 0.0233 | 2.863e-05 | 67 |
-| ed25519_sign | 0.04233 | 0.0002365 | 50 | 0.03852 | 0.0003615 | 110 | 0.1134 | 2.911e-05 | 111 | 0.01888 | 0.0001885 | 50 |
-| ed25519_verify | 1.429 | 0.003397 | 50 | 1.142 | 0.006302 | 50 | 1.994 | 0.02242 | 51 | 0.6178 | 0.003172 | 50 |
-| edwards_dh_keygen | 1.203 | 0.001794 | 50 | 0.9427 | 0.005078 | 260 | 1.668 | 0.01875 | 80 | 0.5259 | 0.02128 | 50 |
-| edwards_dh_agree | 0.6098 | 0.002479 | 58 | 0.4694 | 0.00233 | 52 | 0.8353 | 0.007101 | 115 | 0.2619 | 0.0007506 | 67 |
-| edwards_dh_serialize | 6.79e-05 | 2.881e-06 | 110 | 5.965e-05 | 4.972e-06 | 63 | 6.664e-05 | 8.715e-07 | 50 | 2.323e-05 | 1.814e-07 | 61 |
-| edwards_elgamal_keygen | 1.21 | 0.001135 | 50 | 0.943 | 0.005946 | 50 | 1.667 | 0.02915 | 50 | 0.5195 | 0.0007574 | 51 |
-| edwards_elgamal_encrypt | 1.287 | 0.001373 | 80 | 1 | 0.004933 | 51 | 1.779 | 0.03171 | 50 | 0.5763 | 0.04539 | 50 |
-| edwards_elgamal_decrypt | 0.9803 | 0.001501 | 50 | 0.8059 | 0.003624 | 115 | 1.396 | 0.01269 | 110 | 0.4418 | 0.02987 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ed25519_keygen | 0.1434 | 5.339e-05 | 50 | 0.0233 | 0.0001993 | 50 | 0.0228 | 5.779e-05 | 50 |
+| ed25519_sign | 0.1131 | 4.922e-05 | 350 | 0.01879 | 2.008e-05 | 50 | 0.01878 | 5.285e-05 | 50 |
+| ed25519_verify | 1.978 | 0.007773 | 63 | 0.6406 | 0.06358 | 64 | 0.7139 | 0.003278 | 50 |
+| edwards_dh_keygen | 1.666 | 0.01648 | 50 | 0.5264 | 0.004171 | 85 | 0.5908 | 0.002523 | 50 |
+| edwards_dh_agree | 0.8355 | 0.008844 | 50 | 0.2634 | 0.001002 | 50 | 0.3037 | 0.001552 | 50 |
+| edwards_dh_serialize | 6.428e-05 | 1.162e-06 | 50 | 2.266e-05 | 3.264e-07 | 50 | 2.318e-05 | 2.478e-07 | 50 |
+| edwards_elgamal_keygen | 1.663 | 0.007968 | 50 | 0.5247 | 0.001319 | 50 | 0.5909 | 0.003168 | 50 |
+| edwards_elgamal_encrypt | 1.778 | 0.02148 | 50 | 0.5667 | 0.0005974 | 50 | 0.6506 | 0.002856 | 50 |
+| edwards_elgamal_decrypt | 1.386 | 0.01523 | 50 | 0.4307 | 0.000877 | 50 | 0.4937 | 0.001166 | 50 |
 
 ### X25519 / X448 (RFC 7748)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| x25519_keygen | 0.06831 | 0.0001838 | 201 | 0.06875 | 0.00034 | 50 | 0.2751 | 0.001621 | 50 | 0.0378 | 4.822e-05 | 50 |
-| x25519_agree | 0.06748 | 0.0001546 | 50 | 0.06781 | 0.0005947 | 170 | 0.2746 | 0.002523 | 80 | 0.03737 | 4.86e-05 | 50 |
-| x25519_scalar_mult_base | 0.0675 | 0.0001579 | 59 | 0.06795 | 0.0003087 | 50 | 0.2746 | 0.002842 | 50 | 0.03736 | 4.309e-05 | 50 |
-| x25519_scalar_mult | 0.06752 | 0.0001536 | 50 | 0.06791 | 0.0002302 | 52 | 0.2737 | 0.0001899 | 50 | 0.03737 | 4.504e-05 | 50 |
-| x448_keygen | 0.3605 | 0.0007501 | 50 | 0.4236 | 0.001496 | 140 | 1.075 | 0.01259 | 50 | 0.1875 | 0.0001449 | 50 |
-| x448_agree | 0.3593 | 0.0009383 | 80 | 0.4229 | 0.00256 | 54 | 1.073 | 0.009877 | 50 | 0.187 | 9.698e-05 | 50 |
-| x448_scalar_mult_base | 0.3594 | 0.0008214 | 50 | 0.421 | 0.001215 | 50 | 1.073 | 0.01137 | 50 | 0.187 | 0.0001399 | 50 |
-| x448_scalar_mult | 0.3597 | 0.0008226 | 50 | 0.422 | 0.001711 | 114 | 1.07 | 0.0001462 | 50 | 0.187 | 7.887e-05 | 97 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| x25519_keygen | 0.2196 | 4.112e-05 | 240 | 0.0285 | 1.527e-05 | 50 | 0.0282 | 9.18e-06 | 50 |
+| x25519_agree | 0.2187 | 2.156e-05 | 50 | 0.02807 | 1.845e-05 | 52 | 0.02775 | 8.412e-06 | 50 |
+| x25519_scalar_mult_base | 0.2187 | 1.854e-05 | 50 | 0.02807 | 1.098e-05 | 100 | 0.02775 | 8.935e-06 | 50 |
+| x25519_scalar_mult | 0.2187 | 4.539e-05 | 100 | 0.02807 | 2.169e-05 | 50 | 0.02775 | 8.175e-06 | 59 |
+| x448_keygen | 1.011 | 0.0001524 | 50 | 0.1689 | 0.0001699 | 50 | 0.1479 | 0.0001844 | 50 |
+| x448_agree | 1.01 | 0.000106 | 75 | 0.1683 | 0.000184 | 50 | 0.1474 | 0.0001533 | 50 |
+| x448_scalar_mult_base | 1.01 | 0.0002533 | 50 | 0.1684 | 0.0001917 | 50 | 0.1473 | 0.0001241 | 50 |
+| x448_scalar_mult | 1.01 | 0.0001513 | 50 | 0.1683 | 0.0001652 | 50 | 0.1473 | 0.0001471 | 50 |
 
 ### ML-KEM (FIPS 203)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mlkem512_keygen | 0.1508 | 0.0008338 | 170 | 0.1903 | 0.0007349 | 50 | 0.2696 | 0.0001931 | 56 | 0.06786 | 0.0001039 | 114 |
-| mlkem512_encaps | 0.03544 | 0.0002962 | 55 | 0.04297 | 0.0002806 | 80 | 0.06037 | 0.0001224 | 53 | 0.01423 | 9.526e-05 | 153 |
-| mlkem512_decaps | 0.04574 | 0.0003122 | 50 | 0.06612 | 0.0002058 | 50 | 0.07534 | 0.0001802 | 50 | 0.01802 | 9.198e-05 | 112 |
-| mlkem768_keygen | 0.2391 | 0.00149 | 620 | 0.3038 | 0.003182 | 320 | 0.4284 | 0.0002585 | 80 | 0.1105 | 0.0001421 | 300 |
-| mlkem768_encaps | 0.04839 | 0.0004886 | 50 | 0.0585 | 0.0001924 | 50 | 0.08017 | 0.0002799 | 140 | 0.01878 | 0.0003286 | 50 |
-| mlkem768_decaps | 0.06271 | 0.0006106 | 50 | 0.07493 | 0.0001875 | 50 | 0.1003 | 0.0002737 | 50 | 0.02401 | 0.0001108 | 200 |
-| mlkem1024_keygen | 0.3602 | 0.003643 | 50 | 0.4611 | 0.002136 | 50 | 0.6472 | 0.0005389 | 50 | 0.1698 | 0.0004589 | 50 |
-| mlkem1024_encaps | 0.06511 | 0.0007155 | 80 | 0.08018 | 0.0003766 | 50 | 0.1401 | 0.0002869 | 650 | 0.02443 | 0.0002848 | 50 |
-| mlkem1024_decaps | 0.08341 | 0.0007845 | 80 | 0.103 | 0.0005815 | 80 | 0.1742 | 0.0002492 | 350 | 0.03145 | 0.0002304 | 104 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| mlkem512_keygen | 0.2039 | 0.0001916 | 50 | 0.06355 | 7.154e-05 | 200 | 0.07106 | 3.897e-05 | 100 |
+| mlkem512_encaps | 0.04835 | 0.0003819 | 50 | 0.01337 | 0.0001401 | 50 | 0.01648 | 3.138e-05 | 50 |
+| mlkem512_decaps | 0.06254 | 0.0001648 | 50 | 0.01732 | 5.67e-05 | 150 | 0.02149 | 6.932e-05 | 100 |
+| mlkem768_keygen | 0.3214 | 0.0003264 | 50 | 0.1032 | 0.0001283 | 150 | 0.114 | 0.0001944 | 50 |
+| mlkem768_encaps | 0.06527 | 0.0003611 | 50 | 0.01777 | 0.000242 | 50 | 0.02275 | 0.0001195 | 50 |
+| mlkem768_decaps | 0.08464 | 0.000365 | 50 | 0.02316 | 0.0001555 | 100 | 0.02958 | 0.0002198 | 50 |
+| mlkem1024_keygen | 0.4778 | 0.0006132 | 50 | 0.158 | 0.0002815 | 100 | 0.1725 | 0.0002461 | 50 |
+| mlkem1024_encaps | 0.08608 | 0.0005047 | 50 | 0.02325 | 0.0003156 | 67 | 0.03049 | 0.0001748 | 50 |
+| mlkem1024_decaps | 0.1109 | 0.0002963 | 200 | 0.03019 | 0.0002528 | 75 | 0.03931 | 0.0002975 | 50 |
 
 ### ML-DSA (FIPS 204)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| mldsa44_keygen | 0.1071 | 0.0005769 | 80 | 0.1497 | 0.0001907 | 80 | 0.2159 | 0.0003011 | 170 | 0.04427 | 0.000571 | 50 |
-| mldsa44_sign | 0.4339 | 0.01272 | 50 | 0.4678 | 0.01832 | 50 | 0.7351 | 0.0262 | 80 | 0.1597 | 0.005201 | 59 |
-| mldsa44_verify | 0.04699 | 0.0004004 | 50 | 0.05404 | 0.001635 | 50 | 0.07612 | 0.0001944 | 80 | 0.01771 | 0.0002895 | 55 |
-| mldsa65_keygen | 0.1929 | 0.00109 | 50 | 0.2592 | 0.001798 | 50 | 0.3832 | 0.0005827 | 80 | 0.0816 | 0.0007189 | 50 |
-| mldsa65_sign | 0.6872 | 0.03078 | 50 | 0.7417 | 0.03812 | 50 | 1.137 | 0.05826 | 50 | 0.2481 | 0.01077 | 50 |
-| mldsa65_verify | 0.06727 | 0.0007744 | 58 | 0.07565 | 0.0007925 | 50 | 0.1057 | 0.0002935 | 170 | 0.02487 | 0.0001621 | 200 |
-| mldsa87_keygen | 0.2899 | 0.003198 | 50 | 0.4043 | 0.002247 | 82 | 0.6105 | 0.001038 | 50 | 0.1184 | 0.0004809 | 188 |
-| mldsa87_sign | 0.6963 | 0.03306 | 87 | 0.7784 | 0.04432 | 50 | 1.205 | 0.07201 | 140 | 0.2628 | 0.0129 | 50 |
-| mldsa87_verify | 0.09643 | 0.0008147 | 80 | 0.1105 | 0.0008294 | 170 | 0.1548 | 0.0004587 | 50 | 0.03545 | 0.0002655 | 113 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| mldsa44_keygen | 0.1342 | 0.0002483 | 66 | 0.03905 | 0.000178 | 79 | 0.04962 | 0.0002034 | 50 |
+| mldsa44_sign | 0.6269 | 0.0177 | 50 | 0.1555 | 0.005942 | 50 | 0.2139 | 0.007717 | 50 |
+| mldsa44_verify | 0.06621 | 0.000311 | 50 | 0.01658 | 0.0001553 | 50 | 0.02242 | 0.0001338 | 50 |
+| mldsa65_keygen | 0.2356 | 0.0006619 | 50 | 0.07223 | 0.0001699 | 150 | 0.09245 | 0.0002083 | 50 |
+| mldsa65_sign | 1.002 | 0.0492 | 50 | 0.2402 | 0.01033 | 50 | 0.3438 | 0.01424 | 50 |
+| mldsa65_verify | 0.09211 | 0.0005016 | 50 | 0.02349 | 0.0003667 | 50 | 0.03177 | 0.0002718 | 50 |
+| mldsa87_keygen | 0.352 | 0.000684 | 50 | 0.103 | 0.0002212 | 150 | 0.1322 | 0.0004023 | 50 |
+| mldsa87_sign | 1.02 | 0.05004 | 50 | 0.2485 | 0.01106 | 50 | 0.3566 | 0.01898 | 50 |
+| mldsa87_verify | 0.1307 | 0.0007064 | 50 | 0.03338 | 0.0003459 | 59 | 0.04559 | 0.0003045 | 50 |
 
 ### NTRU (NIST PQC round 3)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ntruhps509_keygen | 1.938 | 0.007551 | 50 | 1.985 | 0.007794 | 54 | 3.687 | 0.01718 | 51 | 1.17 | 0.001243 | 99 |
-| ntruhps509_encaps | 0.08845 | 0.0005963 | 110 | 0.09892 | 0.001453 | 50 | 0.1435 | 0.0004002 | 111 | 0.04635 | 0.0001688 | 153 |
-| ntruhps509_decaps | 0.1328 | 0.0008157 | 80 | 0.1476 | 0.001305 | 50 | 0.2581 | 0.0008863 | 50 | 0.07976 | 0.000347 | 50 |
-| ntruhps677_keygen | 1.877 | 0.01138 | 50 | 2.106 | 0.01404 | 170 | 3.333 | 0.0007429 | 50 | 1.047 | 0.0008753 | 50 |
-| ntruhps677_encaps | 0.1252 | 0.001254 | 142 | 0.1428 | 0.0004527 | 290 | 0.1918 | 0.0003838 | 51 | 0.05942 | 0.0002014 | 102 |
-| ntruhps677_decaps | 0.1401 | 0.0008394 | 112 | 0.1725 | 0.0004538 | 384 | 0.2592 | 0.0003085 | 50 | 0.07825 | 0.0003062 | 101 |
-| ntruhps821_keygen | 3.292 | 0.02593 | 50 | 3.534 | 0.01639 | 140 | 5.996 | 0.04383 | 88 | 1.837 | 0.001581 | 50 |
-| ntruhps821_encaps | 0.1639 | 0.001484 | 50 | 0.1828 | 0.001508 | 50 | 0.2559 | 0.0003846 | 88 | 0.0802 | 0.0007672 | 50 |
-| ntruhps821_decaps | 0.2359 | 0.002482 | 50 | 0.2654 | 0.001688 | 320 | 0.4356 | 0.001669 | 80 | 0.1302 | 0.0002514 | 550 |
-| ntruhrss701_keygen | 2.305 | 0.03568 | 50 | 2.463 | 0.0361 | 50 | 4.039 | 0.004182 | 50 | 1.266 | 0.0009615 | 56 |
-| ntruhrss701_encaps | 0.07613 | 0.001293 | 50 | 0.0848 | 0.0002346 | 170 | 0.1249 | 0.0002793 | 140 | 0.0406 | 0.0002594 | 100 |
-| ntruhrss701_decaps | 0.1692 | 0.002406 | 80 | 0.1888 | 0.001923 | 80 | 0.3001 | 0.000266 | 140 | 0.09065 | 0.0005155 | 50 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ntruhps509_keygen | 3.692 | 0.001035 | 50 | 1.175 | 0.0007499 | 50 | 1.034 | 0.001415 | 50 |
+| ntruhps509_encaps | 0.1424 | 0.0004092 | 50 | 0.04608 | 0.0001803 | 66 | 0.04224 | 0.0001972 | 62 |
+| ntruhps509_decaps | 0.2527 | 0.0004757 | 50 | 0.07954 | 0.0002319 | 50 | 0.07077 | 0.0002866 | 50 |
+| ntruhps677_keygen | 3.352 | 0.001081 | 50 | 1.045 | 0.0005544 | 50 | 0.9807 | 0.001631 | 50 |
+| ntruhps677_encaps | 0.1893 | 0.0003173 | 50 | 0.05876 | 0.0002882 | 50 | 0.05681 | 0.0002511 | 50 |
+| ntruhps677_decaps | 0.2511 | 0.0003146 | 75 | 0.07739 | 0.0002443 | 50 | 0.07383 | 0.0004324 | 50 |
+| ntruhps821_keygen | 6.535 | 0.003409 | 50 | 1.853 | 0.001121 | 50 | 1.7 | 0.002569 | 92 |
+| ntruhps821_encaps | 0.2669 | 0.0005866 | 50 | 0.07962 | 0.0003962 | 50 | 0.07558 | 0.0002224 | 50 |
+| ntruhps821_decaps | 0.4627 | 0.0003158 | 122 | 0.1306 | 0.0002041 | 550 | 0.1206 | 0.0004908 | 61 |
+| ntruhrss701_keygen | 4.046 | 0.0008695 | 50 | 1.266 | 0.000578 | 50 | 1.18 | 0.00238 | 51 |
+| ntruhrss701_encaps | 0.1212 | 0.0002441 | 81 | 0.04008 | 0.0001418 | 100 | 0.03673 | 0.0002597 | 50 |
+| ntruhrss701_decaps | 0.2907 | 0.0005952 | 50 | 0.08995 | 0.0003692 | 50 | 0.08367 | 0.0003943 | 51 |
 
 ### NTRUEncrypt (IEEE Std 1363.1-2008)
 
-| Operation | EPYC 7452 ms/op | EPYC 7452 CI width (90%) | EPYC 7452 Runs | i5-8259U ms/op | i5-8259U CI width (90%) | i5-8259U Runs | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| ntruees401ep1_keygen | 0.6301 | 0.002993 | 112 | 0.6862 | 0.009507 | 50 | 0.8422 | 0.001308 | 84 | 0.346 | 0.0009441 | 135 |
-| ntruees401ep1_encrypt | 0.1399 | 0.003794 | 110 | 0.123 | 0.003807 | 50 | 0.1721 | 0.004166 | 110 | 0.05405 | 0.002078 | 50 |
-| ntruees401ep1_decrypt | 0.2184 | 0.003044 | 116 | 0.2627 | 0.002082 | 50 | 0.2877 | 0.0007025 | 80 | 0.09399 | 0.001045 | 50 |
-| ntruees443ep1_keygen | 0.6179 | 0.003917 | 80 | 0.6431 | 0.005997 | 140 | 0.8698 | 0.001288 | 50 | 0.3344 | 0.0004089 | 200 |
-| ntruees443ep1_encrypt | 0.03429 | 0.0003261 | 50 | 0.0371 | 0.001287 | 50 | 0.04818 | 0.0003522 | 50 | 0.01696 | 0.0003055 | 50 |
-| ntruees443ep1_decrypt | 0.05331 | 0.000565 | 110 | 0.06381 | 0.0007183 | 50 | 0.07583 | 0.0004121 | 110 | 0.02552 | 0.0002071 | 206 |
-| ntruees449ep1_keygen | 0.7635 | 0.008173 | 52 | 0.8039 | 0.009526 | 170 | 1.049 | 0.001323 | 80 | 0.4243 | 0.001088 | 100 |
-| ntruees449ep1_encrypt | 0.179 | 0.01109 | 50 | 0.1749 | 0.0108 | 50 | 0.3283 | 0.01846 | 110 | 0.08182 | 0.004662 | 61 |
-| ntruees449ep1_decrypt | 0.2823 | 0.002958 | 87 | 0.2982 | 0.002646 | 170 | 0.4834 | 0.004274 | 50 | 0.1206 | 0.0003739 | 174 |
-| ntruees541ep1_keygen | 0.6995 | 0.003305 | 89 | 0.6848 | 0.003055 | 110 | 0.9682 | 0.001963 | 50 | 0.3837 | 0.002833 | 50 |
-| ntruees541ep1_encrypt | 0.07183 | 0.0008767 | 230 | 0.08018 | 0.0003181 | 261 | 0.1372 | 0.0005541 | 1190 | 0.03368 | 0.002135 | 50 |
-| ntruees541ep1_decrypt | 0.1245 | 0.001059 | 59 | 0.1767 | 0.001055 | 50 | 0.1773 | 0.0009429 | 140 | 0.05524 | 0.001616 | 50 |
-| ntruees677ep1_keygen | 1.045 | 0.004152 | 86 | 1.16 | 0.01764 | 80 | 1.436 | 0.002582 | 50 | 0.5839 | 0.009665 | 50 |
-| ntruees677ep1_encrypt | 0.2453 | 0.001862 | 80 | 0.2966 | 0.0008333 | 147 | 0.3516 | 0.0007137 | 170 | 0.1102 | 0.002587 | 50 |
-| ntruees677ep1_decrypt | 0.4989 | 0.004675 | 50 | 0.5778 | 0.003554 | 170 | 0.6386 | 0.002021 | 54 | 0.2004 | 0.00125 | 50 |
-| ntruees1087ep1_keygen | 1.664 | 0.007338 | 140 | 1.601 | 0.01037 | 55 | 1.806 | 0.002265 | 50 | 0.896 | 0.001722 | 66 |
-| ntruees1087ep1_encrypt | 0.1633 | 0.001675 | 50 | 0.1937 | 0.001784 | 50 | 0.2243 | 0.001729 | 50 | 0.07344 | 0.0003585 | 74 |
-| ntruees1087ep1_decrypt | 0.3166 | 0.002017 | 110 | 0.4014 | 0.00271 | 50 | 0.4262 | 0.001189 | 50 | 0.1328 | 0.0004771 | 110 |
-| ntruees1087ep2_keygen | 1.755 | 0.007532 | 50 | 1.706 | 0.009348 | 57 | 1.898 | 0.002775 | 50 | 0.9426 | 0.002917 | 50 |
-| ntruees1087ep2_encrypt | 0.2938 | 0.002415 | 50 | 0.3466 | 0.003217 | 50 | 0.3984 | 0.002388 | 53 | 0.1315 | 0.001394 | 50 |
-| ntruees1087ep2_decrypt | 0.5907 | 0.008194 | 50 | 0.7216 | 0.004442 | 50 | 0.7852 | 0.001884 | 54 | 0.2431 | 0.001265 | 57 |
-| ntruees1171ep1_keygen | 1.855 | 0.01017 | 50 | 1.88 | 0.009146 | 260 | 2.262 | 0.003696 | 80 | 1.002 | 0.004369 | 50 |
-| ntruees1171ep1_encrypt | 0.2959 | 0.002808 | 200 | 0.3326 | 0.00613 | 233 | 0.5076 | 0.00466 | 209 | 0.1253 | 0.001764 | 50 |
-| ntruees1171ep1_decrypt | 0.5391 | 0.004929 | 111 | 0.6731 | 0.007716 | 51 | 0.746 | 0.003099 | 110 | 0.2256 | 0.0009203 | 110 |
-| ntruees1499ep1_keygen | 2.756 | 0.02302 | 110 | 2.946 | 0.01247 | 81 | 4.252 | 0.004143 | 50 | 1.53 | 0.002403 | 144 |
-| ntruees1499ep1_encrypt | 0.2701 | 0.002626 | 50 | 0.3224 | 0.006454 | 50 | 0.3812 | 0.003605 | 50 | 0.1209 | 0.0008745 | 63 |
-| ntruees1499ep1_decrypt | 0.5349 | 0.004997 | 50 | 0.5404 | 0.003417 | 50 | 0.6977 | 0.002565 | 110 | 0.2315 | 0.0008874 | 120 |
+| Operation | Cortex-A76 ms/op | Cortex-A76 CI width (90%) | Cortex-A76 Runs | Cortex-X925 ms/op | Cortex-X925 CI width (90%) | Cortex-X925 Runs | Ryzen AI Max+ 395 ms/op | Ryzen AI Max+ 395 CI width (90%) | Ryzen AI Max+ 395 Runs |
+|---|---|---|---|---|---|---|---|---|---|
+| ntruees401ep1_keygen | 0.8522 | 0.002272 | 50 | 0.3363 | 0.0007767 | 100 | 0.3419 | 0.0006975 | 104 |
+| ntruees401ep1_encrypt | 0.1721 | 0.004435 | 50 | 0.05418 | 0.001672 | 50 | 0.05658 | 0.001988 | 50 |
+| ntruees401ep1_decrypt | 0.3054 | 0.001237 | 54 | 0.09514 | 0.0004776 | 50 | 0.1093 | 0.000878 | 50 |
+| ntruees443ep1_keygen | 0.8729 | 0.001222 | 50 | 0.3279 | 0.001261 | 50 | 0.3246 | 0.0007612 | 50 |
+| ntruees443ep1_encrypt | 0.04912 | 0.0004467 | 50 | 0.01671 | 0.0001497 | 50 | 0.01688 | 0.0002374 | 50 |
+| ntruees443ep1_decrypt | 0.08519 | 0.0004404 | 88 | 0.02566 | 0.0002026 | 100 | 0.02513 | 0.0002856 | 50 |
+| ntruees449ep1_keygen | 1.051 | 0.002174 | 50 | 0.4128 | 0.001269 | 50 | 0.4108 | 0.001521 | 50 |
+| ntruees449ep1_encrypt | 0.3043 | 0.01525 | 50 | 0.08531 | 0.003642 | 100 | 0.08041 | 0.003814 | 50 |
+| ntruees449ep1_decrypt | 0.4666 | 0.001511 | 50 | 0.1249 | 0.0007191 | 50 | 0.1416 | 0.0008879 | 50 |
+| ntruees541ep1_keygen | 0.7609 | 0.0009286 | 138 | 0.3735 | 0.0005937 | 150 | 0.3616 | 0.001273 | 50 |
+| ntruees541ep1_encrypt | 0.1175 | 0.0009741 | 50 | 0.03318 | 0.0007396 | 56 | 0.0321 | 0.00048 | 50 |
+| ntruees541ep1_decrypt | 0.1975 | 0.0009537 | 51 | 0.0569 | 0.0006537 | 50 | 0.06446 | 0.0005228 | 50 |
+| ntruees677ep1_keygen | 1.437 | 0.002669 | 50 | 0.5629 | 0.001955 | 50 | 0.5739 | 0.002287 | 50 |
+| ntruees677ep1_encrypt | 0.4034 | 0.0007507 | 100 | 0.1117 | 0.0003359 | 100 | 0.1087 | 0.0005719 | 50 |
+| ntruees677ep1_decrypt | 0.7205 | 0.0008853 | 79 | 0.2048 | 0.0006781 | 100 | 0.2123 | 0.0007213 | 50 |
+| ntruees1087ep1_keygen | 1.794 | 0.002992 | 50 | 0.8749 | 0.001632 | 55 | 0.8488 | 0.001647 | 50 |
+| ntruees1087ep1_encrypt | 0.2599 | 0.001154 | 50 | 0.07402 | 0.0004437 | 50 | 0.07216 | 0.0004491 | 50 |
+| ntruees1087ep1_decrypt | 0.4644 | 0.001515 | 50 | 0.1368 | 0.001018 | 50 | 0.1565 | 0.0008891 | 50 |
+| ntruees1087ep2_keygen | 1.887 | 0.002348 | 90 | 0.9192 | 0.001041 | 150 | 0.9052 | 0.002304 | 50 |
+| ntruees1087ep2_encrypt | 0.4705 | 0.001202 | 100 | 0.1321 | 0.0009539 | 50 | 0.1291 | 9.03e-05 | 50 |
+| ntruees1087ep2_decrypt | 0.8567 | 0.002288 | 50 | 0.2505 | 0.0009208 | 50 | 0.2893 | 0.001085 | 50 |
+| ntruees1171ep1_keygen | 2.56 | 0.00802 | 50 | 0.9815 | 0.003587 | 50 | 0.934 | 0.003461 | 50 |
+| ntruees1171ep1_encrypt | 0.4088 | 0.001088 | 100 | 0.1279 | 0.0009228 | 50 | 0.1262 | 0.001715 | 50 |
+| ntruees1171ep1_decrypt | 0.8542 | 0.002352 | 50 | 0.2359 | 0.001389 | 50 | 0.2455 | 0.001774 | 50 |
+| ntruees1499ep1_keygen | 4.248 | 0.004647 | 50 | 1.503 | 0.002142 | 200 | 1.49 | 0.004266 | 50 |
+| ntruees1499ep1_encrypt | 0.4285 | 0.001222 | 50 | 0.1272 | 0.0007795 | 81 | 0.1213 | 0.002273 | 50 |
+| ntruees1499ep1_decrypt | 0.8055 | 0.002396 | 52 | 0.2273 | 0.000996 | 50 | 0.2358 | 0.002269 | 57 |
 
 
-Cross-platform summary Kiviat diagrams (radar charts; log-radial ops/sec
-axis, outer ring = faster):
+The radar charts plot representative cases of the tables above as operations
+per second on a logarithmic radial axis; the outer ring is faster.
 
-![RSA / DSA / EC ops/sec Kiviat (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-pk-rsa-ec-radar.svg)
+![RSA, DSA and elliptic-curve operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-pk-rsa-ec-radar.svg)
 
-![Post-quantum ops/sec Kiviat — ML-KEM / ML-DSA / NTRU (EPYC 7452 / i5-8259U / Cortex-A76 / Cortex-X925)](assets/sweep-2026-09-28-pk-pq-radar.svg)
+![Post-quantum operations per second (Cortex-A76 / Cortex-X925 / Ryzen AI Max+ 395)](assets/sweep-2026-12-01-pk-pq-radar.svg)
 
-The integer-arithmetic chart above plots ops/sec for the mixed integer-based
-public-key schemes (RSA, DSA, ECDSA, ECDH, Ed25519, X25519, X448).
-Signature-only and rerandomization/addition rows stay in the tables because
-they do not have matching encrypt/decrypt axes.
-
-The post-quantum chart blends representative axes from ML-KEM, ML-DSA, and
-NTRU. Per-scheme breakdown radars live in
-[POSTQUANTUM.md](POSTQUANTUM.md).
+The first chart covers RSA, DSA, ECDSA, ECDH, Ed25519, X25519 and X448. The
+second takes representative axes from ML-KEM, ML-DSA and NTRU;
+[POSTQUANTUM.md](POSTQUANTUM.md) has a chart for each of those schemes and the
+HQC and UOV tables.
 
 ## Practical Guidance
 

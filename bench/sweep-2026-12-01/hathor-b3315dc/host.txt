@@ -1,0 +1,32 @@
+Linux hathor 7.0.0-1025-nvidia #26~24.04.1-Ubuntu SMP PREEMPT_DYNAMIC Tue Nov  3 19:27:25 UTC 2 aarch64 aarch64 aarch64 GNU/Linux
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+CPU(s):                                  20
+Model name:                              Cortex-X925
+Thread(s) per core:                      1
+Core(s) per socket:                      10
+CPU(s) scaling MHz:                      100%
+CPU max MHz:                             3900.0000
+CPU min MHz:                             1378.0000
+Model name:                              Cortex-A725
+Thread(s) per core:                      1
+Core(s) per socket:                      10
+CPU(s) scaling MHz:                      100%
+CPU max MHz:                             2808.0000
+CPU min MHz:                             338.0000
+benchmark core: CPU 9, cpuinfo_max_freq 3900000
+scaling_driver cppc_cpufreq
+scaling_governor performance
+energy_performance_preference n/a
+scaling_min_freq 1378000 scaling_max_freq 3900000
+boost 0
+platform_profile n/a
+transparent_hugepage always [madvise] never
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
+cryptography b3315dcf7cc2b68d650f1bc9d3e806ea1f97c474 (binaries); scripts from b3315dcf7cc2b68d650f1bc9d3e806ea1f97c474
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+pinning: taskset -c 9; frequency sampler on CPU 0 at 50 Hz
+0535eff4056b8ad76a4dac1777ffe9e5d6d3eeabf97cd53a61d15968e637e905  /home/darrell/bench-runs/audit-b3315dc/bin/pilot_cipher
+fa233d566deb049d07aa50d5917ce9efc1d4a3b3fd50c196eba41cfe92dea571  /home/darrell/bench-runs/audit-b3315dc/bin/pilot_hash
+2eaa45c7bcba0c3e063aecab31d1b4fc4b1e8d5f05c5961e810874a79b8f783a  /home/darrell/bench-runs/audit-b3315dc/bin/pilot_pk

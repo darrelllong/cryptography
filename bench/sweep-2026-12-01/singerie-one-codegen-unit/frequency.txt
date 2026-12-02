@@ -1,0 +1,4 @@
+20044 samples over 458.3 s
+symmetric: 96.38 s, 4217 samples, min 4.993 GHz, 1st percentile 5.027 GHz, median 5.031 GHz, max 5.037 GHz, 0 more than 3% from the median
+hash: 0.76 s, 33 samples, min 5.025 GHz, 1st percentile 5.025 GHz, median 5.031 GHz, max 5.036 GHz, 0 more than 3% from the median
+pk: 355.19 s, 15530 samples, min 3.852 GHz, 1st percentile 4.993 GHz, median 5.023 GHz, max 5.032 GHz, 1 more than 3% from the median

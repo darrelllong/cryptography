@@ -1,0 +1,28 @@
+Linux darby 6.18.60+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.60-1+rpt1 (2026-11-03) aarch64 GNU/Linux
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+CPU(s):                                  4
+Model name:                              Cortex-A76
+Thread(s) per core:                      1
+Core(s) per cluster:                     4
+CPU(s) scaling MHz:                      100%
+CPU max MHz:                             2400.0000
+CPU min MHz:                             1500.0000
+benchmark core: CPU 3, cpuinfo_max_freq 2400000
+scaling_driver cpufreq-dt
+scaling_governor ondemand
+energy_performance_preference n/a
+scaling_min_freq 1500000 scaling_max_freq 2400000
+boost 0
+platform_profile n/a
+transparent_hugepage n/a
+start: temp=64.2'C throttled=0x0
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+pilot-bench a6e6e7739bb6a01725a6001a10bcfd5ac69d57d3
+cryptography dc10608d2b0c93b10ffc84c730207fa3a04c2d96 (binaries); scripts from dc10608d2b0c93b10ffc84c730207fa3a04c2d96
+rump 87a6e46b12d6cd2202c71340bb601133cbbd264e
+pinning: taskset -c 3; frequency sampler on CPU 0 at 50 Hz
+9cfdcdc7b8b7a986567ae029e8cb2520ab3fc85a9868caf069d345147e81e6fa  /home/darrell/bench-runs/audit-dc10608/bin/pilot_cipher
+a5cfce0cc1933ce6fa22281b0db9d34ddadc65547e04567b0fafcf6bbdf7be93  /home/darrell/bench-runs/audit-dc10608/bin/pilot_hash
+80f0284e15ccdde24d394e215bab46f50aa0267142cbf1b4dc64ba3647cbf699  /home/darrell/bench-runs/audit-dc10608/bin/pilot_pk
+end: temp=59.3'C throttled=0x0

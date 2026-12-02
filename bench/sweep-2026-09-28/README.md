@@ -1,5 +1,9 @@
 # Sweep — 2026-09-28
 
+> The Cortex-X925 column this sweep produced was replaced on 2026-12-01 by
+> one from `hathor`, the same core, at 0.8.2. The tables now published are
+> described in [sweep-2026-12-01](../sweep-2026-12-01/README.md).
+
 The Cortex-X925 column of the symmetric, hash and public-key surfaces, taken
 again after two corrections to Pilot
 ([pilot-bench](https://github.com/darrelllong/pilot-bench), `doc/changelog.rst`):
