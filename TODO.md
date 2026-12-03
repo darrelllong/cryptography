@@ -19,10 +19,3 @@ Open work after 0.9.0. Completed changes are in [CHANGELOG.md](CHANGELOG.md).
   HKDF-SHA384. An independent implementation's vectors for those two would
   add to the round trips and refusals in
   [kat_rfc9180_hpke.rs](tests/kat_rfc9180_hpke.rs).
-
-## Packaging
-
-The manifest requires `rust-mp` **0.4.0** through `../rump`, and crates.io has
-0.3.0. Registry publication of this crate follows that of `rust-mp` 0.4.0. The
-crate's tests pass against rump at its `v0.4.0` tag and at `87a6e46`. The
-supported source-build layout is in [README.md](README.md#building).

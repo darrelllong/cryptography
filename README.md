@@ -31,8 +31,15 @@ arithmetic retained for particular schemes.
 
 ## Building
 
-Rust **1.87 or newer** is required. The manifest uses `rust-mp` 0.4.0
-from `../rump`, so keep the two checkouts side by side:
+Rust **1.87 or newer** is required. From crates.io:
+
+```toml
+[dependencies]
+cryptography-rs = "0.9"
+```
+
+To build from source, keep the two checkouts side by side; the manifest uses
+`rust-mp` 0.4.0 from `../rump`:
 
 ```text
 git clone https://github.com/darrelllong/cryptography
