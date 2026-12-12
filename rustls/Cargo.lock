@@ -105,14 +105,14 @@ dependencies = [
 
 [[package]]
 name = "cryptography-rs"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rust-mp",
 ]
 
 [[package]]
 name = "cryptography-rustls"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aws-lc-rs",
  "cryptography-rs",

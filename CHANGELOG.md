@@ -9,6 +9,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## Unreleased
 
+## [0.9.1] — 2026-12-12
+
 ### Added
 - `capi/`, a companion crate with a C interface (`include/cryptography.h`)
   and a header-only C++17 wrapper (`include/cryptography.hpp`) for ML-KEM,
@@ -32,7 +34,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   verdicts with aws-lc-rs, and runs Project Wycheproof's vectors.
   `rustls/interop/run.py` runs it against OpenSSL, Go and GnuTLS as server
   and as client, and `rustls/examples/sweep.rs` compares it with aws-lc-rs
-  on a list of public servers. The crate is excluded from the package.
+  on a list of public servers. The crate is excluded from the library's
+  package and published on its own as `cryptography-rustls`.
 - `MlDsaPrivateKey::to_public_key`, the public key a private key implies,
   for a PKCS #8 key that carries no `publicKey`.
 - README: a table of the published known answers each post-quantum scheme
@@ -1396,6 +1399,7 @@ First publish under the post-NTRU-refactor architecture. Validated against all
 
 Initial publish to crates.io under the `cryptography-rs` name.
 
+[0.9.1]: https://github.com/darrelllong/cryptography/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/darrelllong/cryptography/compare/31f0617db3b2c91e3bb681f71b3aeb451a19e24c...v0.9.0
 [0.8.1]: https://github.com/darrelllong/cryptography/compare/v0.8.0...31f0617db3b2c91e3bb681f71b3aeb451a19e24c
 [0.8.0]: https://github.com/darrelllong/cryptography/compare/v0.6.2...v0.8.0

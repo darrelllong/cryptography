@@ -1,6 +1,6 @@
 # cryptography
 
-**0.9.0** implements symmetric cryptography, classical public-key schemes,
+**0.9.1** implements symmetric cryptography, classical public-key schemes,
 and post-quantum KEMs and signatures in Rust from published specifications.
 The package is `cryptography-rs`; Rust code imports `cryptography`.
 

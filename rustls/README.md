@@ -17,10 +17,19 @@ The provider speaks TLS 1.3 only.
 
 ## Using it
 
-Keep the [`rump`](https://github.com/darrelllong/rump) and
-[`entropy`](https://github.com/darrelllong/entropy) checkouts beside this
+From crates.io:
+
+```toml
+[dependencies]
+cryptography-rustls = "0.9.1"
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+```
+
+To build from source, keep the [`rump`](https://github.com/darrelllong/rump)
+and [`entropy`](https://github.com/darrelllong/entropy) checkouts beside this
 repository. The library has no entropy source by design; this crate takes the
-operating system's from `entropy`, built without its test batteries.
+operating system's from `entropy` (the `rng-entropy` package), built without
+its test batteries.
 
 ```rust
 use std::sync::Arc;
