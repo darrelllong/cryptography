@@ -3,6 +3,7 @@
 /scripts/ct_probe/target
 /scripts/ct_timing/target
 /fuzz/target
+/capi/target
 /fuzz/artifacts/
 /fuzz/corpus/
 /fuzz/Cargo.lock

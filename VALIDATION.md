@@ -147,7 +147,12 @@ experiments nor assembly from one compiler certify other builds or machines.
 ```text
 cargo check --locked --manifest-path benchmarks/Cargo.toml --all-targets
 cargo check --manifest-path fuzz/Cargo.toml --bins
+capi/test.sh
 ```
+
+[`capi/test.sh`](capi/README.md#tests) needs a C99 and a C++17 compiler. It
+replays known answers through the C interface and runs a C and a C++ program
+linked with the static library.
 
 The two `fast/` crates have platform-specific requirements and separate test
 suites. Root `--all-features` exercises the optional ARM SHA-3 path on capable

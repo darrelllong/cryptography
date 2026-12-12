@@ -9,6 +9,19 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## Unreleased
 
+### Added
+- `capi/`, a companion crate with a C interface (`include/cryptography.h`)
+  and a header-only C++17 wrapper (`include/cryptography.hpp`) for ML-KEM,
+  HQC, ML-DSA and UOV. Keys are opaque handles, every other value is a
+  caller buffer, and every random input is a parameter, since neither the
+  library nor the interface has an entropy source. `capi/tests/c_api.rs`
+  replays 13 published known-answer records through the exported functions,
+  and `capi/test.sh` also compiles and runs a C99 and a C++17 program. The
+  library is unchanged: it contains no FFI, and the crate is excluded from
+  the package.
+- README: a table of the published known answers each post-quantum scheme
+  reproduces, with their sources.
+
 ## [0.9.0] — 2026-12-02
 
 ### Added

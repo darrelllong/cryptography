@@ -9,10 +9,12 @@ The default library uses portable Rust and depends on the sibling
 unsafe code is confined to volatile secret wiping, the two instructions that
 set the processor's data-independent-timing bit around the X25519 and X448
 ladders on aarch64, and the optional, runtime-detected ARM SHA-3 path. There
-is no C or FFI in the library.
+is no C or FFI in the library. C and C++ programs reach the post-quantum
+schemes through the separate [`capi/`](capi/README.md) crate.
 
 [Build](#building) · [Examples](#howto) · [Algorithms](#implemented) ·
-[Timing](#timing-and-secret-handling) · [Validation](#how-to-verify-correctness) ·
+[Timing](#timing-and-secret-handling) · [Known answers](#known-answers) ·
+[Validation](#how-to-verify-correctness) · [C and C++](capi/README.md) ·
 [Manual](MANUAL.md) · [Bibliography](BIBLIOGRAPHY.md)
 
 The repository is both an implementation library and an executable account of
@@ -75,8 +77,9 @@ cargo build --release --features arm-sha3
 cargo doc --no-deps
 ```
 
-The experimental crates under `fast/`, fuzz targets under `fuzz/`, and comparative
-benchmarks under `benchmarks/` have separate manifests and dependencies.
+The experimental crates under `fast/`, fuzz targets under `fuzz/`, comparative
+benchmarks under `benchmarks/`, and the [C and C++ interface](capi/README.md)
+under `capi/` have separate manifests and dependencies.
 
 ## Working with the library
 
@@ -87,6 +90,7 @@ benchmarks under `benchmarks/` have separate manifests and dependencies.
 | Generate pseudorandom bytes | [CTR_DRBG, HashDrbg, HmacDrbg, FastKeyErasure](src/cprng/README.md) | External entropy, reseeding and whether call boundaries change output |
 | Exchange keys or seal to a recipient | [HPKE and agreement APIs](MANUAL.md#hpke-message-encryption-rfc-9180) | Peer-key authentication, suite, direction and message order |
 | Use a post-quantum KEM or signature | [ML-KEM, ML-DSA, NTRU, UOV, HQC](POSTQUANTUM.md) | Parameter set, encoding, context and implicit-rejection semantics |
+| Call ML-KEM, ML-DSA, UOV or HQC from C or C++ | [`cryptography.h` and `cryptography.hpp`](capi/README.md) | The caller draws every seed, salt and randomness input from the operating system |
 | Change a shared kernel | [Architecture and review boundaries](ANALYSIS.md) | Numerical representation, timing, ownership, independent vectors and consumer features |
 
 ## HOWTO
@@ -269,6 +273,48 @@ Secrets owned by the crate are scrubbed on drop or after use with volatile write
 The `wipe` feature is enabled on rump; Cargo feature unification therefore enables
 limb wiping for other rump users in the same dependency graph. Caller-owned seeds
 and serialized private-key copies remain the caller's responsibility.
+
+## Known answers
+
+Each post-quantum implementation reproduces answers published by its
+standard or its submitters. `cargo test --release` replays every record
+counted here; a debug build replays a subset of the NTRU, UOV and HQC files.
+
+| Scheme | Published answers reproduced | Source |
+|---|---|---|
+| ML-KEM-512, -768, -1024 | Per set: key generation, encapsulation, decapsulation of a valid and of a modified ciphertext, and two invalid keys refused | NIST ACVP-Server, FIPS 203 |
+| | Per set: both keys, ciphertext, shared secret and one implicit-rejection secret | `pq-crystals/kyber`, run as an oracle |
+| | Private keys in all three forms, public keys, and inconsistent keys refused | RFC 9935 Appendix C |
+| ML-DSA-44, -65, -87 | Per set: two key generations, two deterministic and two hedged signatures, and five verification verdicts | NIST ACVP-Server, FIPS 204 |
+| | Per set: both keys and three deterministic signatures | `pq-crystals/dilithium`, run as an oracle |
+| | Private and public keys, and inconsistent keys refused | RFC 9881 Appendix C |
+| NTRU-HPS-2048-509, -677, HPS-4096-821, HRSS-701 | 400 records, 100 per set: public key, private key, ciphertext and shared secret, byte for byte | `PQCkemKAT_*.rsp` of NIST's `NTRU-Round3.zip`, unmodified |
+| NTRUEncrypt SVES-3, nine sets | 36 records of keys and ciphertexts with the random octets drawn; 72 of this crate's ciphertexts, each decrypted and accepted by the oracle | Security Innovation `libntruencrypt` 1.1.0, run as an oracle |
+| UOV-Ip, -Is, -III, -V | 40 records, the first ten of each set: csk, signature, and digests of cpk, epk and esk, in the classic, pkc and pkc+skc variants | reference implementation of NIST's `UOV-R3.zip`, through its `PQCgenKAT_sign.c` |
+| HQC-1, -3, -5 | 300 records, every one published: seed, shared secret, and digests of the encapsulation key and ciphertext | `PQCkemKAT_32.rsp` of HQC release v5.1.0 |
+| | 120 Reed-Solomon samples: codeword, syndromes, error locator, error positions and decoder output | `rs.tv` of the same release |
+| | 32 implicit-rejection keys for mutated ciphertexts | computed with Python's `hashlib`, independently of this crate |
+
+The files are in [`tests/vectors/`](tests/vectors/) and [`kat/`](kat/README.md),
+each with its origin in its header.
+[POSTQUANTUM.md](POSTQUANTUM.md#known-answer-vectors) gives the commit,
+retrieval date, regeneration script and test names for every row, and what a
+replay compares. Thirteen of these records are also replayed through the
+[C interface](capi/README.md#tests).
+
+The symmetric and classical schemes are checked the same way: against the
+examples of FIPS 197, FIPS 180-4, FIPS 202, SP 800-38A to 38D and SP 800-90A,
+the NIST CAVP and ACVP files, and the vectors of the RFCs that define them,
+including all 128 of RFC 9180. [SPECIFICATIONS.md](SPECIFICATIONS.md) names
+the document, the vectors and the refusal tests for each algorithm.
+
+To replay the complete files in any build:
+
+```text
+cargo test --release --lib public_key::hqc -- --include-ignored
+cargo test --release --lib public_key::uov -- --include-ignored
+cargo test --release --lib ntru -- --include-ignored
+```
 
 ## How To Verify Correctness
 
