@@ -21,7 +21,7 @@ From crates.io:
 
 ```toml
 [dependencies]
-cryptography-rustls = "0.9.1"
+cryptography-rustls = "0.9.2"
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 ```
 

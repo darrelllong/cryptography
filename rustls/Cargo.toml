@@ -1,6 +1,6 @@
 [package]
 name = "cryptography-rustls"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 rust-version = "1.87"
 license = "BSD-2-Clause"
@@ -21,8 +21,9 @@ path = "src/lib.rs"
 cryptography = { package = "cryptography-rs", version = "0.9.1", path = ".." }
 # The operating system's entropy source. The library has none by design, and
 # TLS cannot run without one. `default-features = false` takes the generators
-# alone: no test batteries and no `rustfft`.
-entropy = { package = "rng-entropy", version = "0.7.1", path = "../../entropy", default-features = false }
+# alone: no test batteries and no `rustfft`. 0.7.2 is the first release whose
+# `OsRng` works on Windows.
+entropy = { package = "rng-entropy", version = "0.7.2", path = "../../entropy", default-features = false }
 # No built-in provider: every primitive comes from `cryptography`. TLS 1.2 is
 # left out with the `tls12` feature.
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }

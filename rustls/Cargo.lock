@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "cryptography-rustls"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "aws-lc-rs",
  "cryptography-rs",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "rng-entropy"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "getrandom 0.3.4",
 ]

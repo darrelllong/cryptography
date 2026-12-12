@@ -210,6 +210,36 @@ jobs:
       - name: rustls provider
         run: cargo test --release --locked --manifest-path rustls/Cargo.toml
 
+  # The rustls provider on Windows, where `OsRng` reads `ProcessPrng` and not
+  # `/dev/urandom`: the same handshakes against stock rustls on aws-lc-rs.
+  rustls-windows:
+    name: rustls provider (windows-latest)
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: cryptography
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: cryptography
+      - uses: actions/checkout@v4
+        with:
+          repository: darrelllong/rump
+          path: rump
+      - uses: actions/checkout@v4
+        with:
+          repository: darrelllong/entropy
+          path: entropy
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cryptography/rustls
+      - name: rustls provider
+        run: cargo test --release --locked --manifest-path rustls/Cargo.toml
+
   # The same courtesy this crate expects of rump: a breaking push here turns
   # this CI red rather than entropy's next one. entropy builds and tests
   # against the exact cryptography commit under test, which its manifest

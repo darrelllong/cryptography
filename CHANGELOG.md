@@ -9,6 +9,11 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
 
 ## Unreleased
 
+### Changed
+- `cryptography-rustls` 0.9.2 requires `rng-entropy` 0.7.2, the first release
+  whose `OsRng` reads `ProcessPrng` on Windows. 0.9.1 accepted 0.7.1, whose
+  `OsRng` is `/dev/urandom` alone. The library is unchanged at 0.9.1.
+
 ## [0.9.1] — 2026-12-12
 
 ### Added
