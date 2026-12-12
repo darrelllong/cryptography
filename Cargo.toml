@@ -21,6 +21,7 @@ exclude = [
     "assets/**",
     "bench/**",
     "capi/**",
+    "rustls/**",
     "review/**",
     "scripts/**",
     "target/**",

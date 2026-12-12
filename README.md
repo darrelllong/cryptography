@@ -10,11 +10,14 @@ unsafe code is confined to volatile secret wiping, the two instructions that
 set the processor's data-independent-timing bit around the X25519 and X448
 ladders on aarch64, and the optional, runtime-detected ARM SHA-3 path. There
 is no C or FFI in the library. C and C++ programs reach the post-quantum
-schemes through the separate [`capi/`](capi/README.md) crate.
+schemes through the separate [`capi/`](capi/README.md) crate, and
+[rustls](https://docs.rs/rustls) runs TLS 1.3 on the library through the
+separate [`rustls/`](rustls/README.md) crate.
 
 [Build](#building) · [Examples](#howto) · [Algorithms](#implemented) ·
 [Timing](#timing-and-secret-handling) · [Known answers](#known-answers) ·
 [Validation](#how-to-verify-correctness) · [C and C++](capi/README.md) ·
+[TLS](rustls/README.md) ·
 [Manual](MANUAL.md) · [Bibliography](BIBLIOGRAPHY.md)
 
 The repository is both an implementation library and an executable account of
@@ -78,8 +81,9 @@ cargo doc --no-deps
 ```
 
 The experimental crates under `fast/`, fuzz targets under `fuzz/`, comparative
-benchmarks under `benchmarks/`, and the [C and C++ interface](capi/README.md)
-under `capi/` have separate manifests and dependencies.
+benchmarks under `benchmarks/`, the [C and C++ interface](capi/README.md)
+under `capi/`, and the [rustls provider](rustls/README.md) under `rustls/`
+have separate manifests and dependencies.
 
 ## Working with the library
 
@@ -91,6 +95,7 @@ under `capi/` have separate manifests and dependencies.
 | Exchange keys or seal to a recipient | [HPKE and agreement APIs](MANUAL.md#hpke-message-encryption-rfc-9180) | Peer-key authentication, suite, direction and message order |
 | Use a post-quantum KEM or signature | [ML-KEM, ML-DSA, NTRU, UOV, HQC](POSTQUANTUM.md) | Parameter set, encoding, context and implicit-rejection semantics |
 | Call ML-KEM, ML-DSA, UOV or HQC from C or C++ | [`cryptography.h` and `cryptography.hpp`](capi/README.md) | The caller draws every seed, salt and randomness input from the operating system |
+| Run TLS 1.3 with rustls | [`cryptography_rustls::provider()`](rustls/README.md) | Ed25519 or ML-DSA server keys only; randomness comes from the sibling `entropy` crate |
 | Change a shared kernel | [Architecture and review boundaries](ANALYSIS.md) | Numerical representation, timing, ownership, independent vectors and consumer features |
 
 ## HOWTO

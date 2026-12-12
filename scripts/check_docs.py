@@ -19,7 +19,7 @@ GUIDES = [
     'CHANGELOG.md', 'R-REPORT.md', 'bench/sweep-2026-12-01/README.md',
     'src/bin/README.md', 'src/ciphers/README.md', 'src/cprng/README.md',
     'src/hash/README.md', 'src/modes/README.md', 'src/public_key/README.md',
-    'kat/README.md', 'capi/README.md', 'fast/x86/README.md', 'fast/x86/x86-alt/README.md',
+    'kat/README.md', 'capi/README.md', 'rustls/README.md', 'fast/x86/README.md', 'fast/x86/x86-alt/README.md',
     'fast/Apple-Silicon/README.md', 'fast/Apple-Silicon/aarch64-alt/README.md',
 ]
 

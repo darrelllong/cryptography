@@ -147,7 +147,7 @@ jobs:
 
   # The crates that depend on this one by path but are excluded from the
   # package: the fuzz targets, the criterion benchmarks, the C and C++
-  # interface, and the two platform-intrinsics crates. Each fast crate is
+  # interface, the rustls provider, and the two platform-intrinsics crates. Each fast crate is
   # checked on its own architecture; the intrinsics do not compile on the
   # other.
   companions:
@@ -173,6 +173,12 @@ jobs:
         with:
           repository: darrelllong/rump
           path: rump
+      # The rustls provider takes the operating system's entropy from this
+      # sibling.
+      - uses: actions/checkout@v4
+        with:
+          repository: darrelllong/entropy
+          path: entropy
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
@@ -181,6 +187,7 @@ jobs:
             cryptography/fuzz
             cryptography/benchmarks
             cryptography/capi
+            cryptography/rustls
             cryptography/${{ matrix.fast }}
       - name: Check fuzz targets
         run: cargo check --manifest-path fuzz/Cargo.toml
@@ -195,6 +202,13 @@ jobs:
         run: cargo clippy --manifest-path capi/Cargo.toml --all-targets -- -D warnings
       - name: C and C++ interface
         run: ./capi/test.sh
+      # The rustls provider: TLS 1.3 handshakes against stock rustls on
+      # aws-lc-rs in both directions, and published vectors through the
+      # adapters.
+      - name: Clippy (rustls)
+        run: cargo clippy --locked --manifest-path rustls/Cargo.toml --all-targets -- -D warnings
+      - name: rustls provider
+        run: cargo test --release --locked --manifest-path rustls/Cargo.toml
 
   # The same courtesy this crate expects of rump: a breaking push here turns
   # this CI red rather than entropy's next one. entropy builds and tests

@@ -4,6 +4,7 @@
 /scripts/ct_timing/target
 /fuzz/target
 /capi/target
+/rustls/target
 /fuzz/artifacts/
 /fuzz/corpus/
 /fuzz/Cargo.lock

@@ -868,6 +868,18 @@ impl MlDsaPrivateKey {
         Self::from_expanded_key(params, bytes).map(|(key, _)| key)
     }
 
+    /// The public key this private key implies: `t1` recomputed from the
+    /// key's ρ, `s1` and `s2` (Algorithm 6, lines 5, 6 and 8).
+    ///
+    /// A private key carries no `t1`, so this is how the holder of a PKCS #8
+    /// key without the optional `publicKey` recovers the key to publish.
+    /// `None` only for a key whose `t0` or `tr` is not the one that `t`
+    /// yields, which every public constructor has already refused.
+    #[must_use]
+    pub fn to_public_key(&self) -> Option<MlDsaPublicKey> {
+        self.regenerate_public_key()
+    }
+
     /// The key `bytes` encodes together with the public key it regenerates,
     /// or `None` when [`Self::from_wire_bytes`] would refuse it.
     fn from_expanded_key(
@@ -2650,6 +2662,22 @@ mod tests {
         MlDsaParameterSet::MlDsa65,
         MlDsaParameterSet::MlDsa87,
     ];
+
+    #[test]
+    fn private_key_yields_its_public_key() {
+        for (params, fill) in [
+            (MlDsaParameterSet::MlDsa44, 0x11u8),
+            (MlDsaParameterSet::MlDsa65, 0x22),
+            (MlDsaParameterSet::MlDsa87, 0x33),
+        ] {
+            let (public_key, private_key) = MlDsa::keygen_from_seed(params, &[fill; 32]);
+            assert_eq!(private_key.to_public_key(), Some(public_key.clone()));
+            // A key rebuilt from the expanded encoding alone has no seed.
+            let rebuilt =
+                MlDsaPrivateKey::from_wire_bytes(params, &private_key.to_wire_bytes()).unwrap();
+            assert_eq!(rebuilt.to_public_key(), Some(public_key));
+        }
+    }
 
     #[test]
     fn parameter_lengths_match_known_profiles() {

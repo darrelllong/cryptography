@@ -19,6 +19,22 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   and `capi/test.sh` also compiles and runs a C99 and a C++17 program. The
   library is unchanged: it contains no FFI, and the crate is excluded from
   the package.
+- `rustls/`, a companion crate with a rustls `CryptoProvider` built on the
+  library: TLS 1.3 with the three AEAD suites over the constant-time AES,
+  GHASH and ChaCha20-Poly1305; X25519MLKEM768 and X25519 key exchange;
+  Ed25519 and ML-DSA signing keys; and verification of those and of ECDSA
+  and RSA certificate signatures. RSA and ECDSA private keys and NIST-curve
+  ECDH are left out because the library runs them in variable time.
+  Randomness comes from the sibling `entropy` crate's `OsRng`. An
+  experimental X25519 and HQC-1 hybrid sits at a private-use codepoint.
+  `rustls/tests/` runs handshakes against stock rustls on aws-lc-rs in both
+  directions, changes every byte of every handshake, compares verification
+  verdicts with aws-lc-rs, and runs Project Wycheproof's vectors.
+  `rustls/interop/run.py` runs it against OpenSSL, Go and GnuTLS as server
+  and as client, and `rustls/examples/sweep.rs` compares it with aws-lc-rs
+  on a list of public servers. The crate is excluded from the package.
+- `MlDsaPrivateKey::to_public_key`, the public key a private key implies,
+  for a PKCS #8 key that carries no `publicKey`.
 - README: a table of the published known answers each post-quantum scheme
   reproduces, with their sources.
 

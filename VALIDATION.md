@@ -148,11 +148,19 @@ experiments nor assembly from one compiler certify other builds or machines.
 cargo check --locked --manifest-path benchmarks/Cargo.toml --all-targets
 cargo check --manifest-path fuzz/Cargo.toml --bins
 capi/test.sh
+cargo test --release --locked --manifest-path rustls/Cargo.toml
 ```
 
 [`capi/test.sh`](capi/README.md#tests) needs a C99 and a C++17 compiler. It
 replays known answers through the C interface and runs a C and a C++ program
 linked with the static library.
+
+The [rustls provider's tests](rustls/README.md#tests) need the `entropy`
+checkout beside this repository and a C compiler for their aws-lc-rs peer.
+They run TLS 1.3 handshakes between the provider and stock rustls on
+aws-lc-rs in both directions. The Wycheproof vectors, the runs against
+OpenSSL, Go and GnuTLS, and the sweep of public servers need the network or
+other software, and are run by hand as that guide describes.
 
 The two `fast/` crates have platform-specific requirements and separate test
 suites. Root `--all-features` exercises the optional ARM SHA-3 path on capable
