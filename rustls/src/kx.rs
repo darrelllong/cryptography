@@ -3,8 +3,13 @@
 //!
 //! Every private value here is ephemeral: it is drawn from the operating
 //! system for one handshake and wiped when the exchange completes or is
-//! dropped. The X25519 ladder is the library's constant-time one, and ML-KEM
-//! and HQC decapsulation are the library's constant-time paths.
+//! dropped.
+//!
+//! Timing is the library's, per operation. X25519 is a fixed-width ladder
+//! with masked swaps. ML-KEM decapsulation uses masked arithmetic and
+//! implicit rejection. HQC decapsulation is variable-time in the key: it
+//! regenerates the private vectors by rejection sampling. Each HQC key here
+//! is used for one decapsulation.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -151,7 +156,7 @@ impl Kem for MlKem768 {
     }
 }
 
-/// HQC-1 (HQC v5.1.0, NIST security level 1).
+/// HQC-1 (HQC specification version 5.1, NIST security level 1).
 pub(crate) struct Hqc1;
 
 impl Kem for Hqc1 {

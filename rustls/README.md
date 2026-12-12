@@ -50,8 +50,8 @@ github.com: TLS13_AES_128_GCM_SHA256, X25519, HTTP/1.1 200 OK
 
 ## What is left out, and why
 
-The rule is that this provider does nothing with a secret that the library
-does in variable time.
+The provider leaves out what the library computes on variable-time big
+integers with a long-term secret.
 
 | Left out | Reason |
 |---|---|
@@ -70,8 +70,14 @@ rustls's own providers rebuild that header from constants, so they do not
 notice a changed version byte or outer type on a protected record; this one
 refuses the record.
 
-The record protection is the library's constant-time AES and GHASH. They are
-slower than the table-driven AES, which indexes tables by key and data.
+The record protection is the library's `Ct` AES, which has no table lookups
+indexed by secrets, and its masked GHASH. They are slower than the
+table-driven AES.
+
+What is kept is not all constant-time. ML-DSA signing has the
+specification's rejection loop, so its time varies from one signature to the
+next. HQC decapsulation is variable-time in the key; the HQC hybrid uses each
+key for one decapsulation.
 [The library's timing section](../README.md#timing-and-secret-handling) and
 [POSTQUANTUM.md](../POSTQUANTUM.md) state what is claimed for each primitive
 and what is not; this crate adds no claim of its own. It has not been
@@ -192,7 +198,7 @@ PKCS #1 v1.5 and PSS signatures, and ECDSA on P-256, P-384 and P-521.
 [`examples/sweep.rs`](examples/sweep.rs) connects to each host of a list
 twice, with this provider and with aws-lc-rs given the same suites and
 groups, sends an HTTP request, and compares what happened.
-[`interop/hosts.txt`](interop/hosts.txt) holds 521 targets, among them
+[`interop/hosts.txt`](interop/hosts.txt) holds 520 targets, among them
 badssl.com's deliberately broken endpoints and eight connections that ask a
 server for another site's name.
 
@@ -211,20 +217,32 @@ The runs of 2026-12-12, before the crate was first committed:
 
 | Run | Where | Result |
 |---|---|---|
-| `cargo test`, ignored tests included | macOS arm64; Linux x86-64 (three hosts) and arm64; Rust 1.87 on macOS without the ignored ones | all pass |
-| Wycheproof | the same five hosts | 9562 vectors, none wrong, no disagreement with aws-lc-rs |
+| `cargo test`, ignored tests included | macOS arm64; Linux x86-64 (four hosts) and arm64 (two), on Rust 1.93, 1.95 and 1.100; Rust 1.87 on macOS without the ignored ones | all pass |
+| Wycheproof | the same seven hosts | 9562 vectors, none wrong, no disagreement with aws-lc-rs |
 | `interop/run.py` | macOS arm64: OpenSSL 3.5.10, Go 1.27, GnuTLS 3.8.14 | 409 pass, 0 fail, curl skipped (not built on OpenSSL) |
-| `interop/run.py` | Ubuntu 26.04 x86-64, two hosts: OpenSSL 3.5.5, Go 1.26, GnuTLS 3.8.12, curl | 421 pass, 0 fail, none skipped |
+| `interop/run.py` | Ubuntu 26.04 x86-64, three hosts: OpenSSL 3.5.5, Go 1.26, GnuTLS 3.8.12, curl | 421 pass, 0 fail, none skipped |
 | `interop/run.py` | Debian 13 x86-64 and arm64: OpenSSL 3.5.10, Go 1.24, GnuTLS 3.8.9, curl | 421 pass, 0 fail, none skipped |
+| `interop/run.py` | Ubuntu 24.04 arm64: OpenSSL 3.5.10 built from source, Go 1.26, GnuTLS 3.8.3 | 409 pass, 0 fail, curl skipped (built on OpenSSL 3.0) |
 | Between machines, through ssh tunnels: the example server on one, the example client on the other, with this provider and with aws-lc-rs as the client; 2 certificates × 2 groups × 3 suites, 3 MB each | macOS arm64 with each of the four Linux hosts, both directions | 192 pass, 0 fail |
-| `sweep interop/hosts.txt` | macOS and three Linux hosts | 425 to 428 connect alike, 73 to 75 refused alike, 0 differences |
-| the same | a fourth Linux host whose network refuses 124 of the connections | 324 connect alike, 56 refused alike, 0 differences |
+| `sweep interop/hosts.txt` | macOS and five Linux hosts, on two networks | 425 to 428 connect alike, 72 to 75 refused alike, 0 differences |
+| the same | a sixth Linux host, 24 hosts at once | 324 to 400 connect alike; the rest reset at connect, as below; 0 differences |
+| the same, `--workers 4` | that host | 426 connect alike, 72 refused alike |
 | the same, ChaCha20 only; AES-128 with X25519 only; AES-256 with the hybrid only | macOS | 414, 420 and 359 connect alike; 0 differences |
 | `sweep` over the first 15 000 names of the [Tranco](https://tranco-list.eu) list | macOS | 9782 connect alike (7541 with X25519MLKEM768), 1540 refused alike, 3678 not reached by either, 0 differences |
 
 One name of the 15 000 was first reported as a difference, because the
 reference's connection timed out; three repeats had both refused alike, and
-it is counted so above.
+it is counted so above. `fsf.org` was in the list for these runs and has
+been taken out: it drops TCP connections at random, which twice showed as a
+difference with a timeout on one side.
+
+On the sixth host, connections to servers that answer when tried one at a
+time were refused when 24 hosts were tried at once. A packet capture showed
+the resets arriving with a TTL of 63 whatever the server, where the same
+servers' own packets arrive with 54, 56 or 246: something one hop past the
+router sends them. It happens before any TLS and to both providers alike.
+`--workers` lowers the number tried at once, and `SWEEP_TRACE=1` prints each
+address that refused.
 
 The refusals are servers without TLS 1.3 or without X25519, and certificates
 both providers reject. Most of the names not reached do not resolve.

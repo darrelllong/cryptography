@@ -20,8 +20,8 @@ under Cargo's 0.x convention (a 0.x minor bump signals a breaking change;
   library is unchanged: it contains no FFI, and the crate is excluded from
   the package.
 - `rustls/`, a companion crate with a rustls `CryptoProvider` built on the
-  library: TLS 1.3 with the three AEAD suites over the constant-time AES,
-  GHASH and ChaCha20-Poly1305; X25519MLKEM768 and X25519 key exchange;
+  library: TLS 1.3 with the three AEAD suites over the `Ct` AES, the
+  masked GHASH and ChaCha20-Poly1305; X25519MLKEM768 and X25519 key exchange;
   Ed25519 and ML-DSA signing keys; and verification of those and of ECDSA
   and RSA certificate signatures. RSA and ECDSA private keys and NIST-curve
   ECDH are left out because the library runs them in variable time.

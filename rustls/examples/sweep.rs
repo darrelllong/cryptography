@@ -5,12 +5,15 @@
 //! ```text
 //! cargo run --release --example sweep -- interop/hosts.txt
 //!     [--suite AES256|AES128|CHACHA20] [--group X25519MLKEM768|X25519]
+//!     [--workers N]
 //! ```
 //!
 //! Each line of the file is `HOST` or `HOST:PORT`; `#` starts a comment.
 //! `NAME=HOST` connects to `HOST` but asks for, and validates against,
 //! `NAME`: a certificate for the wrong name, which both must refuse.
 //! `--suite` and `--group` cut both providers down to one choice.
+//! `--workers` is how many hosts are tried at once, 24 unless given: some
+//! home gateways reset new connections when many are opened together.
 //! Both providers validate the server's certificate against the Mozilla
 //! roots. A host where the reference connects and this provider does not is
 //! a defect in this provider; the exit status is then 1.
@@ -86,7 +89,14 @@ fn fetch(config: &Arc<ClientConfig>, target: &str) -> Outcome {
     let timeout = Duration::from_secs(12);
     let mut socket = match TcpStream::connect_timeout(&address, timeout) {
         Ok(socket) => socket,
-        Err(error) => return Outcome::Network(format!("connect: {}", error.kind())),
+        Err(error) => {
+            // SWEEP_TRACE: which address refused, for telling a network's
+            // doing from a server's.
+            if std::env::var_os("SWEEP_TRACE").is_some() {
+                eprintln!("trace: {host} at {address}: {error}");
+            }
+            return Outcome::Network(format!("connect: {}", error.kind()));
+        }
     };
     let _ = socket.set_read_timeout(Some(timeout));
     let _ = socket.set_write_timeout(Some(timeout));
@@ -151,13 +161,13 @@ fn main() {
     let (suite, group) = (option("--suite"), option("--group"));
     if let Some(unknown) = arguments
         .iter()
-        .find(|a| a.starts_with("--") && !["--suite", "--group"].contains(&a.as_str()))
+        .find(|a| a.starts_with("--") && !["--suite", "--group", "--workers"].contains(&a.as_str()))
     {
         eprintln!("unknown option {unknown:?}");
         std::process::exit(2);
     }
     let Some(file) = arguments.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: sweep HOSTS-FILE [--suite NAME] [--group NAME]");
+        eprintln!("usage: sweep HOSTS-FILE [--suite NAME] [--group NAME] [--workers N]");
         std::process::exit(2);
     };
     let restrict = |mut provider: CryptoProvider| {
@@ -191,7 +201,10 @@ fn main() {
 
     let queue = Arc::new(Mutex::new(hosts.into_iter().collect::<Vec<_>>()));
     let rows = Arc::new(Mutex::new(Vec::new()));
-    let workers: Vec<_> = (0..24)
+    let worker_count: usize = option("--workers")
+        .map(|n| n.parse().expect("--workers takes a number"))
+        .unwrap_or(24);
+    let workers: Vec<_> = (0..worker_count)
         .map(|_| {
             let (queue, rows) = (queue.clone(), rows.clone());
             let (ours, reference) = (ours.clone(), reference.clone());

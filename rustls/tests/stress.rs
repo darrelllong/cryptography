@@ -159,8 +159,9 @@ fn record_layout(flight: &[u8]) -> Vec<(usize, u8, usize)> {
     records
 }
 
-/// One bit of every byte of every flight is flipped in turn. No changed
-/// handshake may complete, whichever stack receives the change.
+/// One bit of every byte of every flight is flipped in turn. Apart from the
+/// bytes `ignorable_offsets` lists, no changed handshake may complete, whichever
+/// stack receives the change.
 #[test]
 fn every_handshake_byte_is_authenticated() {
     let identity = Identity::new(&rcgen::PKCS_ED25519);
@@ -1164,7 +1165,7 @@ where
 }
 
 /// Application records are dropped, repeated, reordered, cut short, changed
-/// and invented, 4000 times per receiver. What the receiver hands up is
+/// and invented, 4000 times. What the receiver hands up is
 /// always a prefix of what was sent, and it is all of it only if the
 /// receiver saw no error: nothing false, repeated or out of order is ever
 /// delivered. (An aws-lc-rs receiver accepts a changed type or version byte

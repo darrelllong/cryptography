@@ -35,7 +35,8 @@
 //!   certificates.
 //! - **ECDH on the NIST curves**, for the same reason: the scalar
 //!   multiplication is variable-time.
-//! - **TLS 1.2**, QUIC, HPKE (Encrypted Client Hello) and session tickets.
+//! - **TLS 1.2**, QUIC, HPKE (Encrypted Client Hello) and stateless session
+//!   tickets.
 //!
 //! # HQC
 //!

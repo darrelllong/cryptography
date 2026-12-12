@@ -139,8 +139,8 @@ fn wycheproof() {
         );
         let fields = &fields[1..fields.len() - 3];
         let label = format!("{source} #{id} ({result})");
-        // `accepted`: what this provider did. `Some(true)` must go with
-        // "valid" and `Some(false)` with "invalid"; either with "acceptable".
+        // What this provider did: true must go with "valid" and false with
+        // "invalid"; either may go with "acceptable".
         let accepted: bool = match kind {
             "ecdsa" | "rsa-pkcs1" | "rsa-pss" | "mldsa" | "ed25519" => {
                 let (key_id, sig_id) = identifiers(kind, fields);

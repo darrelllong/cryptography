@@ -1,9 +1,10 @@
 //! The three TLS 1.3 record protections (RFC 8446 §5.2, §B.4): AES-128-GCM,
 //! AES-256-GCM and ChaCha20-Poly1305.
 //!
-//! AES is the library's constant-time implementation ([`Aes128Ct`],
-//! [`Aes256Ct`]) under its constant-time GHASH ([`Gcm`]): the table-driven
-//! AES would index tables by key and data on every record.
+//! AES is the library's `Ct` implementation ([`Aes128Ct`], [`Aes256Ct`]),
+//! which has no table lookups indexed by secrets, under its masked GHASH
+//! ([`Gcm`]). The table-driven AES would index tables by key and data on
+//! every record.
 
 use core::marker::PhantomData;
 

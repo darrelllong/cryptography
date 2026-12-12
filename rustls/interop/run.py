@@ -604,9 +604,7 @@ def go_server_cases(go_server):
                 expect_get(f"{who} 20000000 bytes", code, out)
         finally:
             stop(process)
-    # Go asks for the hybrid when the client's first flight has no share for
-    # the only group it accepts: never the case here, since this client
-    # always sends both. Go verifying this provider's Ed25519 client signature:
+    # Go verifying this provider's Ed25519 client signature.
     process, port, _ = start([
         go_server, "-cert", path("p256", "pem"), "-key", path("p256", "key"),
         "-client-ca", path("ed25519", "ca.pem"),

@@ -338,7 +338,6 @@ www.openbsd.org
 netbsd.org
 gnu.org
 www.gnu.org
-fsf.org
 openssl.org
 www.openssl.org
 www.libressl.org
